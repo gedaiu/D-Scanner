@@ -66,6 +66,16 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		super.visitVarDecl(decl);
 	}
 
+	override void visit(AST.IfStatement conditional)
+	{
+		if (conditional.param !is null && conditional.param.ident !is null)
+		{
+			const name = conditional.param.ident.toString();
+			reportIfNegative(name, identifierRange(conditional.param.loc.fileOffset, name));
+		}
+		super.visit(conditional);
+	}
+
 	override void visit(AST.FuncDeclaration func)
 	{
 		reportIfNegativeDeclaration(func);
@@ -336,6 +346,15 @@ unittest
 		               int noCache = 1) /+
 		                   ^^^^^^^ [warn]: Name `noCache` is negative; use the positive form and negate at the call site. +/
 		{
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(Object o)
+		{
+			if (auto noError = o) /+
+			         ^^^^^^^ [warn]: Name `noError` is negative; use the positive form and negate at the call site. +/
+				assert(noError);
 		}
 	}c, sac);
 }

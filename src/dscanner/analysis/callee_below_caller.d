@@ -160,6 +160,10 @@ extern (C++) private class CalledNameCollector(AST) : SemanticTimeTransitiveVisi
 	override void visit(AST.ForeachStatement statement)
 	{
 		const scopeStart = localNames.length;
+		localNames ~= (*statement.parameters)[]
+			.filter!(parameter => parameter.ident !is null)
+			.map!(parameter => identifierText(parameter.ident))
+			.array;
 		super.visit(statement);
 		localNames.length = scopeStart;
 	}
@@ -168,6 +172,12 @@ extern (C++) private class CalledNameCollector(AST) : SemanticTimeTransitiveVisi
 	{
 		localNames ~= identifierText(variable.ident);
 		super.visit(variable);
+	}
+
+	override void visit(AST.AliasDeclaration alias_)
+	{
+		localNames ~= identifierText(alias_.ident);
+		super.visit(alias_);
 	}
 
 	override void visit(AST.CallExp call)
@@ -617,6 +627,25 @@ unittest
 				helper();
 			}
 			check();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void helper() {}
+		void use(void function()[] callbacks)
+		{
+			foreach (helper; callbacks)
+				helper();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void helper() {}
+		void other() {}
+		void use()
+		{
+			alias helper = other;
+			helper();
 		}
 	}c, sac);
 }

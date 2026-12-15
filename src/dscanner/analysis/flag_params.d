@@ -4,6 +4,7 @@ import dscanner.analysis.base;
 import dmd.astenums : STC, TY;
 import dmd.visitor;
 import dmd.visitor.transitive;
+import std.algorithm.searching : endsWith;
 import std.format : format;
 
 /// Checks for bool parameters and bare true or false call arguments
@@ -26,7 +27,10 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.FuncDeclaration func)
 	{
 		checkParameters(func);
+		const enclosingSectionDepth = propertySectionDepth;
+		propertySectionDepth = 0;
 		super.visit(func);
+		propertySectionDepth = enclosingSectionDepth;
 	}
 
 	override void visit(AST.TemplateDeclaration templ)
@@ -48,7 +52,9 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.NewAnonClassExp newExp)
 	{
-		checkArguments(newExp.arguments, null);
+		foreach (argument; newExp.arguments ? (*newExp.arguments)[] : null)
+			if (!isLabelledInSource(argument.loc.fileOffset))
+				checkArgument(argument);
 		super.visit(newExp);
 	}
 
@@ -88,6 +94,13 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	extern (D) private static bool isNamed(AST.ArgumentLabels* names, size_t argumentIndex)
 	{
 		return names !is null && argumentIndex < names.length && (*names)[argumentIndex].name !is null;
+	}
+
+	extern (D) private bool isLabelledInSource(size_t argumentOffset)
+	{
+		import std.string : stripRight;
+
+		return source[0 .. argumentOffset].stripRight.endsWith(':');
 	}
 
 	extern (D) private void checkArgument(AST.Expression argument)
@@ -335,6 +348,30 @@ unittest
 				this(bool enabled) {} /+
 				          ^^^^^^^ [warn]: Parameter `enabled` is a bool flag; split the function or use a named enum. +/
 			};
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto instance = new class(enabled: true)
+			{
+				this(bool enabled) {} /+
+				          ^^^^^^^ [warn]: Parameter `enabled` is a bool flag; split the function or use a named enum. +/
+			};
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Widget
+		{
+			@property:
+			bool value()
+			{
+				void nested(bool flag) {} /+
+				                 ^^^^ [warn]: Parameter `flag` is a bool flag; split the function or use a named enum. +/
+				return false;
+			}
 		}
 	}c, sac);
 }

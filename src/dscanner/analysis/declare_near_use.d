@@ -42,13 +42,33 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration func)
 	{
+		visitInFunctionScope(func, () => super.visit(func));
+	}
+
+	mixin VisitFunctionLike!(AST.CtorDeclaration);
+	mixin VisitFunctionLike!(AST.DtorDeclaration);
+	mixin VisitFunctionLike!(AST.StaticCtorDeclaration);
+	mixin VisitFunctionLike!(AST.StaticDtorDeclaration);
+	mixin VisitFunctionLike!(AST.InvariantDeclaration);
+	mixin VisitFunctionLike!(AST.UnitTestDeclaration);
+
+	private template VisitFunctionLike(NodeType)
+	{
+		override void visit(NodeType func)
+		{
+			visitInFunctionScope(func, () => super.visit(func));
+		}
+	}
+
+	extern (D) private void visitInFunctionScope(AST.FuncDeclaration func, scope void delegate() visitFunction)
+	{
 		const outerDeclarationCount = declarationsInScope.length;
 		auto functionType = func.type ? func.type.isTypeFunction() : null;
 		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null)
 			if (parameter.ident !is null)
 				declarationsInScope ~= Declaration(parameter.ident, 0, [0, 0], true);
 		functionDepth++;
-		super.visit(func);
+		visitFunction();
 		functionDepth--;
 		declarationsInScope.length = outerDeclarationCount;
 	}
@@ -125,6 +145,12 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		super.visit(use);
 	}
 
+	override void visit(AST.TypeSArray array)
+	{
+		array.dim.accept(this);
+		super.visit(array);
+	}
+
 	extern (D) private void markUsed(Identifier name, size_t useOffset)
 	{
 		import std.algorithm.searching : countUntil;
@@ -150,13 +176,26 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 		if (!hasScannedNewlines)
 		{
-			foreach (index, character; source)
-				if (character == '\n')
-					newlineOffsets ~= index;
+			newlineOffsets = lineBreakOffsets(source);
 			hasScannedNewlines = true;
 		}
 		return newlineOffsets.assumeSorted.lowerBound(offset).length + 1;
 	}
+}
+
+/// Offset of the last byte of every line break: LF, CR, CRLF, U+2028 and U+2029.
+size_t[] lineBreakOffsets(const(char)[] source)
+{
+	size_t[] offsets;
+	foreach (index, character; source)
+	{
+		const isLoneCarriageReturn = character == '\r' && (index + 1 == source.length || source[index + 1] != '\n');
+		const isUnicodeSeparator = index >= 2 && (character == '\xA8' || character == '\xA9')
+			&& source[index - 2] == '\xE2' && source[index - 1] == '\x80';
+		if (character == '\n' || isLoneCarriageReturn || isUnicodeSeparator)
+			offsets ~= index;
+	}
+	return offsets;
 }
 
 unittest
@@ -591,4 +630,41 @@ void f(int input)
 	value = input;
 }
 	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		struct S
+		{
+			this(int i)
+			{
+				int n; /+
+				    ^ [warn]: Variable `n` is declared 2 lines before its first use; the maximum is 0. +/
+				n = i;
+			}
+		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			int n; /+
+			    ^ [warn]: Variable `n` is declared 2 lines before its first use; the maximum is 0. +/
+			n = 1;
+		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+			enum w = 4; int[w + 1] a;
+			assert(w == 4);
+		}
+	}c, strict);
+}
+
+unittest
+{
+	assert(lineBreakOffsets("int n;\rn = 1;") == [6]);
+	assert(lineBreakOffsets("a\r\nb\nc") == [2, 4]);
+	assert(lineBreakOffsets("a\xE2\x80\xA8b\xE2\x80\xA9c") == [3, 7]);
+	assert(lineBreakOffsets("abc").length == 0);
 }

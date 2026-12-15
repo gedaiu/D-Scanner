@@ -38,7 +38,9 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
 		const isEponymous = func !is null && func.ident == templ.ident;
-		withParameterNames(isEponymous ? byValueParameterNames(func) : parameterNames, () => super.visit(templ));
+		const isAggregate = isEponymousFunction && (*templ.members)[0].isAggregateDeclaration() !is null;
+		auto names = isEponymous ? byValueParameterNames(func) : isAggregate ? [] : parameterNames;
+		withParameterNames(names, () => super.visit(templ));
 	}
 
 	override void visit(AST.StructDeclaration aggregate)
@@ -479,6 +481,14 @@ unittest
 					n = 0;
 				}
 			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void f(int n)
+		{
+			struct Local(T) { int n; ~this() { n = 0; } }
+			Local!int value;
 		}
 	}c, sac);
 }

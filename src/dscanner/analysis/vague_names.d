@@ -40,6 +40,13 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		super.visit(declarators);
 	}
 
+	override void visit(AST.IfStatement conditional)
+	{
+		if (conditional.param !is null && conditional.param.ident !is null)
+			reportIfVague(conditional.param.ident.toString(), conditional.param.loc.fileOffset);
+		super.visit(conditional);
+	}
+
 	override void visit(AST.FuncDeclaration func)
 	{
 		reportIfVagueSignature(func);
@@ -296,4 +303,13 @@ unittest
 			int count;
 		}
 	}c, emptyEntriesSac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			if (auto data = new Object) /+
+			         ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+				assert(data);
+		}
+	}c, sac);
 }
