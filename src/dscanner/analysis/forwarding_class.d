@@ -77,6 +77,14 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		super.visit(variable);
 	}
 
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		auto outerMembers = members;
+		members = Members();
+		super.visitFuncBody(func);
+		members = outerMembers;
+	}
+
 	override void visit(AST.FuncDeclaration func)
 	{
 		const isStatic = (func.storage_class | members.storageClass) & STC.static_;
@@ -107,8 +115,9 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		auto templatedMember = accessed ? accessed.isDotTemplateInstanceExp() : null;
 		auto receiver = member ? member.e1 : templatedMember ? templatedMember.e1 : null;
 		const target = receiver ? fieldName(receiver) : null;
-		const isForwarding = target !is null && !parameterNames(func).canFind(target)
-			&& !(call && hasAssignment(call.arguments));
+		const isShadowed = receiver && !isThisQualified(receiver) && parameterNames(func).canFind(target);
+		const isForwarding = target !is null && !isShadowed
+			&& !(call && hasSideEffect(call.arguments));
 		return isForwarding ? target : null;
 	}
 
@@ -123,9 +132,9 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		return names;
 	}
 
-	extern (D) private static bool hasAssignment(AST.Expressions* arguments)
+	extern (D) private static bool hasSideEffect(AST.Expressions* arguments)
 	{
-		auto finder = new AssignmentFinder!AST;
+		auto finder = new SideEffectFinder!AST;
 		foreach (argument; arguments ? (*arguments)[] : null)
 			argument.accept(finder);
 		return finder.found;
@@ -142,6 +151,12 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 			: null;
 	}
 
+	extern (D) private static bool isThisQualified(AST.Expression expression)
+	{
+		auto access = expression.isDotIdExp();
+		return access && (access.e1.isThisExp() !is null || isThisQualified(access.e1));
+	}
+
 	extern (D) private static AST.Expression statementExpression(AST.Statement statement)
 	{
 		auto returned = statement.isReturnStatement();
@@ -152,7 +167,7 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	private Members members;
 }
 
-extern (C++) private class AssignmentFinder(AST) : SemanticTimeTransitiveVisitor
+extern (C++) private class SideEffectFinder(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
@@ -162,6 +177,7 @@ extern (C++) private class AssignmentFinder(AST) : SemanticTimeTransitiveVisitor
 	override void visit(AST.BinAssignExp) { found = true; }
 	override void visit(AST.PreExp) { found = true; }
 	override void visit(AST.PostExp) { found = true; }
+	override void visit(AST.CallExp) { found = true; }
 }
 
 private struct Members
@@ -573,6 +589,33 @@ unittest
 			void a() { s.run!int(); }
 			void b() { s.run!uint(); }
 		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C /+
+		      ^ [warn]: Class `C` only forwards calls to `x`; use the field directly or alias this. +/
+		{
+			int[] x;
+			size_t a(int x) { return this.x.length; }
+			size_t b() { return x.length; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int[] items;
+		class C
+		{
+			this() { int[] items; }
+			size_t a() => items.length;
+			size_t b() => items.length;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int seq;
+		int next() { return ++seq; }
+		struct Sink { void send(int n) {} }
+		class C { Sink s; void a() { s.send(next()); } void b() { s.send(next()); } }
 	}c, sac);
 
 	assertAnalyzerWarnings(q{

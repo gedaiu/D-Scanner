@@ -471,6 +471,38 @@ extern (D) void acceptStaticForeachOperands(StaticForeach, Visitor)(StaticForeac
 		staticForeach.rangefe.accept(visitor);
 }
 
+/// Collects the import aliases and selective renames of one scope; nested functions keep their own.
+extern (C++) class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
+{
+	alias visit = SemanticTimeTransitiveVisitor.visit;
+
+	string[] moduleAliases;
+	string[string] renamedImports;
+	private bool entersFunction;
+
+	extern (D) this(bool entersFunction)
+	{
+		this.entersFunction = entersFunction;
+	}
+
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		if (!entersFunction)
+			return;
+		entersFunction = false;
+		super.visitFuncBody(func);
+	}
+
+	override void visit(AST.Import importDeclaration)
+	{
+		if (importDeclaration.aliasId)
+			moduleAliases ~= importDeclaration.aliasId.toString().idup;
+		foreach (index, renamed; importDeclaration.aliases[])
+			if (renamed)
+				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
+	}
+}
+
 /// Collects the path of every import in a module, including local and late imports
 extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 {

@@ -2,7 +2,7 @@ module dscanner.analysis.nondeterministic_tests;
 
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : findIdentifier;
-import std.algorithm.searching : canFind;
+import std.algorithm.searching : any, canFind;
 import std.format : format;
 
 private struct RandomCall
@@ -24,17 +24,20 @@ private static immutable randomCalls = [
 ];
 
 /// Overloads that take a generator are told apart from the default-generator ones by shape.
-private bool isUnseededRandomCall(Expression)(string name, Expression[] arguments)
+private bool isUnseededRandomCall(Expression)(string name, Expression[] arguments, bool hasTotalLabel, const string[] numericVariables)
 {
 	const argumentCount = arguments.length;
+	const isNumericVariable = (size_t index) => arguments[index].isIdentifierExp()
+		&& numericVariables.canFind(arguments[index].isIdentifierExp().ident.toString());
 	const isLiteral = (size_t index) => index < argumentCount
-		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp());
+		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp()
+			|| isNumericVariable(index));
 	if (name == "uniform" && argumentCount == 1)
 		return false;
 	if (name == "dice")
 		return argumentCount < 2 || isLiteral(0);
 	if (name == "randomSample" && argumentCount == 3)
-		return arguments[2].isIntegerExp() !is null;
+		return hasTotalLabel || arguments[2].isIntegerExp() !is null;
 	return randomCalls.canFind!(randomCall => randomCall.name == name && argumentCount < randomCall.argumentsWithGenerator);
 }
 
@@ -91,14 +94,40 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		super.visit(access);
 	}
 
-	override void visit(AST.Import importDeclaration)
+	override void visit(AST.Module mod)
 	{
-		if (importDeclaration.aliasId)
-			moduleAliases ~= importDeclaration.aliasId.toString().idup;
-		foreach (index, renamed; importDeclaration.aliases[])
-			if (renamed)
-				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
-		super.visit(importDeclaration);
+		auto collector = new ImportAliasCollector!AST(false);
+		mod.accept(collector);
+		moduleAliases = collector.moduleAliases;
+		renamedImports = collector.renamedImports;
+		super.visit(mod);
+	}
+
+	override void visitVarDecl(AST.VarDeclaration variable)
+	{
+		auto initializer = variable._init ? variable._init.isExpInitializer() : null;
+		const isNumericType = variable.type !is null && variable.type.isTypeBasic() !is null;
+		const isNumericLiteral = initializer && (initializer.exp.isIntegerExp() || initializer.exp.isRealExp());
+		if (isNumericType || isNumericLiteral)
+			numericVariables ~= variable.ident.toString().idup;
+		super.visitVarDecl(variable);
+	}
+
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		auto outerNumericVariables = numericVariables;
+		auto outerAliases = moduleAliases;
+		auto outerRenames = renamedImports;
+		auto collector = new ImportAliasCollector!AST(true);
+		collector.visitFuncBody(func);
+		moduleAliases = outerAliases ~ collector.moduleAliases;
+		renamedImports = outerRenames.dup;
+		foreach (written, original; collector.renamedImports)
+			renamedImports[written] = original;
+		super.visitFuncBody(func);
+		moduleAliases = outerAliases;
+		renamedImports = outerRenames;
+		numericVariables = outerNumericVariables;
 	}
 
 	override void visit(AST.CallExp call)
@@ -106,9 +135,14 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		const writtenName = calleeName(call.e1);
 		const name = renamedImports.get(writtenName, writtenName);
 		auto arguments = callArguments(call);
-		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments))
+		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables))
 			reportName(call.e1.loc.fileOffset, writtenName, name);
 		super.visit(call);
+	}
+
+	extern (D) private static bool hasTotalLabel(AST.CallExp call)
+	{
+		return call.names !is null && (*call.names)[].any!(label => label.name !is null && label.name.toString() == "total");
 	}
 
 	extern (D) private AST.Expression[] callArguments(AST.CallExp call)
@@ -148,6 +182,7 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	}
 
 	private string[] moduleAliases;
+	private string[] numericVariables;
 	private string[string] renamedImports;
 
 	extern (D) private void reportName(size_t searchStart, string name, string reportedName = null)
@@ -491,6 +526,41 @@ unittest
 			         ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
 			auto seeded = randomSample([1, 2, 3], 1, generator);
 			auto both = randomSample([1, 2, 3], 1, 3, generator);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			auto n = r.uniform(0, 10); /+
+			           ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+		}
+		import r = std.random;
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void load() { import std.random : draw = uniform; }
+		int draw(int a, int b) { return a; }
+		unittest { assert(draw(0, 1) == 0); }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import std.random;
+		unittest
+		{
+			int[] a = [1, 2, 3];
+			auto s = randomSample(a, 1, total: a.length); /+
+			         ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import std.random;
+		unittest
+		{
+			double a = 0.25, b = 0.75;
+			auto n = dice(a, b); /+
+			         ^^^^ [warn]: Nondeterministic `dice` in a unittest; inject a fixed value or a seeded generator. +/
 		}
 	}c, sac);
 }

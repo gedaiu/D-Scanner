@@ -81,22 +81,31 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 	private string[] moduleAliases;
 	private string[string] renamedImports;
 
-	override void visit(AST.Import importDeclaration)
-	{
-		if (importDeclaration.aliasId)
-			moduleAliases ~= importDeclaration.aliasId.toString().idup;
-		foreach (index, renamed; importDeclaration.aliases[])
-			if (renamed)
-				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
-		super.visit(importDeclaration);
-	}
-
 	override void visit(AST.Module mod)
 	{
 		auto collector = new ImportedModuleCollector!AST;
 		mod.accept(collector);
 		importedModules = collector.modules;
+		auto aliasCollector = new ImportAliasCollector!AST(false);
+		mod.accept(aliasCollector);
+		moduleAliases = aliasCollector.moduleAliases;
+		renamedImports = aliasCollector.renamedImports;
 		super.visit(mod);
+	}
+
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		auto outerAliases = moduleAliases;
+		auto outerRenames = renamedImports;
+		auto aliasCollector = new ImportAliasCollector!AST(true);
+		aliasCollector.visitFuncBody(func);
+		moduleAliases = outerAliases ~ aliasCollector.moduleAliases;
+		renamedImports = outerRenames.dup;
+		foreach (written, original; aliasCollector.renamedImports)
+			renamedImports[written] = original;
+		super.visitFuncBody(func);
+		moduleAliases = outerAliases;
+		renamedImports = outerRenames;
 	}
 
 	override void visit(AST.CallExp call)
@@ -684,5 +693,20 @@ unittest
 			foreach (line; "https://example.org".byLine()) {} /+
 			                                     ^^^^^^ [warn]: HTTP request `byLine` has no timeout; pass a connection or settings object with one. +/
 		}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		void request()
+		{
+			auto page = fetch("http://x"); /+
+			            ^^^^^ [warn]: HTTP request `get` has no timeout; pass a connection or settings object with one. +/
+		}
+		import std.net.curl : fetch = get;
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		void load() { import std.net.curl : fetch = get; }
+		int fetch(string s) { return 1; }
+		void use() { fetch("local"); }
 	}c, enabledConfig());
 }

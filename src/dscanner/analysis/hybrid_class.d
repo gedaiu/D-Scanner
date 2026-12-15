@@ -2,6 +2,8 @@ module dscanner.analysis.hybrid_class;
 
 import dscanner.analysis.base;
 import dmd.astenums : STC;
+import std.algorithm : any, find;
+import std.range : empty, front;
 
 /// Checks for classes that mix public mutable fields with public methods
 extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
@@ -62,7 +64,7 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	{
 		const hasSingleMember = templateDeclaration.members && templateDeclaration.members.length == 1;
 		auto member = hasSingleMember ? (*templateDeclaration.members)[0] : null;
-		const isClassOrFunction = member && (member.isClassDeclaration() || member.isFuncDeclaration());
+		const isClassOrFunction = member && (member.isAggregateDeclaration() || member.isFuncDeclaration());
 		return isClassOrFunction ? member : null;
 	}
 
@@ -76,7 +78,7 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		const outerMembers = members;
+		auto outerMembers = members;
 		members = Members();
 		super.visitFuncBody(func);
 		members = outerMembers;
@@ -84,16 +86,30 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ConditionalDeclaration conditionalDeclaration)
 	{
-		const worldsBefore = members.worlds;
-		if (conditionalDeclaration.decl)
-			foreach (declaration; (*conditionalDeclaration.decl)[])
+		const key = conditionKey(conditionalDeclaration.condition);
+		auto worldsBefore = members.worlds;
+		members.worlds = worldsBefore.assuming(key, true);
+		visitDeclarations(conditionalDeclaration.decl);
+		auto worldsAfterThen = members.worlds;
+		members.worlds = worldsBefore.assuming(key, false);
+		visitDeclarations(conditionalDeclaration.elsedecl);
+		members.worlds ~= worldsAfterThen;
+	}
+
+	extern (D) private void visitDeclarations(AST.Dsymbols* declarations)
+	{
+		if (declarations)
+			foreach (declaration; (*declarations)[])
 				declaration.accept(this);
-		const worldsAfterThen = members.worlds;
-		members.worlds = worldsBefore;
-		if (conditionalDeclaration.elsedecl)
-			foreach (declaration; (*conditionalDeclaration.elsedecl)[])
-				declaration.accept(this);
-		members.worlds |= worldsAfterThen;
+	}
+
+	extern (D) private static string conditionKey(AST.Condition condition)
+	{
+		if (auto versionCondition = condition.isVersionCondition())
+			return "version " ~ versionCondition.ident.toString().idup;
+		if (auto debugCondition = condition.isDebugCondition())
+			return debugCondition.ident ? "debug " ~ debugCondition.ident.toString().idup : null;
+		return null;
 	}
 
 	override void visit(AST.VisibilityDeclaration visibilityDeclaration)
@@ -114,11 +130,11 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private Members visitMembers(Node)(Node node, STC inheritedStorage = STC.init)
 	{
-		const outerMembers = members;
+		auto outerMembers = members;
 		members = Members();
 		members.storageClass = inheritedStorage;
 		super.visit(node);
-		const collected = members;
+		auto collected = members;
 		members = outerMembers;
 		return collected;
 	}
@@ -138,29 +154,56 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	private Members members;
 }
 
+private struct Choice
+{
+	string condition;
+	bool taken;
+}
+
+/// One possible build: which member kinds exist in it and which conditions it assumed.
+private struct World
+{
+	ubyte kinds;
+	Choice[] choices;
+}
+
 private struct Members
 {
 	bool isPublic = true;
 	STC storageClass;
-	/// Bit `n` is set when a build with field (1) and method (2) flags `n` is possible.
-	ubyte worlds = 1;
+	World[] worlds = [World.init];
 
 	enum ubyte field = 1;
 	enum ubyte method = 2;
 
 	void add(ubyte kind)
 	{
-		ubyte updated;
-		foreach (flags; 0 .. 4)
-			if (worlds & (1 << flags))
-				updated |= 1 << (flags | kind);
-		worlds = updated;
+		worlds = worlds.dup;
+		foreach (ref world; worlds)
+			world.kinds |= kind;
 	}
 
 	bool isHybrid() const
 	{
-		return (worlds & (1 << (field | method))) != 0;
+		return worlds.any!(world => world.kinds == (field | method));
 	}
+}
+
+/// Keeps the builds compatible with `condition` evaluating to `taken`, recording that choice.
+private World[] assuming(World[] worlds, string condition, bool taken)
+{
+	World[] result;
+	foreach (world; worlds)
+	{
+		const previous = world.choices.find!(choice => choice.condition == condition);
+		if (condition is null)
+			result ~= World(world.kinds, world.choices.dup);
+		else if (previous.empty)
+			result ~= World(world.kinds, world.choices ~ Choice(condition, taken));
+		else if (previous.front.taken == taken)
+			result ~= World(world.kinds, world.choices.dup);
+	}
+	return result;
 }
 
 unittest
@@ -568,6 +611,22 @@ unittest
 		{
 			version (Windows) { int value; }
 			void f() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C
+		{
+			int n;
+			struct Local(T) { void f() {} }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C
+		{
+			version (Windows) int value;
+			version (Windows) {} else void f() {}
 		}
 	}c, sac);
 
