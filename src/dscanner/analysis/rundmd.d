@@ -40,6 +40,7 @@ import dscanner.analysis.line_length : LineLengthCheck;
 import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
+import dscanner.analysis.polymorphism : PolymorphismCheck;
 import dscanner.analysis.catch_control_flow : CatchControlFlowCheck;
 import dscanner.analysis.enforce : EnforceCheck;
 import dscanner.analysis.mismatched_args : MismatchedArgumentCheck;
@@ -286,6 +287,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new CatchControlFlowCheck!ASTCodegen(
 			fileName,
 			config.catch_control_flow_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(PolymorphismCheck!ASTCodegen)(config))
+		visitors ~= new PolymorphismCheck!ASTCodegen(
+			fileName,
+			config.polymorphism_check == Check.skipTests && !ut,
+			config.min_polymorphism_branches
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))

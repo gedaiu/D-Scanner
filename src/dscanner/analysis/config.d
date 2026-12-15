@@ -191,6 +191,12 @@ struct StaticAnalysisConfig
 	@INI("Check for catch clauses that swallow exceptions or only branch on them")
 	string catch_control_flow_check = Check.disabled;
 
+	@INI("Check for switch statements and if chains that dispatch on a tag field such as kind")
+	string polymorphism_check = Check.disabled;
+
+	@INI("Minimum number of branches on a tag field before polymorphism_check warns")
+	int min_polymorphism_branches = 3;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
