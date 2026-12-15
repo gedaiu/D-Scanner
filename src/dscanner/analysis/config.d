@@ -248,6 +248,12 @@ struct StaticAnalysisConfig
 	@INI("Comma-separated list of modules or packages that must not be imported")
 	string forbidden_imports = "";
 
+	@INI("Check for unittest blocks with too many asserts")
+	string max_asserts_check = Check.disabled;
+
+	@INI("Maximum number of asserts in one unittest block")
+	int max_asserts = 10;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
