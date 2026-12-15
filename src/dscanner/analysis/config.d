@@ -239,6 +239,9 @@ struct StaticAnalysisConfig
 	@INI("Check for comments after closing braces such as } // end if")
 	string closing_brace_comment_check = Check.disabled;
 
+	@INI("Check for classes that mix public mutable fields with methods")
+	string hybrid_class_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
