@@ -185,6 +185,9 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of && and || operators in a condition")
 	int max_boolean_operators = 2;
 
+	@INI("Check for if statements that only throw, which could use enforce")
+	string enforce_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
