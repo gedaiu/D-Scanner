@@ -28,6 +28,12 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 			.array;
 	}
 
+	override void visit(AST.StaticForeachDeclaration declaration)
+	{
+		super.visit(declaration);
+		acceptStaticForeachOperands(declaration.sfe, this);
+	}
+
 	override void visit(AST.Import imported)
 	{
 		import std.algorithm.searching : any, startsWith;
@@ -306,5 +312,28 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		module std.stdio;
+	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	const sac = forbiddingConfig("std.stdio");
+
+	assertAnalyzerWarnings(q{
+		static foreach (i; 0 .. (() { import std.stdio; return 1; })()) {} /+
+		                                     ^^^^^^^^^ [warn]: Import of `std.stdio` is forbidden. +/
+	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	const sac = forbiddingConfig("std.stdio");
+
+	assertAnalyzerWarnings(q{
+		static foreach (i; 0 .. (() { import std.file; return 1; })()) {}
 	}c, sac);
 }

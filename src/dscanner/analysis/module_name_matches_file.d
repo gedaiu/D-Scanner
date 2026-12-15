@@ -51,11 +51,11 @@ bool modulePathMatches(const(char)[] moduleName, string path)
 {
 	import std.algorithm.searching : any, endsWith;
 	import std.array : replace;
-	import std.path : stripExtension;
+	import std.path : absolutePath, stripExtension;
 
 	enum packageSuffix = "/package";
 	const expectedPath = moduleName.replace(".", "/");
-	const modulePath = path.replace("\\", "/").stripExtension;
+	const modulePath = path.replace("\\", "/").absolutePath.stripExtension;
 	const packagePath = modulePath.endsWith(packageSuffix) ? modulePath[0 .. $ - packageSuffix.length] : modulePath;
 	return [modulePath, packagePath].any!(candidate => candidate == expectedPath
 		|| candidate.endsWith("/" ~ expectedPath));
@@ -203,4 +203,24 @@ unittest
 	assertModuleWarnings("foo/package.d", q{
 		module foo;
 	}c);
+}
+
+unittest
+{
+	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir;
+	import std.path : buildPath;
+
+	const previousDir = getcwd();
+	const root = buildPath(tempDir, "dscanner-module-name-test");
+	const nestedDir = buildPath(root, "src", "dscanner", "analysis");
+	mkdirRecurse(nestedDir);
+	scope (exit)
+	{
+		chdir(previousDir);
+		rmdirRecurse(root);
+	}
+	chdir(nestedDir);
+
+	assert(modulePathMatches("dscanner.analysis.nested_if", "nested_if.d"));
+	assert(!modulePathMatches("dscanner.other.nested_if", "nested_if.d"));
 }

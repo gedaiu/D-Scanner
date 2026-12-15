@@ -189,17 +189,27 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 		bool semantic = false, string file = __FILE__, size_t line = __LINE__)
 {
 	import dmd.globals : global;
+	import std.algorithm : find, remove, sort;
+	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir, write;
+	import std.path : buildPath, dirName, isAbsolute;
+	import std.uuid : randomUUID;
 
-	auto testFileName = "test.d";
-	File f = File(testFileName, "w");
-	scope(exit)
+	// the analysed path may be virtual, so relative paths get the supplied code in a scratch working directory
+	immutable scratchDir = buildPath(tempDir, "dscanner-test-" ~ randomUUID().toString());
+	immutable previousDir = getcwd();
+	mkdirRecurse(scratchDir);
+	scope (exit)
 	{
-		assert(exists(testFileName));
-        remove(testFileName);
+		chdir(previousDir);
+		rmdirRecurse(scratchDir);
 	}
+	chdir(scratchDir);
 
-	f.rawWrite(code);
-	f.close();
+	if (analysedFileName.length && !analysedFileName.isAbsolute)
+	{
+		mkdirRecurse(dirName(analysedFileName));
+		write(analysedFileName, code);
+	}
 
 	auto dmdModule = parseDmdModule(file, code);
 
@@ -219,8 +229,8 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 		size_t startColumn, endColumn;
 	}
 
-	// Get the warnings ordered by line
-	FoundWarning[size_t] warnings;
+	// Get the warnings grouped by line
+	FoundWarning[][size_t] warnings;
 	foreach (rawWarning; rawWarnings[])
 	{
 		// Skip the warning if it is on line zero
@@ -233,7 +243,7 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 		}
 
 		size_t warnLine = line - 1 + rawLine;
-		warnings[warnLine] = FoundWarning(
+		warnings[warnLine] ~= FoundWarning(
 			format("[warn]: %s", rawWarning.message),
 			rawWarning.startLine != rawWarning.endLine ? 1 : rawWarning.startColumn,
 			rawWarning.endColumn,
@@ -241,17 +251,23 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 	}
 
 	// Get all the messages from the comments in the code
-	FoundWarning[size_t] messages;
+	FoundWarning[][size_t] messages;
 	bool lastLineStartedComment = false;
+	bool lastLineWasMarker = false;
+	size_t markedLine;
 	foreach (i, codeLine; codeLines)
 	{
-		scope (exit)
-			lastLineStartedComment = codeLine.stripRight.endsWith("/+", "/*") > 0;
-
 		// Get the line of this code line
 		size_t lineNo = i + line;
+		immutable isMarker = codeLine.stripLeft.startsWith("^") && (lastLineStartedComment || lastLineWasMarker);
 
-		if (codeLine.stripLeft.startsWith("^") && lastLineStartedComment)
+		scope (exit)
+		{
+			lastLineStartedComment = codeLine.stripRight.endsWith("/+", "/*") > 0;
+			lastLineWasMarker = isMarker;
+		}
+
+		if (isMarker)
 		{
 			auto start = codeLine.indexOf("^") + 1;
 			assert(start != 0);
@@ -262,7 +278,9 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 			auto message = codeLine[warn .. $].stripRight;
 			if (message.endsWith("+/", "*/"))
 				message = message[0 .. $ - 2].stripRight;
-			messages[lineNo - 1] = FoundWarning(message, start, end);
+			if (lastLineStartedComment)
+				markedLine = lineNo - 1;
+			messages[markedLine] ~= FoundWarning(message, start, end);
 		}
 		// Skip if no [warn] comment
 		else if (codeLine.indexOf("// [warn]:") != -1)
@@ -274,70 +292,121 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 				continue;
 
 			// Get the message
-			messages[lineNo] = FoundWarning(commentPart);
+			messages[lineNo] ~= FoundWarning(commentPart);
 		}
 	}
 
 	// Throw an assert error if any messages are not listed in the warnings
-	foreach (lineNo, message; messages)
+	foreach (lineNo, lineMessages; messages)
 	{
-		// No warning
-		if (lineNo !in warnings)
+		auto unmatched = warnings.get(lineNo, null).dup;
+		foreach (message; lineMessages)
 		{
-			immutable string errors = "Expected warning:\n%s\nFrom source code at (%s:?):\n%s".format(messages[lineNo],
-					lineNo, codeLines[lineNo - line]);
-			throw new AssertError(errors, file, lineNo);
-		}
-		// Different warning
-		else if (warnings[lineNo].msg != messages[lineNo].msg)
-		{
-			immutable string errors = "Expected warning:\n%s\nBut was:\n%s\nFrom source code at (%s:?):\n%s".format(
-					messages[lineNo], warnings[lineNo], lineNo, codeLines[lineNo - line]);
-			throw new AssertError(errors, file, lineNo);
-		}
+			// No warning
+			if (!unmatched.length)
+			{
+				immutable string errors = "Expected warning:\n%s\nFrom source code at (%s:?):\n%s".format(message,
+						lineNo, codeLines[lineNo - line]);
+				throw new AssertError(errors, file, lineNo);
+			}
 
-		// specified column range
-		if ((message.startColumn || message.endColumn)
-			&& warnings[lineNo] != message)
-		{
-			import std.algorithm : max;
-			import std.array : array;
-			import std.range : repeat;
-			import std.string : replace;
+			auto sameMessage = unmatched.find!(a => a.msg == message.msg);
+			// Different warning
+			if (!sameMessage.length)
+			{
+				immutable string errors = "Expected warning:\n%s\nBut was:\n%s\nFrom source code at (%s:?):\n%s".format(
+						message, unmatched[0], lineNo, codeLines[lineNo - line]);
+				throw new AssertError(errors, file, lineNo);
+			}
 
-			const(char)[] expectedRange = ' '.repeat(max(0, cast(int)message.startColumn - 1)).array
-				~ '^'.repeat(max(0, cast(int)(message.endColumn - message.startColumn))).array;
-			const(char)[] actualRange;
-			if (!warnings[lineNo].startColumn || warnings[lineNo].startColumn == warnings[lineNo].endColumn)
-				actualRange = "no column range defined!";
-			else
-				actualRange = ' '.repeat(max(0, cast(int)warnings[lineNo].startColumn - 1)).array
-					~ '^'.repeat(max(0, cast(int)(warnings[lineNo].endColumn - warnings[lineNo].startColumn))).array;
-			size_t paddingWidth = max(expectedRange.length, actualRange.length);
-			immutable string errors = "Wrong warning range: expected %s, but was %s\nFrom source code at (%s:?):\n%s\n%-*s <-- expected\n%-*s <-- actual".format(
-					[message.startColumn, message.endColumn],
-					[warnings[lineNo].startColumn, warnings[lineNo].endColumn],
-					lineNo, codeLines[lineNo - line].replace("\t", " "),
-					paddingWidth, expectedRange,
-					paddingWidth, actualRange);
-			throw new AssertError(errors, file, lineNo);
+			// specified column range
+			immutable hasRange = message.startColumn || message.endColumn;
+			auto exact = sameMessage.find!(a => !hasRange || a == message);
+			if (!exact.length)
+			{
+				import std.algorithm : max;
+				import std.array : array;
+				import std.range : repeat;
+				import std.string : replace;
+
+				auto actual = sameMessage[0];
+				const(char)[] expectedRange = ' '.repeat(max(0, cast(int)message.startColumn - 1)).array
+					~ '^'.repeat(max(0, cast(int)(message.endColumn - message.startColumn))).array;
+				const(char)[] actualRange;
+				if (!actual.startColumn || actual.startColumn == actual.endColumn)
+					actualRange = "no column range defined!";
+				else
+					actualRange = ' '.repeat(max(0, cast(int)actual.startColumn - 1)).array
+						~ '^'.repeat(max(0, cast(int)(actual.endColumn - actual.startColumn))).array;
+				size_t paddingWidth = max(expectedRange.length, actualRange.length);
+				immutable string errors = "Wrong warning range: expected %s, but was %s\nFrom source code at (%s:?):\n%s\n%-*s <-- expected\n%-*s <-- actual".format(
+						[message.startColumn, message.endColumn],
+						[actual.startColumn, actual.endColumn],
+						lineNo, codeLines[lineNo - line].replace("\t", " "),
+						paddingWidth, expectedRange,
+						paddingWidth, actualRange);
+				throw new AssertError(errors, file, lineNo);
+			}
+			unmatched = unmatched.remove!(a => a == exact[0]);
 		}
+		warnings[lineNo] = unmatched;
 	}
 
 	// Throw an assert error if there were any warnings that were not expected
 	string[] unexpectedWarnings;
-	foreach (lineNo, warning; warnings)
-	{
-		// Unexpected warning
-		if (lineNo !in messages)
-		{
+	foreach (lineNo, lineWarnings; warnings)
+		foreach (warning; lineWarnings)
 			unexpectedWarnings ~= "%s\nFrom source code at (%s:?):\n%s".format(warning,
 					lineNo, codeLines[lineNo - line]);
-		}
-	}
 	if (unexpectedWarnings.length)
 	{
 		immutable string message = "Unexpected warnings:\n" ~ unexpectedWarnings.join("\n");
 		throw new AssertError(message, file, line);
 	}
+}
+
+unittest
+{
+	import dscanner.analysis.config : Check, disabledConfig;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.vague_names_check = Check.enabled;
+	sac.vague_names = "x,temp";
+
+	assertAnalyzerWarningsDMD(q{
+		void f() { int x, temp; } /+
+		               ^ [warn]: Name `x` is vague; use a name that says what it holds.
+		                  ^^^^ [warn]: Name `temp` is vague; use a name that says what it holds. +/
+	}c, sac);
+}
+
+unittest
+{
+	import core.exception : AssertError;
+	import dscanner.analysis.config : Check, disabledConfig;
+	import std.exception : assertThrown;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.vague_names_check = Check.enabled;
+	sac.vague_names = "x,temp";
+
+	assertThrown!AssertError(assertAnalyzerWarningsDMD(q{
+		void f() { int x, temp; } /+
+		               ^ [warn]: Name `x` is vague; use a name that says what it holds. +/
+	}c, sac));
+}
+
+unittest
+{
+	import dscanner.analysis.config : Check, disabledConfig;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.vague_names_check = Check.enabled;
+	sac.vague_names = "data";
+
+	assertAnalyzerWarningsDMDAt("pkg/example.d", q{
+		module pkg.example;
+		int data; /+
+		    ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+	}c, sac);
 }

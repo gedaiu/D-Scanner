@@ -462,12 +462,27 @@ protected:
 	}
 }
 
+/// Visits the range or aggregate expression of a declaration-level `static foreach`, which the base traversal skips
+extern (D) void acceptStaticForeachOperands(StaticForeach, Visitor)(StaticForeach staticForeach, Visitor visitor)
+{
+	if (staticForeach.aggrfe)
+		staticForeach.aggrfe.accept(visitor);
+	if (staticForeach.rangefe)
+		staticForeach.rangefe.accept(visitor);
+}
+
 /// Collects the path of every import in a module, including local and late imports
 extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
 	string[][] modules;
+
+	override void visit(AST.StaticForeachDeclaration declaration)
+	{
+		super.visit(declaration);
+		acceptStaticForeachOperands(declaration.sfe, this);
+	}
 
 	override void visit(AST.Import imported)
 	{

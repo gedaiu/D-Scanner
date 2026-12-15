@@ -76,6 +76,8 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 		}
 		if (auto visibilityDeclaration = member.isVisibilityDeclaration())
 			return collect(visibilityDeclaration.decl, visibilityDeclaration.visibility.kind == AST.Visibility.Kind.public_);
+		if (isTransparentAttribute(member))
+			return collect((cast(AST.AttribDeclaration) cast(void*) member).decl, isPublic);
 		if (isConditional(member))
 		{
 			auto conditionalDeclaration = cast(AST.ConditionalDeclaration) cast(void*) member;
@@ -83,6 +85,11 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 			return collect(conditionalDeclaration.elsedecl, isPublic);
 		}
 		hasOtherDeclaration = true;
+	}
+
+	extern (D) private static bool isTransparentAttribute(AST.Dsymbol member)
+	{
+		return member.dsym == AST.DSYM.storageClassDeclaration || member.dsym == AST.DSYM.userAttributeDeclaration;
 	}
 
 	extern (D) private static bool isConditional(AST.Dsymbol member)
@@ -413,4 +420,26 @@ unittest
 	parseDmdModule("src/foo/package.d", code).accept(check);
 
 	assert(check.messages.length == 0);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		module api;
+		public { deprecated("use std.stdio") import std.stdio; void helper() {} }
+	}c, publicImportOnlyConfig());
+
+	assertAnalyzerWarnings(q{
+		module api; /+
+		       ^^^ [warn]: Module `api` only re-exports other modules; rename it to package.d or add declarations. +/
+		public { deprecated("use std.stdio") import std.stdio; }
+	}c, publicImportOnlyConfig());
+
+	assertAnalyzerWarnings(q{
+		module api; /+
+		       ^^^ [warn]: Module `api` only re-exports other modules; rename it to package.d or add declarations. +/
+		public { @("tag") import std.stdio; }
+	}c, publicImportOnlyConfig());
 }

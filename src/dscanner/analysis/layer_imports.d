@@ -42,6 +42,12 @@ extern (C++) class LayerImportsCheck(AST) : BaseAnalyzerDmd
 		super.visit(mod);
 	}
 
+	override void visit(AST.StaticForeachDeclaration declaration)
+	{
+		super.visit(declaration);
+		acceptStaticForeachOperands(declaration.sfe, this);
+	}
+
 	override void visit(AST.Import imported)
 	{
 		import std.array : join;
@@ -344,5 +350,30 @@ unittest
 		import app.ui.button;
 		import app.core; /+
 		       ^^^^^^^^ [warn]: Module `app.ui.widget` in layer `app.ui` imports `app.core` from the higher layer `app`. +/
+	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	const sac = layeringConfig("app,domain");
+
+	assertAnalyzerWarnings(q{
+		module domain.model;
+		static foreach (i; 0 .. (() { import app.ui; return 1; })()) {} /+
+		                                     ^^^^^^ [warn]: Module `domain.model` in layer `domain` imports `app.ui` from the higher layer `app`. +/
+	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	const sac = layeringConfig("app,domain");
+
+	assertAnalyzerWarnings(q{
+		module domain.model;
+		static foreach (i; 0 .. (() { import domain.other; return 1; })()) {}
 	}c, sac);
 }

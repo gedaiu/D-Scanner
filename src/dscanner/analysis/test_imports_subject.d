@@ -349,3 +349,19 @@ unittest
 		import foo.bar;
 	}c, enabledConfig());
 }
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		module demo_test;
+		static foreach (i; 0 .. (() { import demo; return 1; })()) {}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		module demo_test; /+
+		       ^^^^^^^^^ [warn]: Test module `demo_test` never imports `demo`. +/
+		static foreach (i; 0 .. (() { import other; return 1; })()) {}
+	}c, enabledConfig());
+}
