@@ -176,6 +176,9 @@ struct StaticAnalysisConfig
 	@INI("Check for loops nested inside other loops")
 	string nested_loop_check = Check.disabled;
 
+	@INI("Check for if statements that only throw, which could use enforce")
+	string enforce_check = Check.disabled;
+
 	@INI("Check for conditions with too many && and || operators")
 	string max_boolean_operators_check = Check.disabled;
 
