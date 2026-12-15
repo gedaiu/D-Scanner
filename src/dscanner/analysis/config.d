@@ -176,6 +176,12 @@ struct StaticAnalysisConfig
 	@INI("Check for loops nested inside other loops")
 	string nested_loop_check = Check.disabled;
 
+	@INI("Check for conditions with too many && and || operators")
+	string max_boolean_operators_check = Check.disabled;
+
+	@INI("Maximum number of && and || operators in a condition")
+	int max_boolean_operators = 2;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 

@@ -38,6 +38,7 @@ import dscanner.analysis.length_subtraction : LengthSubtractionCheck;
 import dscanner.analysis.line_length : LineLengthCheck;
 import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
+import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
 import dscanner.analysis.mismatched_args : MismatchedArgumentCheck;
 import dscanner.analysis.numbers : NumberStyleCheck;
 import dscanner.analysis.objectconst : ObjectConstCheck;
@@ -257,6 +258,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new NestedLoopCheck!ASTCodegen(
 			fileName,
 			config.nested_loop_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(MaxBooleanOperatorsCheck!ASTCodegen)(config))
+		visitors ~= new MaxBooleanOperatorsCheck!ASTCodegen(
+			fileName,
+			config.max_boolean_operators_check == Check.skipTests && !ut,
+			config.max_boolean_operators
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
