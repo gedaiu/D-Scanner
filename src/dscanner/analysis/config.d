@@ -218,6 +218,12 @@ struct StaticAnalysisConfig
 	@INI("Check for assignments to function parameters")
 	string param_mutation_check = Check.disabled;
 
+	@INI("Check for local variables declared far from their first use")
+	string declare_near_use_check = Check.disabled;
+
+	@INI("Maximum number of lines between a local variable declaration and its first use")
+	int max_declaration_distance = 5;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
