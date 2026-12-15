@@ -203,6 +203,9 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of dots in a member access chain")
 	int max_member_chain = 2;
 
+	@INI("Check for bool parameters and bare true or false arguments")
+	string flag_params_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
