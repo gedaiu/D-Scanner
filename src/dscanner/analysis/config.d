@@ -218,6 +218,9 @@ struct StaticAnalysisConfig
 	@INI("Check for assignments to function parameters")
 	string param_mutation_check = Check.disabled;
 
+	@INI("Check for module-level functions declared above the function that first calls them")
+	string callee_below_caller_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
