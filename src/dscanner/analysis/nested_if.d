@@ -34,12 +34,12 @@ extern (C++) class NestedIfCheck(AST) : BaseAnalyzerDmd
 		elseIfBranches = elseIfBranches[0 .. $ - 1];
 	}
 
-	// every function, nested function and lambda starts a new nesting level
-	override void visit(AST.FuncDeclaration func)
+	// every function, template, constructor, nested function and lambda starts a new nesting level
+	override void visitFuncBody(AST.FuncDeclaration func)
 	{
 		const outerDepth = ifDepth;
 		ifDepth = 0;
-		super.visit(func);
+		super.visitFuncBody(func);
 		ifDepth = outerDepth;
 	}
 
@@ -323,6 +323,29 @@ unittest
 				{
 					if (b) {} /+
 					^^ [warn]: Nested if statement; use early returns or combine conditions. +/
+				}
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void outer(bool b)
+		{
+			if (b)
+			{
+				void inner(T)(T x) { if (x) {} }
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void outer(bool b)
+		{
+			if (b)
+			{
+				struct Local
+				{
+					this(int x) { if (x) {} }
 				}
 			}
 		}

@@ -48,11 +48,11 @@ extern (C++) class NestedLoopCheck(AST) : BaseAnalyzerDmd
 		compileTimeLoops = compileTimeLoops[0 .. $ - 2];
 	}
 
-	override void visit(AST.FuncDeclaration func)
+	override void visitFuncBody(AST.FuncDeclaration func)
 	{
 		const outerDepth = loopDepth;
 		loopDepth = 0;
-		super.visit(func);
+		super.visitFuncBody(func);
 		loopDepth = outerDepth;
 	}
 
@@ -466,6 +466,30 @@ unittest
 				^^^ [warn]: Nested loop; extract the inner loop into a function or use range algorithms. +/
 			}
 			for (;;) {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void outer()
+		{
+			for (;;)
+			{
+				void inner(T)(T n) { while (n--) {} }
+				break;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void outer()
+		{
+			for (;;)
+			{
+				struct Local
+				{
+					this(int n) { while (n--) {} }
+				}
+			}
 		}
 	}c, sac);
 }

@@ -1,7 +1,8 @@
 module dscanner.analysis.polymorphism;
 
 import dscanner.analysis.base;
-import dmd.tokens : EXP;
+import dscanner.analysis.source_range : findToken;
+import dmd.tokens : EXP, TOK;
 import dmd.visitor;
 import dmd.visitor.transitive;
 import std.format : format;
@@ -37,9 +38,10 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		stmt._body.accept(cases);
 		const field = tagAccess(stmt.condition).field;
 		if (field !is null && cases.count >= minBranches)
-			addErrorMessage(
-				[stmt.loc.fileOffset, stmt.loc.fileOffset + "switch".length],
-				KEY, format!MESSAGE(field));
+		{
+			const keyword = findToken(source, stmt.loc.fileOffset, TOK.switch_);
+			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(field));
+		}
 		super.visit(stmt);
 	}
 
@@ -68,7 +70,10 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	extern (D) private TagAccess comparedTagAccess(AST.Expression condition)
 	{
 		auto equality = condition.isEqualExp();
-		return equality is null || equality.op != EXP.equal ? TagAccess() : tagAccess(equality.e1);
+		if (equality is null || equality.op != EXP.equal)
+			return TagAccess();
+		const left = tagAccess(equality.e1);
+		return left.field !is null ? left : tagAccess(equality.e2);
 	}
 
 	extern (D) private void visitBranches(AST.IfStatement stmt)
@@ -103,6 +108,12 @@ extern (C++) private class CaseCounter(AST) : SemanticTimeTransitiveVisitor
 	int count;
 
 	override void visit(AST.CaseStatement stmt)
+	{
+		count++;
+		super.visit(stmt);
+	}
+
+	override void visit(AST.CaseRangeStatement stmt)
 	{
 		count++;
 		super.visit(stmt);
@@ -469,6 +480,44 @@ unittest
 				break;
 			case B: break;
 			default: break;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { int kind; }
+		void test(S x)
+		{
+			if (1 == x.kind) {} /+
+			^^ [warn]: Dispatch on `kind`; consider polymorphism instead. +/
+			else if (2 == x.kind) {}
+			else if (3 == x.kind) {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			switch (x.kind) /+
+			^^^^^^ [warn]: Dispatch on `kind`; consider polymorphism instead. +/
+			{
+			case 1: .. case 3: break;
+			case 4: break;
+			case 5: break;
+			default: break;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(K v)
+		{
+			final switch (v.kind) /+
+			      ^^^^^^ [warn]: Dispatch on `kind`; consider polymorphism instead. +/
+			{
+			case K.a: break;
+			case K.b: break;
+			case K.c: break;
 			}
 		}
 	}c, sac);

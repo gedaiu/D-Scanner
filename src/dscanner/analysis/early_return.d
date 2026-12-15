@@ -16,14 +16,14 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 		super(fileName, skipTests);
 	}
 
-	override void visit(AST.FuncDeclaration func)
+	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		super.visit(func);
+		super.visitFuncBody(func);
 		auto body_ = func.fbody ? func.fbody.isCompoundStatement() : null;
-		if (body_ is null || body_.statements.length != 1)
+		if (body_ is null || body_.statements.length != 1 || func.isUnitTestDeclaration() !is null)
 			return;
 		auto soleIf = body_.statements.opIndex(0).isIfStatement();
-		if (soleIf is null || soleIf.elsebody !is null || isEmptyBlock(soleIf.ifbody))
+		if (soleIf is null || soleIf.elsebody !is null || isEmptyBlock(soleIf.ifbody) || isGuardClause(soleIf.ifbody))
 			return;
 		addErrorMessage([soleIf.loc.fileOffset, soleIf.loc.fileOffset + "if".length], KEY, MESSAGE);
 	}
@@ -38,6 +38,15 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 		auto scoped = stmt.isScopeStatement();
 		auto block = scoped ? scoped.statement.isCompoundStatement() : stmt.isCompoundStatement();
 		return block !is null && block.statements.length == 0;
+	}
+
+	extern (D) private static bool isGuardClause(AST.Statement stmt)
+	{
+		if (auto scoped = stmt.isScopeStatement())
+			return isGuardClause(scoped.statement);
+		if (auto block = stmt.isCompoundStatement())
+			return block.statements.length == 1 && isGuardClause(block.statements.opIndex(0));
+		return stmt.isReturnStatement() !is null;
 	}
 }
 
@@ -205,6 +214,42 @@ unittest
 		void other()
 		{
 			debug { if (a) { work(); } }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void save(T)(T ready)
+		{
+			if (ready) /+
+			^^ [warn]: Function body is a single if; invert the condition and return early. +/
+			{
+				assert(ready);
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Widget
+		{
+			this(int x)
+			{
+				if (x) /+
+				^^ [warn]: Function body is a single if; invert the condition and return early. +/
+				{
+					work();
+				}
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void first(bool done)
+		{
+			if (done) return;
+		}
+		int second(bool done)
+		{
+			if (done) { return 1; }
 		}
 	}c, sac);
 }

@@ -62,7 +62,11 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 	extern (D) private static AST.Expression conditionOf(AST.Statement statement)
 	{
 		if (auto ifStatement = statement.isIfStatement())
-			return ifStatement.condition;
+		{
+			const rethrowsOnBothArms = ifStatement.elsebody !is null
+				&& onlyThrows(ifStatement.ifbody) && onlyThrows(ifStatement.elsebody);
+			return rethrowsOnBothArms ? null : ifStatement.condition;
+		}
 
 		auto switchStatement = statement.isSwitchStatement();
 		return switchStatement is null ? null : switchStatement.condition;
@@ -79,12 +83,24 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 		=> statement.isReturnStatement() !is null || statement.isContinueStatement() !is null
 			|| statement.isBreakStatement() !is null || statement.isGotoStatement() !is null;
 
-	extern (D) private static AST.Statement[] statementsOf(AST.Statement handler)
+	extern (D) private static AST.Statement[] statementsOf(AST.Statement statement)
 	{
-		auto block = handler.isScopeStatement();
-		auto handlerBody = block is null ? handler : block.statement;
-		auto compound = handlerBody.isCompoundStatement();
-		return compound is null ? [handlerBody] : compound.statements[];
+		if (auto block = statement.isScopeStatement())
+			return statementsOf(block.statement);
+		auto compound = statement.isCompoundStatement();
+		if (compound is null)
+			return [statement];
+
+		AST.Statement[] flattened;
+		foreach (nested; compound.statements[])
+			flattened ~= statementsOf(nested);
+		return flattened;
+	}
+
+	extern (D) private static bool onlyThrows(AST.Statement arm)
+	{
+		auto statements = statementsOf(arm);
+		return statements.length == 1 && statements[0].isThrowStatement() !is null;
 	}
 }
 
@@ -485,6 +501,32 @@ unittest
 			catch (Exception e) /+
 			^^^^^ [warn]: Catch swallows the exception. +/
 				return;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			try {}
+			catch (Exception e)
+			{
+				if (e.next) throw e.next;
+				else throw e;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			try {}
+			catch (Exception e) /+
+			^^^^^ [warn]: Catch swallows the exception. +/
+			{
+				{
+					return;
+				}
+			}
 		}
 	}c, sac);
 }

@@ -20,8 +20,9 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 	{
 		auto thrown = soleThrow(stmt.ifbody);
 		const throwsNewException = stmt.elsebody is null
+			&& stmt.param is null
 			&& thrown !is null
-			&& thrown.exp.isNewExp() !is null;
+			&& (thrown.exp.isNewExp() !is null || thrown.exp.isNewAnonClassExp() !is null);
 		if (throwsNewException)
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE);
 		super.visit(stmt);
@@ -198,5 +199,21 @@ unittest
 
 		auto lambda = () { if (!ready) throw new Exception("m"); }; /+
 		                   ^^ [warn]: if-throw can be replaced with enforce. +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(Exception e)
+		{
+			if (auto cause = e.next) throw new Exception(cause.msg);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(bool ok)
+		{
+			if (!ok) /+
+			^^ [warn]: if-throw can be replaced with enforce. +/
+				throw new class Exception { this() { super("bad"); } };
+		}
 	}c, sac);
 }
