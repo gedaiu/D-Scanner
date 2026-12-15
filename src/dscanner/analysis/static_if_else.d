@@ -100,11 +100,7 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 					.until!(t => t.value != TOK.whitespace)
 					.count!(t => t.ptr[0] == '\t');
 
-				string lineTerminator = "\n";
-				version (Windows)
-				{
-					lineTerminator = "\r\n";
-				}
+				const lineTerminator = source.canFind("\r\n") ? "\r\n" : "\n";
 
 				string braceStart = " {" ~ lineTerminator ~ "\t";
 				string braceEnd = "}" ~ lineTerminator;
@@ -229,6 +225,12 @@ unittest
 			}
 		}
 	}c, sac);
+
+	// the inserted line breaks follow the source, whatever the platform
+	assertAutoFix(
+		"void bar() {\r\n\tstatic if (false)\r\n\t\tauto a = 0;\r\n\telse if (true) // fix:1\r\n\t\tauto b = 1;\r\n}\r\n",
+		"void bar() {\r\n\tstatic if (false)\r\n\t\tauto a = 0;\r\n\telse {\r\n\t\tif (true) // fix:1\r\n\t\t\tauto b = 1;\r\n\t}\r\n}\r\n",
+		sac);
 
 	stderr.writeln("Unittest for StaticIfElse passed.");
 }
