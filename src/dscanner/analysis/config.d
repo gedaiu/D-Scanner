@@ -233,6 +233,9 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of lines in a non-documentation comment")
 	int max_comment_lines = 5;
 
+	@INI("Check for comments that contain D code")
+	string commented_code_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
