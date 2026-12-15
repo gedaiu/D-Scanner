@@ -257,6 +257,9 @@ struct StaticAnalysisConfig
 	@INI("Check for wall-clock time and unseeded randomness in unittest blocks")
 	string nondeterministic_tests_check = Check.disabled;
 
+	@INI("Check that the module declaration matches the file path")
+	string module_name_matches_file_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 

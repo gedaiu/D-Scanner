@@ -182,6 +182,12 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, bool semantic = false,
 		string file = __FILE__, size_t line = __LINE__)
 {
+	assertAnalyzerWarningsDMDAt("test.d", code, config, semantic, file, line);
+}
+
+void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const StaticAnalysisConfig config,
+		bool semantic = false, string file = __FILE__, size_t line = __LINE__)
+{
 	import dmd.globals : global;
 
 	auto testFileName = "test.d";
@@ -203,7 +209,7 @@ void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, b
 	if (semantic)
 		dmdModule.fullSemantic();
 
-	MessageSet rawWarnings = analyzeDmd(testFileName, dmdModule, getModuleName(dmdModule.md), config);
+	MessageSet rawWarnings = analyzeDmd(analysedFileName, dmdModule, getModuleName(dmdModule.md), config);
 
 	string[] codeLines = code.splitLines();
 
