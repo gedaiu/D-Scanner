@@ -209,6 +209,9 @@ struct StaticAnalysisConfig
 	@INI("Comma-separated list of names vague_names_check reports")
 	string vague_names = "data,temp,tmp,obj,x,foo,bar,stuff,thing,info";
 
+	@INI("Check for negatively phrased names such as isNotReady")
+	string negative_names_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
