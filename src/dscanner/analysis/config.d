@@ -266,6 +266,9 @@ struct StaticAnalysisConfig
 	@INI("Check that a test module imports the module it is named after")
 	string test_imports_subject_check = Check.disabled;
 
+	@INI("Check for classes that only forward every call to a single field")
+	string forwarding_class_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
