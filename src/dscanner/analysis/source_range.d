@@ -17,10 +17,10 @@ struct SourceToken
 }
 
 /// Lazily lexes `source` starting at `offset`, ending before the end of file.
-auto tokensFrom(const(char)[] source, size_t offset)
+/// Comments are skipped unless `includeComments` is set, which yields them as `TOK.comment`.
+auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = false)
 {
 	import dmd.errorsink : ErrorSinkNull;
-	import dmd.globals : global;
 	import dmd.lexer : Lexer;
 
 	static struct Tokens
@@ -48,8 +48,8 @@ auto tokensFrom(const(char)[] source, size_t offset)
 	if (!errorSinkNull)
 		errorSinkNull = new ErrorSinkNull;
 
-	auto lexer = new Lexer(null, source.ptr, offset, source.length, false, false, errorSinkNull,
-		&global.compileEnv);
+	auto lexer = new Lexer(null, source.ptr, offset, source.length, false, includeComments, errorSinkNull,
+		null);
 	lexer.nextToken();
 	return Tokens(lexer, source.ptr);
 }

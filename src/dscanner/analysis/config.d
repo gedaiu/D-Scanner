@@ -218,6 +218,9 @@ struct StaticAnalysisConfig
 	@INI("Check for assignments to function parameters")
 	string param_mutation_check = Check.disabled;
 
+	@INI("Check for comments that contain D code")
+	string commented_code_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
