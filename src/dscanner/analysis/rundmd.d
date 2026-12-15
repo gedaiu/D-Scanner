@@ -41,6 +41,7 @@ import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
+import dscanner.analysis.max_asserts : MaxAssertsCheck;
 import dscanner.analysis.max_comment_lines : MaxCommentLinesCheck;
 import dscanner.analysis.declare_near_use : DeclareNearUseCheck;
 import dscanner.analysis.param_mutation : ParamMutationCheck;
@@ -362,6 +363,9 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.commented_code_check == Check.skipTests && !ut
 		);
+
+	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
+		visitors ~= new MaxAssertsCheck!ASTCodegen(fileName, config.max_asserts);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
 		visitors ~= new CyclomaticComplexityCheck!ASTCodegen(

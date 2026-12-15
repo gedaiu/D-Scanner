@@ -236,6 +236,12 @@ struct StaticAnalysisConfig
 	@INI("Check for comments that contain D code")
 	string commented_code_check = Check.disabled;
 
+	@INI("Check for unittest blocks with too many asserts")
+	string max_asserts_check = Check.disabled;
+
+	@INI("Maximum number of asserts in one unittest block")
+	int max_asserts = 10;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
