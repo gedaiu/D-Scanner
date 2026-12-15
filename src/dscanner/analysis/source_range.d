@@ -7,7 +7,8 @@
 module dscanner.analysis.source_range;
 
 import dmd.expression : Expression;
-import dmd.tokens : TOK;
+import dmd.lexer : Lexer;
+import dmd.tokens : TOK, Token;
 
 /// A token and the byte offsets `[start, end)` it occupies in the source.
 struct SourceToken
@@ -20,38 +21,74 @@ struct SourceToken
 /// Comments are skipped unless `includeComments` is set, which yields them as `TOK.comment`.
 auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = false)
 {
-	import dmd.errorsink : ErrorSinkNull;
-	import dmd.lexer : Lexer;
+	import std.algorithm : startsWith;
+	import std.string : indexOf;
 
 	static struct Tokens
 	{
 		private Lexer lexer;
-		private const(char)* base;
+		private const(char)[] source;
+		private SourceToken current;
 
 		bool empty() const
 		{
-			return lexer.token.value == TOK.endOfFile;
+			return current.value == TOK.endOfFile;
 		}
 
 		SourceToken front() const
 		{
-			return SourceToken(lexer.token.value, lexer.token.ptr - base, lexer.p - base);
+			return current;
 		}
 
 		void popFront()
 		{
+			lexNextFrom(current.end);
+		}
+
+		private void lexNextFrom(size_t offset)
+		{
+			// the lexer is shared by every range over this source, so each one repositions it
+			lexer.p = source.ptr + offset;
+			lexer.token = Token.init;
 			lexer.nextToken();
+			current = SourceToken(lexer.token.value, lexer.token.ptr - source.ptr,
+				endOfToken(source, lexer.p - source.ptr));
 		}
 	}
 
-	__gshared ErrorSinkNull errorSinkNull;
-	if (!errorSinkNull)
-		errorSinkNull = new ErrorSinkNull;
+	auto tokens = Tokens(lexerFor(source, includeComments), source);
+	tokens.lexNextFrom(offset == 0 && source.startsWith("#!") ? source.indexOf('\n') + 1 : offset);
+	return tokens;
+}
 
-	auto lexer = new Lexer(null, source.ptr, offset, source.length, false, includeComments, errorSinkNull,
-		null);
-	lexer.nextToken();
-	return Tokens(lexer, source.ptr);
+/// dmd leaves a line comment ended by U+2028 or U+2029 pointing at the last byte of the separator
+private size_t endOfToken(const(char)[] source, size_t end)
+{
+	const isInsideSeparator = end >= 2 && (source.ptr[end] == 0xA8 || source.ptr[end] == 0xA9)
+		&& source[end - 1] == 0x80 && source[end - 2] == 0xE2;
+	return isInsideSeparator ? end - 2 : end;
+}
+
+/// Creating a lexer reserves a source location range as long as the source in a table that is never
+/// freed, so the lexers are kept for the last source instead of one being created per call.
+private Lexer lexerFor(const(char)[] source, bool includeComments)
+{
+	import dmd.errorsink : ErrorSinkNull;
+
+	static Lexer[2] lexers;
+	static const(char)* cachedBase;
+	static size_t cachedLength;
+
+	if (cachedBase != source.ptr || cachedLength != source.length)
+	{
+		lexers = [null, null];
+		cachedBase = source.ptr;
+		cachedLength = source.length;
+	}
+	if (!lexers[includeComments])
+		lexers[includeComments] = new Lexer(null, source.ptr, 0, source.length, false, includeComments,
+			new ErrorSinkNull, null);
+	return lexers[includeComments];
 }
 
 /// The token starting at `offset`.
@@ -187,6 +224,28 @@ private bool isClosing(TOK value)
 	return value == TOK.rightParenthesis || value == TOK.rightBracket || value == TOK.rightCurly;
 }
 
+/// `[start, end)` of every `unittest` block, from the keyword to the closing brace.
+size_t[2][] unittestExtents(const(char)[] source)
+{
+	size_t[2][] extents;
+	foreach (token; tokensFrom(source, 0))
+	{
+		if (token.value != TOK.unittest_)
+			continue;
+		const opening = findToken(source, token.end, TOK.leftCurly).start;
+		extents ~= [token.start, balancedEnd(source, opening, opening)];
+	}
+	return extents;
+}
+
+/// Whether `offset` lies inside one of `extents`.
+bool isWithin(const size_t[2][] extents, size_t offset)
+{
+	import std.algorithm : any;
+
+	return extents.any!(extent => extent[0] <= offset && offset < extent[1]);
+}
+
 /// 1-based lines and byte columns of a `[start, end)` offset pair.
 struct SourcePositions
 {
@@ -196,17 +255,38 @@ struct SourcePositions
 /// ditto
 SourcePositions positionsOf(const(char)[] source, size_t[2] offsets)
 {
-	import std.algorithm : count;
-	import std.string : lastIndexOf;
-
 	SourcePositions positions;
 	foreach (i, offset; offsets)
 	{
-		const before = source[0 .. offset];
-		positions.lines[i] = before.count('\n') + 1;
-		positions.columns[i] = offset - (before.lastIndexOf('\n') + 1) + 1;
+		positions.lines[i] = lineBreaksBefore(source, offset) + 1;
+		positions.columns[i] = offset - lineStartOf(source, offset) + 1;
 	}
 	return positions;
+}
+
+/// Offset where the line containing `offset` starts. A line ends with `\n`, `\r`, `\r\n`, U+2028 or U+2029.
+size_t lineStartOf(const(char)[] source, size_t offset)
+{
+	foreach_reverse (i; 0 .. offset)
+		if (endsLineBreak(source, i))
+			return i + 1;
+	return 0;
+}
+
+private size_t lineBreaksBefore(const(char)[] source, size_t offset)
+{
+	import std.algorithm : count;
+	import std.range : iota;
+
+	return iota(offset).count!(i => endsLineBreak(source, i)
+		&& !(source[i] == '\r' && i + 1 < source.length && source[i + 1] == '\n'));
+}
+
+private bool endsLineBreak(const(char)[] source, size_t i)
+{
+	const isSeparatorEnd = i >= 2 && (source[i] == 0xA8 || source[i] == 0xA9)
+		&& source[i - 1] == 0x80 && source[i - 2] == 0xE2;
+	return source[i] == '\n' || source[i] == '\r' || isSeparatorEnd;
 }
 
 /// `[start, end)` offsets of the source text `expression` was parsed from.
@@ -279,4 +359,58 @@ unittest
 	assert(declarationStart("struct S { /// doc\n\t@safe bool empty(); }", 30) == 20);
 	assert(qualifiedNameEnd("import a.bc.d : x;", 7) == 13);
 	assert(positionsOf(source, [10, 27]) == SourcePositions([1, 2], [11, 4]));
+}
+
+unittest
+{
+	import dmd.errorsink : ErrorSinkNull;
+	import dmd.lexer : Lexer;
+
+	static size_t nextLocationIndex()
+	{
+		return new Lexer(null, "".ptr, 0, 0, false, false, new ErrorSinkNull, null).baseLoc.startIndex;
+	}
+
+	enum source = "void f(bool a) { if (a) {} if (a) {} }";
+	const before = nextLocationIndex();
+	foreach (offset; 0 .. 50)
+		tokenAt(source, offset % source.length);
+	assert(nextLocationIndex() - before <= 2 * (source.length + 1) + 1);
+}
+
+unittest
+{
+	enum source = "int a = b;";
+	auto first = tokensFrom(source, 0);
+	auto second = tokensFrom(source, 6);
+	first.popFront();
+	second.popFront();
+	first.popFront();
+	assert(first.front == SourceToken(TOK.assign, 6, 7));
+	assert(second.front == SourceToken(TOK.identifier, 8, 9));
+}
+
+unittest
+{
+	enum source = "a\rb\r\nc\nd\xE2\x80\xA8e";
+	assert(positionsOf(source, [2, 5]) == SourcePositions([2, 3], [1, 1]));
+	assert(positionsOf(source, [7, 11]) == SourcePositions([4, 5], [1, 1]));
+}
+
+unittest
+{
+	enum source = "int a; unittest { if (a) { } } void f() {} unittest {}";
+	const extents = unittestExtents(source);
+	assert(extents == [[7, 30], [43, 54]]);
+	assert(isWithin(extents, 20));
+	assert(!isWithin(extents, 30));
+}
+
+unittest
+{
+	import std.algorithm : map;
+	import std.array : array;
+
+	enum source = "} // end\xE2\x80\xA8int n;";
+	assert(tokensFrom(source, 0, true).map!(t => [t.start, t.end]).array == [[0, 1], [2, 8], [11, 14], [15, 16], [16, 17]]);
 }

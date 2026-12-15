@@ -364,20 +364,20 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 	if (moduleName.shouldRunDmd!(MaxCommentLinesCheck!ASTCodegen)(config))
 		visitors ~= new MaxCommentLinesCheck!ASTCodegen(
 			fileName,
-			config.max_comment_lines_check == Check.skipTests && !ut,
+			config.max_comment_lines_check == Check.skipTests,
 			config.max_comment_lines
 		);
 
 	if (moduleName.shouldRunDmd!(CommentedCodeCheck!ASTCodegen)(config))
 		visitors ~= new CommentedCodeCheck!ASTCodegen(
 			fileName,
-			config.commented_code_check == Check.skipTests && !ut
+			config.commented_code_check == Check.skipTests
 		);
 
 	if (moduleName.shouldRunDmd!(ClosingBraceCommentCheck!ASTCodegen)(config))
 		visitors ~= new ClosingBraceCommentCheck!ASTCodegen(
 			fileName,
-			config.closing_brace_comment_check == Check.skipTests && !ut
+			config.closing_brace_comment_check == Check.skipTests
 		);
 
 	if (moduleName.shouldRunDmd!(HybridClassCheck!ASTCodegen)(config))

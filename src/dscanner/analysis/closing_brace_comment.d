@@ -1,6 +1,7 @@
 module dscanner.analysis.closing_brace_comment;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents;
 
 /// Checks for comments placed after a closing brace, such as `} // end if`
 extern (C++) class ClosingBraceCommentCheck(AST) : BaseAnalyzerDmd
@@ -18,8 +19,10 @@ extern (C++) class ClosingBraceCommentCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module)
 	{
+		const skipped = skipTests ? unittestExtents(source) : null;
 		foreach (comment; commentsAfterClosingBrace(source))
-			addErrorMessage(comment, KEY, MESSAGE);
+			if (!skipped.isWithin(comment[0]))
+				addErrorMessage(comment, KEY, MESSAGE);
 	}
 }
 
@@ -27,7 +30,6 @@ private size_t[2][] commentsAfterClosingBrace(const(char)[] source)
 {
 	import dscanner.analysis.source_range : tokensFrom;
 	import dmd.tokens : TOK;
-	import std.algorithm : canFind;
 	import std.string : lineSplitter;
 
 	size_t[2][] comments;
@@ -37,7 +39,7 @@ private size_t[2][] commentsAfterClosingBrace(const(char)[] source)
 	foreach (token; tokensFrom(source, 0, true))
 	{
 		const isCommentOnBraceLine = token.value == TOK.comment && (followsLineStartBrace || followsBraceSemicolon)
-			&& !source[braceOffset .. token.start].canFind('\n');
+			&& lineStartOf(source, token.start) <= braceOffset;
 		if (isCommentOnBraceLine)
 			comments ~= [token.start, token.start + source[token.start .. token.end].lineSplitter.front.length];
 		followsBraceSemicolon = token.value == TOK.semicolon && followsLineStartBrace;
@@ -51,10 +53,9 @@ private size_t[2][] commentsAfterClosingBrace(const(char)[] source)
 private bool startsLine(const(char)[] source, size_t offset)
 {
 	import std.algorithm : all;
-	import std.ascii : isWhite;
-	import std.string : lastIndexOf;
+	import std.uni : isWhite;
 
-	return source[source[0 .. offset].lastIndexOf('\n') + 1 .. offset].all!isWhite;
+	return source[lineStartOf(source, offset) .. offset].all!isWhite;
 }
 
 version (unittest)
@@ -295,4 +296,34 @@ unittest
 			int x;
 		}; // the brace ends the token string
 	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	auto skipping = disabledConfig();
+	skipping.closing_brace_comment_check = Check.skipTests;
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			if (true)
+			{
+			} // end if
+		}
+	}c, skipping);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+		} // [warn]: Comment after a closing brace; shorten the block or extract a function instead.
+		unittest {}
+	}c, skipping);
+
+	assertAnalyzerWarnings("void f() {\r} // [warn]: Comment after a closing brace; shorten the block or extract a function instead.\r",
+		enabledConfig());
+
+	assertAnalyzerWarnings("void f() {\n} // [warn]: Comment after a closing brace; shorten the block or extract a function instead.\xE2\x80\xA8int n;\n",
+		enabledConfig());
 }

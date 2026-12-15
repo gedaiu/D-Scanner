@@ -1,6 +1,7 @@
 module dscanner.analysis.commented_code;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents;
 
 /// Checks for comments that contain D code
 extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
@@ -18,8 +19,9 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module)
 	{
+		const skipped = skipTests ? unittestExtents(source) : null;
 		foreach (comment; commentsIn(source))
-			if (isCode(comment.text))
+			if (isCode(comment.text) && !skipped.isWithin(comment.start))
 				addErrorMessage([comment.start, comment.firstLineEnd], KEY, MESSAGE);
 	}
 }
@@ -71,16 +73,14 @@ private bool isDocumentation(const(char)[] raw)
 
 private bool isAloneOnLine(const(char)[] source, size_t offset)
 {
-	import std.string : lastIndexOf;
-
-	return isIndentation(source[source[0 .. offset].lastIndexOf('\n') + 1 .. offset]);
+	return isIndentation(source[lineStartOf(source, offset) .. offset]);
 }
 
 private bool isOnNextLine(const(char)[] gap)
 {
 	import std.string : chompPrefix;
 
-	return isIndentation(gap.chompPrefix("\r\n").chompPrefix("\n"));
+	return isIndentation(gap.chompPrefix("\r\n").chompPrefix("\n").chompPrefix("\r"));
 }
 
 private bool isIndentation(const(char)[] text)
@@ -98,7 +98,8 @@ private const(char)[] contentOf(const(char)[] raw)
 
 	if (raw.startsWith("//"))
 		return raw[2 .. $];
-	return raw[2 .. $ - 2].lineSplitter.map!(line => line.stripLeft.chompPrefix("*")).join("\n");
+	const decoration = raw.startsWith("/+") ? "+" : "*";
+	return raw[2 .. $ - 2].lineSplitter.map!(line => line.stripLeft.chompPrefix(decoration)).join("\n");
 }
 
 private bool isCode(const(char)[] text)
@@ -116,7 +117,8 @@ private bool hasStatementOrBlockToken(const(char)[] text)
 
 	const terminated = text ~ '\0';
 	const kinds = tokensFrom(terminated[0 .. $ - 1], 0).map!(token => token.value).array;
-	return kinds.any!(kind => kind == TOK.semicolon || kind == TOK.leftCurly)
+	const isTwoWordsAndSemicolon = kinds == [TOK.identifier, TOK.identifier, TOK.semicolon];
+	return !isTwoWordsAndSemicolon && kinds.any!(kind => kind == TOK.semicolon || kind == TOK.leftCurly)
 		&& kinds.any!(kind => kind != TOK.semicolon);
 }
 
@@ -380,4 +382,37 @@ unittest
 		// 日本語のコメント。 ;
 		void f() {}
 	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	auto skipping = disabledConfig();
+	skipping.commented_code_check = Check.skipTests;
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			// int old;
+		}
+	}c, skipping);
+
+	assertAnalyzerWarnings(q{
+		//int x = 1; // [warn]: Comment contains code; delete it, version control remembers.
+		unittest {}
+	}c, skipping);
+
+	assertAnalyzerWarnings(q{
+		// If needed;
+
+		// Note that;
+		void f() {}
+	}c, enabledConfig());
+
+	assertWarnedLines(q{
+		/+
+		 + return 1;
+		 +/
+	}c, enabledConfig(), [2]);
 }

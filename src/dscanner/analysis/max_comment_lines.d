@@ -1,7 +1,7 @@
 module dscanner.analysis.max_comment_lines;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : tokensFrom;
+import dscanner.analysis.source_range : isWithin, lineStartOf, tokensFrom, unittestExtents;
 import dmd.tokens : TOK;
 import std.format : format;
 
@@ -24,8 +24,9 @@ extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
+		const skipped = skipTests ? unittestExtents(source) : null;
 		foreach (block; commentBlocks(source))
-			if (block.lineCount > maxLines)
+			if (block.lineCount > maxLines && !skipped.isWithin(block.firstLine[0]))
 				addErrorMessage(block.firstLine, KEY, format!MESSAGE(block.lineCount, maxLines));
 	}
 }
@@ -40,8 +41,8 @@ private struct CommentBlock
 
 private CommentBlock[] commentBlocks(const(char)[] source)
 {
-	import std.algorithm.searching : canFind, startsWith;
-	import std.string : indexOf, stripRight;
+	import std.algorithm.searching : startsWith;
+	import std.string : lineSplitter, stripRight;
 
 	CommentBlock[] blocks;
 	bool isBeforeFirstToken = true;
@@ -55,7 +56,7 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 		if (isDocComment(text))
 			continue;
 		const end = token.start + text.length;
-		const firstLineEnd = token.start + (text.canFind('\n') ? text.indexOf('\n') : text.length);
+		const firstLineEnd = token.start + text.lineSplitter.front.length;
 		const isOwnLine = startsLine(source, token.start);
 		if (!text.startsWith("//"))
 			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false);
@@ -75,32 +76,33 @@ private bool isDocComment(const(char)[] text)
 {
 	import std.algorithm.searching : startsWith;
 
-	return (text.startsWith("///") && !text.startsWith("////")) || text.startsWith("/**")
-		|| text.startsWith("/++");
+	return text.startsWith("///") || text.startsWith("/**") || text.startsWith("/++");
 }
 
 private int lineCountOf(const(char)[] text)
 {
-	import std.algorithm.searching : count;
+	import std.range : walkLength;
+	import std.string : lineSplitter;
 
-	return cast(int) text.count('\n') + 1;
+	return cast(int) text.lineSplitter.walkLength;
 }
 
 private bool startsLine(const(char)[] source, size_t offset)
 {
 	import std.algorithm.searching : all;
-	import std.ascii : isWhite;
-	import std.string : lastIndexOf;
+	import std.uni : isWhite;
 
-	return source[source[0 .. offset].lastIndexOf('\n') + 1 .. offset].all!isWhite;
+	return source[lineStartOf(source, offset) .. offset].all!isWhite;
 }
 
 private bool isOnNextLine(const(char)[] gap)
 {
-	import std.algorithm.searching : all, count;
-	import std.ascii : isWhite;
+	import std.algorithm.searching : all;
+	import std.range : walkLength;
+	import std.string : lineSplitter;
+	import std.uni : isWhite;
 
-	return gap.count('\n') == 1 && gap.all!isWhite;
+	return gap.lineSplitter.walkLength == 2 && gap.all!isWhite;
 }
 
 unittest
@@ -287,7 +289,7 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		void test() {}
-		//////// [warn]: Comment has 6 lines; the maximum is 5.
+		//////// one
 		//////// two
 		//////// three
 		//////// four
@@ -330,4 +332,47 @@ unittest
 	}c, strict);
 
 
+}
+
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	StaticAnalysisConfig skipping = disabledConfig();
+	skipping.max_comment_lines_check = Check.skipTests;
+	skipping.max_comment_lines = 1;
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			// one
+			// two
+		}
+	}c, skipping);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// [warn]: Comment has 2 lines; the maximum is 1.
+		// two
+		unittest {}
+	}c, skipping);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		//// First sentence.
+		//// Second sentence.
+		void f() {}
+	}c, skipping);
+
+	StaticAnalysisConfig twoLines = skipping;
+	twoLines.max_comment_lines = 2;
+	StaticAnalysisConfig noLines = skipping;
+	noLines.max_comment_lines = 0;
+
+	assertAnalyzerWarnings("module m;\r/* a /+\r^^^^^^^ [warn]: Comment has 4 lines; the maximum is 2. +/\rb\rc */\r",
+		twoLines);
+
+	assertAnalyzerWarnings("void f() {}\n\t// [warn]: Comment has 1 lines; the maximum is 0.\xE2\x80\xA8int n;\n",
+		noLines);
 }
