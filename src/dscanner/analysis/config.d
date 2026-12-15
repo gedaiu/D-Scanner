@@ -236,6 +236,9 @@ struct StaticAnalysisConfig
 	@INI("Check for comments that contain D code")
 	string commented_code_check = Check.disabled;
 
+	@INI("Check for classes that mix public mutable fields with methods")
+	string hybrid_class_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
