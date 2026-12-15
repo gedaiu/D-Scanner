@@ -8,6 +8,13 @@ import dmd.tokens : TOK;
  * Checks for selective (`import a : b;`) and renamed (`import r = a;`)
  * imports whose bound names never appear in the module. Plain imports can
  * not be checked without semantic analysis and are ignored.
+ *
+ * Known limitations: names are tracked module-wide rather than per scope,
+ * and a template mixin defined in another module that uses an import from
+ * its instantiation site is not seen, so that import is reported as unused.
+ * Modules using string mixins, interpolated strings or `__traits` member
+ * lookups are skipped, and any `foreach` counts as a use of the range
+ * primitives.
  */
 extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 {
@@ -17,13 +24,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.suspicious.unused_import";
 	enum string MESSAGE = "Imported symbol `%s` is never used.";
 
-	private static struct ImportedName
-	{
-		string name;
-		size_t[2] range;
-	}
-
-	private ImportedName[] importedNames;
+	private SourceToken[] importNames;
+	private SourceToken[] importTokens;
 	private bool isVisibleOutsideModule;
 
 	extern (D) this(string fileName, bool skipTests = false)
@@ -41,47 +43,46 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.dsymbol : Visibility;
 
-		const wasVisible = isVisibleOutsideModule;
-		isVisibleOutsideModule = declaration.visibility.kind >= Visibility.Kind.package_;
-		super.visit(declaration);
-		isVisibleOutsideModule = wasVisible;
+		visitWithVisibility(declaration, declaration.visibility.kind >= Visibility.Kind.package_);
 	}
 
-	override void visit(AST.FuncDeclaration declaration)
+	override void visit(AST.ImportStatement statement)
+	{
+		visitWithVisibility(statement, false);
+	}
+
+	override void visit(AST.TemplateDeclaration declaration)
+	{
+		visitWithVisibility(declaration, declaration.ismixin);
+	}
+
+	extern (D) private void visitWithVisibility(Node)(Node node, bool isVisible)
 	{
 		const wasVisible = isVisibleOutsideModule;
-		isVisibleOutsideModule = false;
-		super.visit(declaration);
+		isVisibleOutsideModule = isVisible;
+		super.visit(node);
 		isVisibleOutsideModule = wasVisible;
 	}
 
 	override void visit(AST.Import imported)
 	{
-		import std.string : lastIndexOf;
-		import dscanner.analysis.source_range : findIdentifier;
+		import std.algorithm.searching : countUntil;
 
 		if (isVisibleOutsideModule)
 			return;
 
-		void record(SourceToken token)
-		{
-			importedNames ~= ImportedName(source[token.start .. token.end].idup, [token.start, token.end]);
-		}
+		const moduleName = importTokens.countUntil!(token => token.start == imported.loc.fileOffset);
+		if (moduleName < 0)
+			return;
 
-		const moduleNameStart = imported.loc.fileOffset;
 		if (imported.aliasId)
-		{
-			const importKeyword = cast(size_t) source[0 .. moduleNameStart].lastIndexOf("import");
-			record(findIdentifier(source, importKeyword, imported.aliasId.toString()));
-		}
+			importNames ~= importTokens[moduleName - 2];
 
-		size_t searchFrom = moduleNameStart;
-		foreach (i, name; imported.names)
+		auto binding = importTokens[moduleName .. $].countUntil!(token => token.value == TOK.colon) + moduleName + 1;
+		foreach (renamed; imported.aliases)
 		{
-			const renamed = imported.aliases[i];
-			const binding = findIdentifier(source, searchFrom, (renamed ? renamed : name).toString());
-			record(binding);
-			searchFrom = renamed ? findIdentifier(source, binding.end, name.toString()).end : binding.end;
+			importNames ~= importTokens[binding];
+			binding += renamed ? 4 : 2;
 		}
 	}
 
@@ -89,46 +90,74 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		super.visit(m);
-
-		bool[string] usedNames;
-		if (!collectUsedNames(source, usedNames))
+		auto scan = scanTokens(source);
+		if (scan.hidesNames)
 			return;
 
-		foreach (imported; importedNames)
-			if (imported.name !in usedNames)
-				addErrorMessage(imported.range, KEY, MESSAGE.format(imported.name));
+		importTokens = scan.importTokens;
+		super.visit(m);
+
+		foreach (name; importNames)
+		{
+			const text = source[name.start .. name.end];
+			if (text !in scan.usedNames)
+				addErrorMessage([name.start, name.end], KEY, MESSAGE.format(text));
+		}
 	}
 }
 
-/// Returns false when names may be hidden in strings the token scan can't see.
-private bool collectUsedNames(const(char)[] source, ref bool[string] usedNames)
+private struct TokenScan
+{
+	bool hidesNames;
+	bool[string] usedNames;
+	SourceToken[] importTokens;
+}
+
+private TokenScan scanTokens(const(char)[] source)
 {
 	import dscanner.analysis.source_range : tokensFrom;
 
+	TokenScan scan;
 	bool isInsideImport;
 	auto previous = SourceToken(TOK.semicolon);
+	auto beforePrevious = previous;
 	foreach (token; tokensFrom(source, 0))
 	{
-		if (hidesNames(source, previous, token))
-			return false;
+		if (hidesNames(source, beforePrevious, previous, token))
+			return TokenScan(true);
 
 		if (previous.value == TOK.import_ && token.value != TOK.leftParenthesis)
 			isInsideImport = true;
 		else if (token.value == TOK.semicolon)
 			isInsideImport = false;
-		else if (token.value == TOK.identifier && !isInsideImport)
-			usedNames[source[token.start .. token.end].idup] = true;
 
+		if (isInsideImport)
+			scan.importTokens ~= token;
+		else if (token.value == TOK.identifier)
+			scan.usedNames[source[token.start .. token.end].idup] = true;
+		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_)
+			foreach (primitive; rangePrimitives)
+				scan.usedNames[primitive] = true;
+
+		beforePrevious = previous;
 		previous = token;
 	}
-	return true;
+	return scan;
 }
 
-private bool hidesNames(const(char)[] source, SourceToken previous, SourceToken token)
+/// `foreach` calls these implicitly, so an import of them is a use.
+private immutable rangePrimitives = ["empty", "front", "popFront", "back", "popBack"];
+
+/// Traits that name a symbol through a string.
+private immutable memberLookupTraits = ["getMember", "hasMember", "getOverloads", "getVirtualMethods", "getVirtualFunctions"];
+
+private bool hidesNames(const(char)[] source, SourceToken beforePrevious, SourceToken previous, SourceToken token)
 {
+	import std.algorithm.searching : canFind;
+
 	const isStringMixin = previous.value == TOK.mixin_ && token.value == TOK.leftParenthesis;
-	const isMemberLookup = previous.value == TOK.leftParenthesis && source[token.start .. token.end] == "getMember";
+	const isTraits = beforePrevious.value == TOK.traits && previous.value == TOK.leftParenthesis;
+	const isMemberLookup = isTraits && memberLookupTraits.canFind(source[token.start .. token.end]);
 	return isStringMixin || isMemberLookup || token.value == TOK.interpolated;
 }
 
@@ -344,5 +373,107 @@ unittest
 	assertAnalyzerWarnings(q{
 		import io = /* ; */ std.stdio; /+
 		       ^^ [warn]: Imported symbol `io` is never used. +/
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		import std.range.primitives : empty;
+		struct R { int front; void popFront() {} }
+		void f() { foreach (x; R()) {} }
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		module demo;
+		import std.stdio : writeln;
+		static assert(__traits(hasMember, demo, "writeln"));
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		mixin template M() { import std.stdio : writeln; }
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		import std.stdio : writeln; /+
+		                   ^^^^^^^ [warn]: Imported symbol `writeln` is never used. +/
+		void f(bool getMember) { assert(getMember); }
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		import io = /* import */ std.stdio; /+
+		       ^^ [warn]: Imported symbol `io` is never used. +/
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		import std.stdio : stdio = writeln; /+
+		                   ^^^^^ [warn]: Imported symbol `stdio` is never used. +/
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		public void f(T)()
+		{
+			import std.stdio : writeln; /+
+			                   ^^^^^^^ [warn]: Imported symbol `writeln` is never used. +/
+		}
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		module demo;
+		import std.math : sqrt;
+		static assert(__traits(getOverloads, demo, "sqrt").length > 0);
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		struct S
+		{
+			public this(int n)
+			{
+				import io = std.stdio; /+
+				       ^^ [warn]: Imported symbol `io` is never used. +/
+			}
+		}
 	}c, unusedImportsConfig());
 }
