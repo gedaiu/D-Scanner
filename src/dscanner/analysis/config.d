@@ -254,6 +254,9 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of asserts in one unittest block")
 	int max_asserts = 10;
 
+	@INI("Check for wall-clock time and unseeded randomness in unittest blocks")
+	string nondeterministic_tests_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
