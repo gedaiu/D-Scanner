@@ -46,6 +46,7 @@ import dscanner.analysis.module_name_matches_file : ModuleNameMatchesFileCheck;
 import dscanner.analysis.max_asserts : MaxAssertsCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
 import dscanner.analysis.forbidden_imports : ForbiddenImportsCheck;
+import dscanner.analysis.layer_imports : LayerImportsCheck;
 import dscanner.analysis.hybrid_class : HybridClassCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
 import dscanner.analysis.closing_brace_comment : ClosingBraceCommentCheck;
@@ -407,6 +408,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 
 	if (moduleName.shouldRunDmd!(TestImportsSubjectCheck!ASTCodegen)(config))
 		visitors ~= new TestImportsSubjectCheck!ASTCodegen(fileName);
+
+	if (moduleName.shouldRunDmd!(LayerImportsCheck!ASTCodegen)(config))
+		visitors ~= new LayerImportsCheck!ASTCodegen(
+			fileName,
+			config.layer_imports_check == Check.skipTests && !ut,
+			config.import_layers
+		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
 		visitors ~= new CyclomaticComplexityCheck!ASTCodegen(
