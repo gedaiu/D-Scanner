@@ -221,6 +221,12 @@ struct StaticAnalysisConfig
 	@INI("Check for module-level functions declared above the function that first calls them")
 	string callee_below_caller_check = Check.disabled;
 
+	@INI("Check for local variables declared far from their first use")
+	string declare_near_use_check = Check.disabled;
+
+	@INI("Maximum number of lines between a local variable declaration and its first use")
+	int max_declaration_distance = 5;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
