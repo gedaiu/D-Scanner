@@ -46,7 +46,7 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 			return isGuardClause(scoped.statement);
 		if (auto block = stmt.isCompoundStatement())
 			return block.statements.length == 1 && isGuardClause(block.statements.opIndex(0));
-		return stmt.isReturnStatement() !is null;
+		return stmt.isReturnStatement() !is null || stmt.isThrowStatement() !is null;
 	}
 }
 
@@ -250,6 +250,13 @@ unittest
 		int second(bool done)
 		{
 			if (done) { return 1; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(bool ok)
+		{
+			if (!ok) throw new Exception("bad");
 		}
 	}c, sac);
 }

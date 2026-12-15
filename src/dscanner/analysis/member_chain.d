@@ -1,7 +1,7 @@
 module dscanner.analysis.member_chain;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : extentOf, findToken, tokenAfter;
+import dscanner.analysis.source_range : balancedEnd, extentOf, findToken, tokenAfter;
 import dmd.tokens : TOK;
 import dmd.visitor;
 import dmd.visitor.transitive;
@@ -34,14 +34,24 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		super.visit(mod);
 	}
 
-	override void visit(AST.FuncDeclaration func)
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		withScopeImports(func.fbody, () => super.visitFuncBody(func));
+	}
+
+	override void visit(AST.ScopeStatement block)
+	{
+		withScopeImports(block.statement, () => super.visit(block));
+	}
+
+	extern (D) private void withScopeImports(AST.Statement scopeBody, scope void delegate() visitScope)
 	{
 		auto collector = new ScopeImportCollector!AST;
-		if (func.fbody !is null)
-			func.fbody.accept(collector);
+		if (scopeBody !is null)
+			scopeBody.accept(collector);
 		auto enclosingImports = importedModules;
 		importedModules = enclosingImports ~ collector.modules;
-		super.visit(func);
+		visitScope();
 		importedModules = enclosingImports;
 	}
 
@@ -98,20 +108,49 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
 			links ~= root;
 
-		const rootExtent = extentOf(source, root);
+		const rootExtent = receiverExtent(root);
 		size_t end = rootExtent[1];
 		foreach_reverse (link; links)
 			end = tokenAfter(source, findToken(source, end, TOK.dot).start).end;
 		return [rootExtent[0], end];
 	}
+
+	/// A call receiver is measured through its callee chain, as `extentOf` would walk that chain once per link
+	extern (D) private size_t[2] receiverExtent(AST.Expression receiver)
+	{
+		auto call = receiver.isCallExp();
+		auto callee = call is null ? null : call.e1.isDotIdExp();
+		if (callee is null)
+			return extentOf(source, receiver);
+
+		const calleeExtent = chainExtent(callee);
+		const opening = findToken(source, calleeExtent[1], TOK.leftParenthesis).start;
+		return [calleeExtent[0], balancedEnd(source, calleeExtent[0], opening)];
+	}
 }
 
-/// Imports of one scope, leaving out those local to the functions nested in it
+/// Imports of one scope, leaving out those local to the functions and blocks nested in it
 extern (C++) private class ScopeImportCollector(AST) : ImportedModuleCollector!AST
 {
 	alias visit = ImportedModuleCollector!AST.visit;
 
 	override void visit(AST.FuncDeclaration) {}
+
+	override void visit(AST.ScopeStatement) {}
+
+	override void visit(AST.TemplateDeclaration declaration)
+	{
+		if (!isEponymousFunction(declaration))
+			super.visit(declaration);
+	}
+
+	private static bool isEponymousFunction(AST.TemplateDeclaration declaration)
+	{
+		if (declaration.members is null || declaration.members.length != 1)
+			return false;
+		auto member = (*declaration.members)[0];
+		return member.ident == declaration.ident && member.isFuncDeclaration() !is null;
+	}
 }
 
 /// Number of leading identifiers of the longest imported module path that starts `identifiers`
@@ -482,6 +521,36 @@ unittest
 		{
 			order.customer.address.city; /+
 			^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void load(T)() { import std; }
+		struct S { S* b; }
+		void f(S std)
+		{
+			auto p = std.b.b.b; /+
+			         ^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { S* b; }
+		void f(S std)
+		{
+			{ import std; }
+			auto p = std.b.b.b; /+
+			         ^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { S* next; S* get() { return next; } }
+		void f(S* x)
+		{
+			auto p = x.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.get().next.next.next; /+
+			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 27 links; the maximum is 2.
+			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
 		}
 	}c, sac);
 }

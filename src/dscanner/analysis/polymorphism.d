@@ -48,14 +48,18 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.IfStatement stmt)
 	{
 		import std.algorithm.iteration : map;
-		import std.algorithm.searching : all;
+		import std.algorithm.searching : all, canFind, find;
 		import std.array : array;
 
-		const accesses = ifChain(stmt).map!(link => comparedTagAccess(link.condition)).array;
-		if (accesses.length >= minBranches && accesses.all!(access => access.field !is null && access == accesses[0]))
-			addErrorMessage(
-				[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
-				KEY, format!MESSAGE(accesses[0].field));
+		const comparisons = ifChain(stmt).map!(link => comparedTagAccesses(link.condition)).array;
+		if (comparisons.length >= minBranches)
+		{
+			auto dispatched = comparisons[0].find!(candidate => comparisons.all!(links => links.canFind(candidate)));
+			if (dispatched.length > 0)
+				addErrorMessage(
+					[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
+					KEY, format!MESSAGE(dispatched[0].field));
+		}
 		visitBranches(stmt);
 	}
 
@@ -67,13 +71,15 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		return chain;
 	}
 
-	extern (D) private TagAccess comparedTagAccess(AST.Expression condition)
+	extern (D) private TagAccess[] comparedTagAccesses(AST.Expression condition)
 	{
+		import std.algorithm.iteration : filter;
+		import std.array : array;
+
 		auto equality = condition.isEqualExp();
 		if (equality is null || equality.op != EXP.equal)
-			return TagAccess();
-		const left = tagAccess(equality.e1);
-		return left.field !is null ? left : tagAccess(equality.e2);
+			return [];
+		return [tagAccess(equality.e1), tagAccess(equality.e2)].filter!(access => access.field !is null).array;
 	}
 
 	extern (D) private void visitBranches(AST.IfStatement stmt)
@@ -519,6 +525,17 @@ unittest
 			case K.b: break;
 			case K.c: break;
 			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { int kind; }
+		void f(S x, S y)
+		{
+			if (y.kind == x.kind) {} /+
+			^^ [warn]: Dispatch on `kind`; consider polymorphism instead. +/
+			else if (x.kind == 1) {}
+			else if (x.kind == 2) {}
 		}
 	}c, sac);
 }

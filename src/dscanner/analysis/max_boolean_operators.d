@@ -1,7 +1,7 @@
 module dscanner.analysis.max_boolean_operators;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : tokenAfter, tokensFrom;
+import dscanner.analysis.source_range : SourceToken, tokenAfter, tokensFrom;
 import dmd.tokens : TOK;
 import dmd.visitor;
 import dmd.visitor.transitive;
@@ -17,6 +17,7 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Condition has %s boolean operators; the maximum is %s.";
 
 	immutable int maxOperators;
+	private SourceToken[] allTokens;
 
 	extern (D) this(string fileName, bool skipTests = false, int maxOperators = 2)
 	{
@@ -59,9 +60,18 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.CondExp exp)
 	{
 		auto operators = operatorsIn(exp.econd);
-		auto tokens = tokensFrom(source, conditionStart(source, operators.leftmostOffset, exp.loc.fileOffset));
+		auto tokens = tokensFrom(source, conditionStart(sourceTokens, operators.leftmostOffset, exp.loc.fileOffset, source));
 		reportIfTooMany(operators, conditionRange(tokens, TOK.question));
 		super.visit(exp);
+	}
+
+	extern (D) private SourceToken[] sourceTokens()
+	{
+		import std.array : array;
+
+		if (allTokens.length == 0)
+			allTokens = tokensFrom(source, 0).array;
+		return allTokens;
 	}
 
 	extern (D) private auto operatorsIn(AST.Expression condition)
@@ -104,6 +114,12 @@ extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveV
 		super.visit(exp);
 	}
 
+	override void visit(AST.CastExp exp)
+	{
+		leftmostOffset = min(leftmostOffset, exp.loc.fileOffset);
+		super.visit(exp);
+	}
+
 	override void visit(AST.LogicalExp exp)
 	{
 		count++;
@@ -112,19 +128,15 @@ extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveV
 }
 
 /// Outermost offset at or before `leftmostOffset` where the parentheses are balanced up to `questionOffset`
-private size_t conditionStart(const(char)[] source, size_t leftmostOffset, size_t questionOffset)
+private size_t conditionStart(const SourceToken[] allTokens, size_t leftmostOffset, size_t questionOffset, const(char)[] source)
 {
-	import std.algorithm.searching : endsWith, find;
-	import std.range : retro;
-	import std.string : stripRight;
+	import std.algorithm.searching : find;
+	import std.range : assumeSorted, retro;
 
 	size_t[] starts = [leftmostOffset];
-	auto before = source[0 .. leftmostOffset].stripRight;
-	while (before.endsWith('('))
-	{
-		starts ~= before.length - 1;
-		before = before[0 .. $ - 1].stripRight;
-	}
+	auto index = allTokens.assumeSorted!"a.start < b.start".lowerBound(SourceToken(TOK.init, leftmostOffset)).length;
+	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--)
+		starts ~= allTokens[index - 1].start;
 	auto balanced = starts.retro.find!(start => isBalanced(source, start, questionOffset));
 	return balanced.empty ? leftmostOffset : balanced.front;
 }
@@ -556,6 +568,23 @@ unittest
 		{
 			return !(a && b && c) && d ? 1 : 0; /+
 			       ^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f(bool a, bool b, bool c, bool d)
+		{
+			return (/* flag */ a && b && c && d) ? 1 : 0; /+
+			       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+		}
+		int other;
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f(int x, bool a, bool b, bool c)
+		{
+			return cast(bool) x && a && b && c ? 1 : 0; /+
+			       ^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
 		}
 	}c, sac);
 
