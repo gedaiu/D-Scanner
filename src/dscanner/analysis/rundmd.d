@@ -41,6 +41,7 @@ import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
 import dscanner.analysis.member_chain : MemberChainCheck;
+import dscanner.analysis.negative_names : NegativeNamesCheck;
 import dscanner.analysis.polymorphism : PolymorphismCheck;
 import dscanner.analysis.catch_control_flow : CatchControlFlowCheck;
 import dscanner.analysis.enforce : EnforceCheck;
@@ -302,6 +303,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.member_chain_check == Check.skipTests && !ut,
 			config.max_member_chain
+		);
+
+	if (moduleName.shouldRunDmd!(NegativeNamesCheck!ASTCodegen)(config))
+		visitors ~= new NegativeNamesCheck!ASTCodegen(
+			fileName,
+			config.negative_names_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
