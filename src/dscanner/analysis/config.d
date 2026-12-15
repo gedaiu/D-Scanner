@@ -260,6 +260,9 @@ struct StaticAnalysisConfig
 	@INI("Check that the module declaration matches the file path")
 	string module_name_matches_file_check = Check.disabled;
 
+	@INI("Check for modules that only contain public imports, outside package.d")
+	string public_import_only_module_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 

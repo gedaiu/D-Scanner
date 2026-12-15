@@ -40,6 +40,7 @@ import dscanner.analysis.line_length : LineLengthCheck;
 import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
+import dscanner.analysis.public_import_only_module : PublicImportOnlyModuleCheck;
 import dscanner.analysis.module_name_matches_file : ModuleNameMatchesFileCheck;
 import dscanner.analysis.max_asserts : MaxAssertsCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
@@ -396,6 +397,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 
 	if (moduleName.shouldRunDmd!(ModuleNameMatchesFileCheck!ASTCodegen)(config))
 		visitors ~= new ModuleNameMatchesFileCheck!ASTCodegen(fileName);
+
+	if (moduleName.shouldRunDmd!(PublicImportOnlyModuleCheck!ASTCodegen)(config))
+		visitors ~= new PublicImportOnlyModuleCheck!ASTCodegen(
+			fileName,
+			config.public_import_only_module_check == Check.skipTests && !ut
+		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
 		visitors ~= new CyclomaticComplexityCheck!ASTCodegen(
