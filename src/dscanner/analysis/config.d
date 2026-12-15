@@ -266,6 +266,9 @@ struct StaticAnalysisConfig
 	@INI("Check that a test module imports the module it is named after")
 	string test_imports_subject_check = Check.disabled;
 
+	@INI("Check for std.net.curl and vibe.d HTTP requests without a timeout")
+	string http_timeout_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
