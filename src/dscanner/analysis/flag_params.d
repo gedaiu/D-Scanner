@@ -1,7 +1,7 @@
 module dscanner.analysis.flag_params;
 
 import dscanner.analysis.base;
-import dmd.astenums : TY;
+import dmd.astenums : STC, TY;
 import dmd.visitor;
 import dmd.visitor.transitive;
 import std.format : format;
@@ -21,12 +21,44 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 		super(fileName, skipTests);
 	}
 
+	private size_t propertySectionDepth;
+
 	override void visit(AST.FuncDeclaration func)
 	{
-		if (!isExempt(func))
-			foreach (parameter; (*func.type.isTypeFunction().parameterList.parameters)[])
-				checkParameter(parameter);
+		checkParameters(func);
 		super.visit(func);
+	}
+
+	override void visit(AST.TemplateDeclaration templ)
+	{
+		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
+		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
+		if (func !is null && func.ident == templ.ident)
+			checkParameters(func);
+		super.visit(templ);
+	}
+
+	override void visit(AST.StorageClassDeclaration section)
+	{
+		const isPropertySection = (section.stc & STC.property) != 0;
+		propertySectionDepth += isPropertySection;
+		super.visit(section);
+		propertySectionDepth -= isPropertySection;
+	}
+
+	override void visit(AST.NewAnonClassExp newExp)
+	{
+		checkArguments(newExp.arguments, null);
+		super.visit(newExp);
+	}
+
+	extern (D) private void checkParameters(AST.FuncDeclaration func)
+	{
+		auto parameters = func.type.isTypeFunction().parameterList.parameters;
+		if (parameters is null || isExempt(func))
+			return;
+		foreach (parameter; (*parameters)[])
+			checkParameter(parameter);
 	}
 
 	override void visit(AST.CtorDeclaration ctor)
@@ -81,13 +113,13 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 			KEY, format!PARAMETER_MESSAGE(name));
 	}
 
-	extern (D) private static bool isExempt(AST.FuncDeclaration func)
+	extern (D) private bool isExempt(AST.FuncDeclaration func)
 	{
 		import std.ascii : isUpper;
 
 		const name = cast(string) func.ident.toString();
 		const isOperatorOverload = name.length > 2 && name[0 .. 2] == "op" && name[2].isUpper;
-		return func.type.isTypeFunction().isProperty || isOperatorOverload;
+		return func.type.isTypeFunction().isProperty || propertySectionDepth > 0 || isOperatorOverload;
 	}
 }
 
@@ -263,5 +295,46 @@ unittest
 		                  ^^^^^^^ [warn]: Parameter `verbose` is a bool flag; split the function or use a named enum. +/
 		void op(bool negate) {} /+
 		             ^^^^^^ [warn]: Parameter `negate` is a bool flag; split the function or use a named enum. +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void configure(T)(T value, bool verbose) {} /+
+		                                ^^^^^^^ [warn]: Parameter `verbose` is a bool flag; split the function or use a named enum. +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Flag
+		{
+			T opCast(T)(bool strict) { return T.init; }
+			@property void enabled(T)(bool value) {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Widget
+		{
+			@property:
+			void enabled(bool value) {}
+			bool visible() { return true; }
+		}
+		struct Panel
+		{
+			@property
+			{
+				void shown(bool value) {}
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto instance = new class(true) /+
+			                          ^^^^ [warn]: Bare `true` argument; use a named enum or a named argument. +/
+			{
+				this(bool enabled) {} /+
+				          ^^^^^^^ [warn]: Parameter `enabled` is a bool flag; split the function or use a named enum. +/
+			};
+		}
 	}c, sac);
 }

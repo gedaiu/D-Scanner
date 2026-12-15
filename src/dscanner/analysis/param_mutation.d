@@ -20,15 +20,43 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		auto outerParameterNames = parameterNames;
-		parameterNames = byValueParameterNames(func);
-		super.visit(func);
-		parameterNames = outerParameterNames;
+		withParameterNames(byValueParameterNames(func), () => super.visit(func));
+	}
+
+	override void visit(AST.CtorDeclaration constructor)
+	{
+		withParameterNames(byValueParameterNames(constructor), () => super.visit(constructor));
 	}
 
 	override void visit(AST.FuncLiteralDeclaration literal)
 	{
 		visit(cast(AST.FuncDeclaration) literal);
+	}
+
+	override void visit(AST.TemplateDeclaration templ)
+	{
+		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
+		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
+		const isEponymous = func !is null && func.ident == templ.ident;
+		withParameterNames(isEponymous ? byValueParameterNames(func) : parameterNames, () => super.visit(templ));
+	}
+
+	override void visit(AST.StructDeclaration aggregate)
+	{
+		withParameterNames([], () => super.visit(aggregate));
+	}
+
+	override void visit(AST.ClassDeclaration aggregate)
+	{
+		withParameterNames([], () => super.visit(aggregate));
+	}
+
+	extern (D) private void withParameterNames(Identifier[] names, scope void delegate() visitScope)
+	{
+		auto outerParameterNames = parameterNames;
+		parameterNames = names;
+		visitScope();
+		parameterNames = outerParameterNames;
 	}
 
 	override void visit(AST.AssignExp assignment)
@@ -382,6 +410,75 @@ unittest
 			^^^^^ [warn]: Parameter `first` is reassigned; use a local variable instead. +/
 			second = first; /+
 			^^^^^^ [warn]: Parameter `second` is reassigned; use a local variable instead. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void increment(T)(T value)
+		{
+			++value; /+
+			  ^^^^^ [warn]: Parameter `value` is reassigned; use a local variable instead. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Counter
+		{
+			this(int start)
+			{
+				++start; /+
+				  ^^^^^ [warn]: Parameter `start` is reassigned; use a local variable instead. +/
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void keep(T)(ref T value)
+		{
+			++value;
+		}
+		struct Holder
+		{
+			this(ref int start)
+			{
+				++start;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(int n)
+		{
+			struct Inner
+			{
+				int n;
+				this(int v)
+				{
+					n = v;
+				}
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(int n)
+		{
+			struct Inner
+			{
+				int n;
+				~this()
+				{
+					n = 0;
+				}
+			}
+			class Other
+			{
+				int n;
+				this()
+				{
+					n = 0;
+				}
+			}
 		}
 	}c, sac);
 }

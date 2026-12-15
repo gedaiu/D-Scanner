@@ -33,13 +33,35 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		foreach (statement; declarators.statements[])
 		{
-			auto declaration = statement.isExpStatement().exp.isDeclarationExp().declaration;
-			reportIfVague(declaration.ident.toString(), declaration.loc.fileOffset);
+			auto variable = statement.isExpStatement().exp.isDeclarationExp().declaration.isVarDeclaration();
+			if (variable !is null)
+				reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
 		}
 		super.visit(declarators);
 	}
 
 	override void visit(AST.FuncDeclaration func)
+	{
+		reportIfVagueSignature(func);
+		super.visit(func);
+	}
+
+	override void visit(AST.CtorDeclaration constructor)
+	{
+		reportIfVagueSignature(constructor);
+		super.visit(constructor);
+	}
+
+	override void visit(AST.TemplateDeclaration templ)
+	{
+		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
+		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
+		if (func !is null && func.ident == templ.ident)
+			reportIfVagueSignature(func);
+		super.visit(templ);
+	}
+
+	extern (D) private void reportIfVagueSignature(AST.FuncDeclaration func)
 	{
 		import std.algorithm.iteration : filter;
 
@@ -48,7 +70,6 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		auto parameters = signature && signature.parameterList.parameters ? (*signature.parameterList.parameters)[] : null;
 		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
 			reportIfVague(parameter.ident.toString(), parameter.loc.fileOffset);
-		super.visit(func);
 	}
 
 	extern (D) private void reportIfVague(const(char)[] name, size_t declarationOffset)
@@ -195,6 +216,37 @@ unittest
 			    count,
 			    temp; /+
 			    ^^^^ [warn]: Name `temp` is vague; use a name that says what it holds. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(T)(T data) /+
+		               ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+		{
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void foo(T)(T count) /+
+		     ^^^ [warn]: Name `foo` is vague; use a name that says what it holds. +/
+		{
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Holder
+		{
+			this(int data) /+
+			         ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+			{
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			alias data = int, temp = long;
 		}
 	}c, sac);
 

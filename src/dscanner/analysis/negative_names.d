@@ -72,6 +72,12 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		super.visit(func);
 	}
 
+	override void visit(AST.CtorDeclaration constructor)
+	{
+		reportIfNegativeDeclaration(constructor);
+		super.visit(constructor);
+	}
+
 	override void visit(AST.TemplateDeclaration templ)
 	{
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
@@ -91,7 +97,7 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
 		{
 			const name = parameter.ident.toString();
-			reportIfNegative(name, identifierRange(func.loc.fileOffset, name));
+			reportIfNegative(name, identifierRange(parameter.loc.fileOffset, name));
 		}
 	}
 
@@ -311,6 +317,25 @@ unittest
 		     ^^^^^^^^ [warn]: Name `isNotOdd` is negative; use the positive form and negate at the call site. +/
 		{
 			return value % 2 == 0;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Cache
+		{
+			this(bool noCache) /+
+			          ^^^^^^^ [warn]: Name `noCache` is negative; use the positive form and negate at the call site. +/
+			{
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import config : noCache;
+		void configure(int first = noCache,
+		               int noCache = 1) /+
+		                   ^^^^^^^ [warn]: Name `noCache` is negative; use the positive form and negate at the call site. +/
+		{
 		}
 	}c, sac);
 }
