@@ -182,6 +182,12 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of && and || operators in a condition")
 	int max_boolean_operators = 2;
 
+	@INI("Check for long member access chains (Law of Demeter)")
+	string member_chain_check = Check.disabled;
+
+	@INI("Maximum number of dots in a member access chain")
+	int max_member_chain = 2;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
