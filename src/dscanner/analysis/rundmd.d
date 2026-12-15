@@ -40,6 +40,7 @@ import dscanner.analysis.line_length : LineLengthCheck;
 import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
+import dscanner.analysis.max_comment_lines : MaxCommentLinesCheck;
 import dscanner.analysis.declare_near_use : DeclareNearUseCheck;
 import dscanner.analysis.param_mutation : ParamMutationCheck;
 import dscanner.analysis.callee_below_caller : CalleeBelowCallerCheck;
@@ -346,6 +347,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.declare_near_use_check == Check.skipTests && !ut,
 			config.max_declaration_distance
+		);
+
+	if (moduleName.shouldRunDmd!(MaxCommentLinesCheck!ASTCodegen)(config))
+		visitors ~= new MaxCommentLinesCheck!ASTCodegen(
+			fileName,
+			config.max_comment_lines_check == Check.skipTests && !ut,
+			config.max_comment_lines
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))

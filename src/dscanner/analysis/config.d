@@ -227,6 +227,12 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of lines between a local variable declaration and its first use")
 	int max_declaration_distance = 5;
 
+	@INI("Check for long non-documentation comments")
+	string max_comment_lines_check = Check.disabled;
+
+	@INI("Maximum number of lines in a non-documentation comment")
+	int max_comment_lines = 5;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
