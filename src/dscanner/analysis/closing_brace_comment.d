@@ -321,6 +321,16 @@ unittest
 		unittest {}
 	}c, skipping);
 
+	assertAnalyzerWarnings(q{
+		version (unittest) enum testing = true;
+		void f()
+		{
+			if (true)
+			{
+			} // [warn]: Comment after a closing brace; shorten the block or extract a function instead.
+		}
+	}c, skipping);
+
 	assertAnalyzerWarnings("void f() {\r} // [warn]: Comment after a closing brace; shorten the block or extract a function instead.\r",
 		enabledConfig());
 

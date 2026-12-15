@@ -50,6 +50,9 @@ auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = fals
 			// the lexer is shared by every range over this source, so each one repositions it
 			lexer.p = source.ptr + offset;
 			lexer.token = Token.init;
+			// dmd's location tables only grow while lexing; the shared lexer's are never read
+			lexer.baseLoc.lines = lexer.baseLoc.lines[0 .. 1];
+			lexer.baseLoc.substitutions = null;
 			lexer.nextToken();
 			current = SourceToken(lexer.token.value, lexer.token.ptr - source.ptr,
 				endOfToken(source, lexer.p - source.ptr));
@@ -228,9 +231,12 @@ private bool isClosing(TOK value)
 size_t[2][] unittestExtents(const(char)[] source)
 {
 	size_t[2][] extents;
+	TOK previous;
 	foreach (token; tokensFrom(source, 0))
 	{
-		if (token.value != TOK.unittest_)
+		const isCondition = previous == TOK.leftParenthesis;
+		previous = token.value;
+		if (token.value != TOK.unittest_ || isCondition)
 			continue;
 		const opening = findToken(source, token.end, TOK.leftCurly).start;
 		extents ~= [token.start, balancedEnd(source, opening, opening)];
@@ -380,6 +386,14 @@ unittest
 
 unittest
 {
+	enum source = "int\nvalue;";
+	foreach (i; 0 .. 1000)
+		tokenAfter(source, 0);
+	assert(lexerFor(source, false).baseLoc.lines.length <= 2);
+}
+
+unittest
+{
 	enum source = "int a = b;";
 	auto first = tokensFrom(source, 0);
 	auto second = tokensFrom(source, 6);
@@ -404,6 +418,12 @@ unittest
 	assert(extents == [[7, 30], [43, 54]]);
 	assert(isWithin(extents, 20));
 	assert(!isWithin(extents, 30));
+}
+
+unittest
+{
+	enum source = "version (unittest) enum testing = true;\nvoid f() {}";
+	assert(unittestExtents(source) == []);
 }
 
 unittest

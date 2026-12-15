@@ -2,6 +2,7 @@ module dscanner.analysis.commented_code;
 
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents;
+import dmd.tokens : TOK;
 
 /// Checks for comments that contain D code
 extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
@@ -21,7 +22,7 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 	{
 		const skipped = skipTests ? unittestExtents(source) : null;
 		foreach (comment; commentsIn(source))
-			if (isCode(comment.text) && !skipped.isWithin(comment.start))
+			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start))
 				addErrorMessage([comment.start, comment.firstLineEnd], KEY, MESSAGE);
 	}
 }
@@ -102,24 +103,58 @@ private const(char)[] contentOf(const(char)[] raw)
 	return raw[2 .. $ - 2].lineSplitter.map!(line => line.stripLeft.chompPrefix(decoration)).join("\n");
 }
 
-private bool isCode(const(char)[] text)
+private bool isCode(const(char)[] text, const(char)[] precedingCode)
 {
-	return hasStatementOrBlockToken(text)
+	return hasStatementOrBlockToken(text, precedingCode)
 		&& (parsesWithoutErrors(text) || parsesWithoutErrors("void statements() {\n" ~ text ~ "\n}"));
 }
 
-private bool hasStatementOrBlockToken(const(char)[] text)
+private bool hasStatementOrBlockToken(const(char)[] text, const(char)[] precedingCode)
+{
+	import std.algorithm : any;
+
+	const kinds = tokenKindsOf(text);
+	return !isProse(text, precedingCode) && kinds.any!(kind => kind == TOK.semicolon || kind == TOK.leftCurly)
+		&& kinds.any!(kind => kind != TOK.semicolon);
+}
+
+/// Lines such as `Note that;` read as prose, unless the first word is a type named just before the comment.
+private bool isProse(const(char)[] text, const(char)[] precedingCode)
+{
+	import std.algorithm : all, any, canFind;
+	import std.range : take;
+	import std.string : lineSplitter;
+
+	const namesPrecedingType = identifiersIn(text).take(1).any!(first => identifiersIn(precedingCode).canFind(first));
+	return text.lineSplitter.all!isTwoWordsAndSemicolon && !namesPrecedingType;
+}
+
+private bool isTwoWordsAndSemicolon(const(char)[] line)
+{
+	return tokenKindsOf(line) == [TOK.identifier, TOK.identifier, TOK.semicolon];
+}
+
+private TOK[] tokenKindsOf(const(char)[] text)
 {
 	import dscanner.analysis.source_range : tokensFrom;
-	import dmd.tokens : TOK;
-	import std.algorithm : any, map;
+	import std.algorithm : map;
 	import std.array : array;
 
 	const terminated = text ~ '\0';
-	const kinds = tokensFrom(terminated[0 .. $ - 1], 0).map!(token => token.value).array;
-	const isTwoWordsAndSemicolon = kinds == [TOK.identifier, TOK.identifier, TOK.semicolon];
-	return !isTwoWordsAndSemicolon && kinds.any!(kind => kind == TOK.semicolon || kind == TOK.leftCurly)
-		&& kinds.any!(kind => kind != TOK.semicolon);
+	return tokensFrom(terminated[0 .. $ - 1], 0).map!(token => token.value).array;
+}
+
+private string[] identifiersIn(const(char)[] text)
+{
+	import dscanner.analysis.source_range : tokensFrom;
+	import std.algorithm : filter, map;
+	import std.array : array;
+
+	const terminated = text ~ '\0';
+	return tokensFrom(terminated[0 .. $ - 1], 0)
+		.filter!(token => token.value == TOK.identifier)
+		.map!(token => terminated[token.start .. token.end].idup)
+		.array;
 }
 
 /// Parses `text` as a module, silencing the diagnostics: dmd reports them to the sink, never to the user.
@@ -409,6 +444,22 @@ unittest
 		// Note that;
 		void f() {}
 	}c, enabledConfig());
+
+	assertWarnedLines(q{
+		version (unittest) enum testing = true;
+		// int old;
+		void f() {}
+	}c, skipping, [3]);
+
+	assertAnalyzerWarnings(q{
+		// If needed;
+		// Note that;
+		int a;
+	}c, enabledConfig());
+
+	assertWarnedLines(q{
+		struct Record {} // Record old;
+	}c, enabledConfig(), [2]);
 
 	assertWarnedLines(q{
 		/+

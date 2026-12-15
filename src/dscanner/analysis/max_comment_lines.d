@@ -1,7 +1,7 @@
 module dscanner.analysis.max_comment_lines;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : isWithin, lineStartOf, tokensFrom, unittestExtents;
+import dscanner.analysis.source_range : isWithin, lineStartOf, positionsOf, tokensFrom, unittestExtents;
 import dmd.tokens : TOK;
 import std.format : format;
 
@@ -61,7 +61,7 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 		if (!text.startsWith("//"))
 			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false);
 		else if (isOwnLine && blocks.length && blocks[$ - 1].isOwnLine
-			&& isOnNextLine(source[blocks[$ - 1].end .. token.start]))
+			&& isOnNextLine(source, blocks[$ - 1].end, token.start))
 		{
 			blocks[$ - 1].end = end;
 			blocks[$ - 1].lineCount++;
@@ -95,14 +95,40 @@ private bool startsLine(const(char)[] source, size_t offset)
 	return source[lineStartOf(source, offset) .. offset].all!isWhite;
 }
 
-private bool isOnNextLine(const(char)[] gap)
+private bool isOnNextLine(const(char)[] source, size_t previousEnd, size_t offset)
 {
-	import std.algorithm.searching : all;
-	import std.range : walkLength;
-	import std.string : lineSplitter;
+	import std.algorithm : all;
 	import std.uni : isWhite;
 
-	return gap.lineSplitter.walkLength == 2 && gap.all!isWhite;
+	const lines = positionsOf(source, [previousEnd, offset]).lines;
+	return lines[1] - lines[0] == 1 && source[previousEnd .. offset].all!isWhite;
+}
+
+version (unittest)
+{
+	import dscanner.analysis.config : StaticAnalysisConfig;
+
+	private void assertWarnedLines(string code, const StaticAnalysisConfig config, size_t[] expectedLines,
+		string file = __FILE__, size_t line = __LINE__)
+	{
+		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
+		import core.exception : AssertError;
+		import std.algorithm : map;
+		import std.array : array;
+		import std.file : remove, write;
+		import std.format : format;
+
+		enum fileName = "test.d";
+		write(fileName, code);
+		scope (exit)
+			remove(fileName);
+
+		auto parsed = parseDmdModule(fileName, code);
+		auto warnedLines = analyzeDmd("test.d", parsed, "test", config)[].map!(message => message.startLine).array;
+		if (warnedLines != expectedLines)
+			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
+				file, line);
+	}
 }
 
 unittest
@@ -324,6 +350,11 @@ unittest
 		// three
 	}c, strict);
 
+	strict.max_comment_lines = 1;
+
+	assertWarnedLines("void test() {}\n// one\n// two\n", strict, [2]);
+	assertWarnedLines("void test() {}\n// one\n\n// two\n", strict, []);
+
 	strict.max_comment_lines = 0;
 
 	assertAnalyzerWarnings(q{
@@ -364,6 +395,15 @@ unittest
 		//// Second sentence.
 		void f() {}
 	}c, skipping);
+
+	StaticAnalysisConfig oneLine = skipping;
+	oneLine.max_comment_lines = 0;
+
+	assertAnalyzerWarnings(q{
+		version (unittest) enum testing = true;
+		// [warn]: Comment has 1 lines; the maximum is 0.
+		void f() {}
+	}c, oneLine);
 
 	StaticAnalysisConfig twoLines = skipping;
 	twoLines.max_comment_lines = 2;
