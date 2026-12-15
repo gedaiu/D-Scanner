@@ -60,6 +60,10 @@ for %%x in (dmd\compiler\src\dmd\common\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTE
 for %%x in (dmd\compiler\src\dmd\root\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! %%x
 for %%x in (dmd\compiler\src\dmd\visitor\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! %%x
 for %%x in (dmd\compiler\src\dmd\mangle\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! %%x
+for %%x in (dmd\compiler\src\dmd\dfa\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! %%x
+for %%x in (dmd\compiler\src\dmd\dfa\fast\*.d) do set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! %%x
+rem the dmd inline assemblers belong to the backend, like in the makefile
+set DMD_FRONTEND_SRC=!DMD_FRONTEND_SRC! dmd\compiler\src\dmd\iasm\package.d dmd\compiler\src\dmd\iasm\gcc.d
 for %%x in (dmd\compiler\src\dmd\*.d) do (
     echo "%DMD_FRONTEND_DENYLIST%" | findstr /i /c:"%%x" >nul
     if errorlevel 1 (
