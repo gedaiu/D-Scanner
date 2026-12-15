@@ -182,6 +182,12 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of && and || operators in a condition")
 	int max_boolean_operators = 2;
 
+	@INI("Check for switch statements and if chains that dispatch on a tag field such as kind")
+	string polymorphism_check = Check.disabled;
+
+	@INI("Minimum number of branches on a tag field before polymorphism_check warns")
+	int min_polymorphism_branches = 3;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 

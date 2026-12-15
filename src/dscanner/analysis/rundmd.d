@@ -43,6 +43,7 @@ import dscanner.analysis.mismatched_args : MismatchedArgumentCheck;
 import dscanner.analysis.numbers : NumberStyleCheck;
 import dscanner.analysis.objectconst : ObjectConstCheck;
 import dscanner.analysis.opequals_without_tohash : OpEqualsWithoutToHashCheck;
+import dscanner.analysis.polymorphism : PolymorphismCheck;
 import dscanner.analysis.pokemon : PokemonExceptionCheck;
 import dscanner.analysis.properly_documented_public_functions : ProperlyDocumentedPublicFunctions;
 import dscanner.analysis.range : BackwardsRangeCheck;
@@ -265,6 +266,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.max_boolean_operators_check == Check.skipTests && !ut,
 			config.max_boolean_operators
+		);
+
+	if (moduleName.shouldRunDmd!(PolymorphismCheck!ASTCodegen)(config))
+		visitors ~= new PolymorphismCheck!ASTCodegen(
+			fileName,
+			config.polymorphism_check == Check.skipTests && !ut,
+			config.min_polymorphism_branches
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
