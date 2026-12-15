@@ -218,6 +218,12 @@ struct StaticAnalysisConfig
 	@INI("Check for assignments to function parameters")
 	string param_mutation_check = Check.disabled;
 
+	@INI("Check for long non-documentation comments")
+	string max_comment_lines_check = Check.disabled;
+
+	@INI("Maximum number of lines in a non-documentation comment")
+	int max_comment_lines = 5;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 

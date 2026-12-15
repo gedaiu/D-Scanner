@@ -1,0 +1,333 @@
+module dscanner.analysis.max_comment_lines;
+
+import dscanner.analysis.base;
+import dscanner.analysis.source_range : tokensFrom;
+import dmd.tokens : TOK;
+import std.format : format;
+
+/// Checks for non-documentation comments spanning more than a configurable number of lines
+extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
+{
+	alias visit = BaseAnalyzerDmd.visit;
+	mixin AnalyzerInfo!"max_comment_lines_check";
+
+	enum string KEY = "dscanner.style.max_comment_lines";
+	enum string MESSAGE = "Comment has %s lines; the maximum is %s.";
+
+	immutable int maxLines;
+
+	extern (D) this(string fileName, bool skipTests = false, int maxLines = 5)
+	{
+		super(fileName, skipTests);
+		this.maxLines = maxLines;
+	}
+
+	override void visit(AST.Module mod)
+	{
+		foreach (block; commentBlocks(source))
+			if (block.lineCount > maxLines)
+				addErrorMessage(block.firstLine, KEY, format!MESSAGE(block.lineCount, maxLines));
+	}
+}
+
+private struct CommentBlock
+{
+	size_t[2] firstLine;
+	size_t end;
+	int lineCount;
+	bool isOwnLine;
+}
+
+private CommentBlock[] commentBlocks(const(char)[] source)
+{
+	import std.algorithm.searching : canFind, startsWith;
+	import std.string : indexOf, stripRight;
+
+	CommentBlock[] blocks;
+	bool isBeforeFirstToken = true;
+	foreach (token; tokensFrom(source, 0, true))
+	{
+		if (token.value != TOK.comment)
+			isBeforeFirstToken = false;
+		if (token.value != TOK.comment || isBeforeFirstToken)
+			continue;
+		const text = source[token.start .. token.end].stripRight;
+		if (isDocComment(text))
+			continue;
+		const end = token.start + text.length;
+		const firstLineEnd = token.start + (text.canFind('\n') ? text.indexOf('\n') : text.length);
+		const isOwnLine = startsLine(source, token.start);
+		if (!text.startsWith("//"))
+			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false);
+		else if (isOwnLine && blocks.length && blocks[$ - 1].isOwnLine
+			&& isOnNextLine(source[blocks[$ - 1].end .. token.start]))
+		{
+			blocks[$ - 1].end = end;
+			blocks[$ - 1].lineCount++;
+		}
+		else
+			blocks ~= CommentBlock([token.start, end], end, 1, isOwnLine);
+	}
+	return blocks;
+}
+
+private bool isDocComment(const(char)[] text)
+{
+	import std.algorithm.searching : startsWith;
+
+	return (text.startsWith("///") && !text.startsWith("////")) || text.startsWith("/**")
+		|| text.startsWith("/++");
+}
+
+private int lineCountOf(const(char)[] text)
+{
+	import std.algorithm.searching : count;
+
+	return cast(int) text.count('\n') + 1;
+}
+
+private bool startsLine(const(char)[] source, size_t offset)
+{
+	import std.algorithm.searching : all;
+	import std.ascii : isWhite;
+	import std.string : lastIndexOf;
+
+	return source[source[0 .. offset].lastIndexOf('\n') + 1 .. offset].all!isWhite;
+}
+
+private bool isOnNextLine(const(char)[] gap)
+{
+	import std.algorithm.searching : all, count;
+	import std.ascii : isWhite;
+
+	return gap.count('\n') == 1 && gap.all!isWhite;
+}
+
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.max_comment_lines_check = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// [warn]: Comment has 6 lines; the maximum is 5.
+		// two
+		// three
+		// four
+		// five
+		// six
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// one
+		// two
+		// three
+
+		// four
+		// five
+		// six
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int first; // one
+		// two
+		// three
+		// four
+		// five
+		// six
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/* one /+
+		^^^^^^^^^ [warn]: Comment has 6 lines; the maximum is 5. +/
+		   three
+		   four
+		   five
+		   six */
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/+ one /+
+		^^^^^^^^^ [warn]: Comment has 6 lines; the maximum is 5. +/
+		   three
+		   four
+		   five
+		   six +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/// one
+		/// two
+		/// three
+		/// four
+		/// five
+		/// six
+		/// seven
+		void documented() {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/**
+		 * one
+		 * two
+		 * three
+		 * four
+		 * five
+		 * six
+		 */
+		void documented() {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/++
+		 + one
+		 + two
+		 + three
+		 + four
+		 + five
+		 + six
+		 +/
+		void documented() {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		/* Copyright one
+		   two
+		   three
+		   four
+		   five
+		   six */
+		void test() {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		// Copyright one
+		// two
+		// three
+		// four
+		// five
+		// six
+		void test() {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// one
+		// two
+		// three
+		// four
+		// five
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		/* one
+		   two
+		   three
+		   four
+		   five */
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// one
+		// two
+		// three
+		int interruption;
+		// four
+		// five
+		// six
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			int a; // one
+			int b; // two
+			int c; // three
+			int d; // four
+			int e; // five
+			int f; // six
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto a = "// one";
+			auto b = "// two";
+			auto c = "// three";
+			auto d = "// four";
+			auto e = "// five";
+			auto f = "// six";
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			// [warn]: Comment has 6 lines; the maximum is 5.
+			// two
+			// three
+			// four
+			// five
+			// six
+			call();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		//////// [warn]: Comment has 6 lines; the maximum is 5.
+		//////// two
+		//////// three
+		//////// four
+		//////// five
+		//////// six
+	}c, sac);
+
+	StaticAnalysisConfig lenient = disabledConfig();
+	lenient.max_comment_lines_check = Check.enabled;
+	lenient.max_comment_lines = 10;
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// one
+		// two
+		// three
+		// four
+		// five
+		// six
+		// seven
+		// eight
+	}c, lenient);
+
+	StaticAnalysisConfig strict = disabledConfig();
+	strict.max_comment_lines_check = Check.enabled;
+	strict.max_comment_lines = 2;
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// [warn]: Comment has 3 lines; the maximum is 2.
+		// two
+		// three
+	}c, strict);
+
+	strict.max_comment_lines = 0;
+
+	assertAnalyzerWarnings(q{
+		void test() {}
+		// [warn]: Comment has 1 lines; the maximum is 0.
+	}c, strict);
+
+
+}
