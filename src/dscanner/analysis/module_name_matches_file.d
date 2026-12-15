@@ -51,11 +51,11 @@ bool modulePathMatches(const(char)[] moduleName, string path)
 {
 	import std.algorithm.searching : any, endsWith;
 	import std.array : replace;
-	import std.path : absolutePath, stripExtension;
+	import std.path : absolutePath, buildNormalizedPath, stripExtension;
 
 	enum packageSuffix = "/package";
 	const expectedPath = moduleName.replace(".", "/");
-	const modulePath = path.replace("\\", "/").absolutePath.stripExtension;
+	const modulePath = path.replace("\\", "/").absolutePath.buildNormalizedPath.replace("\\", "/").stripExtension;
 	const packagePath = modulePath.endsWith(packageSuffix) ? modulePath[0 .. $ - packageSuffix.length] : modulePath;
 	return [modulePath, packagePath].any!(candidate => candidate == expectedPath
 		|| candidate.endsWith("/" ~ expectedPath));
@@ -209,9 +209,10 @@ unittest
 {
 	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir;
 	import std.path : buildPath;
+	import std.uuid : randomUUID;
 
 	const previousDir = getcwd();
-	const root = buildPath(tempDir, "dscanner-module-name-test");
+	const root = buildPath(tempDir, "dscanner-module-name-test-" ~ randomUUID().toString());
 	const nestedDir = buildPath(root, "src", "dscanner", "analysis");
 	mkdirRecurse(nestedDir);
 	scope (exit)
@@ -222,5 +223,6 @@ unittest
 	chdir(nestedDir);
 
 	assert(modulePathMatches("dscanner.analysis.nested_if", "nested_if.d"));
+	assert(modulePathMatches("dscanner.analysis.nested_if", "./nested_if.d"));
 	assert(!modulePathMatches("dscanner.other.nested_if", "nested_if.d"));
 }

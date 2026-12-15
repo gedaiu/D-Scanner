@@ -89,7 +89,8 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static bool isTransparentAttribute(AST.Dsymbol member)
 	{
-		return member.dsym == AST.DSYM.storageClassDeclaration || member.dsym == AST.DSYM.userAttributeDeclaration;
+		return member.dsym == AST.DSYM.storageClassDeclaration || member.dsym == AST.DSYM.userAttributeDeclaration
+			|| member.dsym == AST.DSYM.linkDeclaration;
 	}
 
 	extern (D) private static bool isConditional(AST.Dsymbol member)
@@ -441,5 +442,16 @@ unittest
 		module api; /+
 		       ^^^ [warn]: Module `api` only re-exports other modules; rename it to package.d or add declarations. +/
 		public { @("tag") import std.stdio; }
+	}c, publicImportOnlyConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		module api; /+
+		       ^^^ [warn]: Module `api` only re-exports other modules; rename it to package.d or add declarations. +/
+		public { extern(D) { import std.stdio; } }
 	}c, publicImportOnlyConfig());
 }

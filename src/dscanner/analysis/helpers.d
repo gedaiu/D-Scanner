@@ -179,19 +179,27 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 	}
 }
 
+private T[] removeFirstEqual(T)(T[] items, T target)
+{
+	import std.algorithm : countUntil, remove;
+
+	immutable index = items.countUntil(target);
+	return index < 0 ? items : items.remove(index);
+}
+
 void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, bool semantic = false,
 		string file = __FILE__, size_t line = __LINE__)
 {
 	assertAnalyzerWarningsDMDAt("test.d", code, config, semantic, file, line);
 }
 
-void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const StaticAnalysisConfig config,
+void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const StaticAnalysisConfig config,
 		bool semantic = false, string file = __FILE__, size_t line = __LINE__)
 {
 	import dmd.globals : global;
-	import std.algorithm : find, remove, sort;
+	import std.algorithm : find, sort;
 	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir, write;
-	import std.path : buildPath, dirName, isAbsolute;
+	import std.path : buildNormalizedPath, buildPath, dirName, isAbsolute, stripDrive;
 	import std.uuid : randomUUID;
 
 	// the analysed path may be virtual, so relative paths get the supplied code in a scratch working directory
@@ -205,8 +213,13 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 	}
 	chdir(scratchDir);
 
-	if (analysedFileName.length && !analysedFileName.isAbsolute)
+	immutable analysedFileName = requestedFileName.isAbsolute
+		? requestedFileName.stripDrive.chompPrefix("/")
+		: requestedFileName;
+	if (analysedFileName.length)
 	{
+		if (buildNormalizedPath(analysedFileName).startsWith(".."))
+			throw new AssertError("Analysed path must stay inside the scratch directory: " ~ analysedFileName, file, line);
 		mkdirRecurse(dirName(analysedFileName));
 		write(analysedFileName, code);
 	}
@@ -347,7 +360,7 @@ void assertAnalyzerWarningsDMDAt(string analysedFileName, string code, const Sta
 						paddingWidth, actualRange);
 				throw new AssertError(errors, file, lineNo);
 			}
-			unmatched = unmatched.remove!(a => a == exact[0]);
+			unmatched = removeFirstEqual(unmatched, exact[0]);
 		}
 		warnings[lineNo] = unmatched;
 	}
@@ -405,6 +418,49 @@ unittest
 	sac.vague_names = "data";
 
 	assertAnalyzerWarningsDMDAt("pkg/example.d", q{
+		module pkg.example;
+		int data; /+
+		    ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+	}c, sac);
+}
+
+unittest
+{
+	assert(removeFirstEqual([1, 1], 1) == [1]);
+	assert(removeFirstEqual([2, 1, 2], 2) == [1, 2]);
+}
+
+unittest
+{
+	import dscanner.analysis.config : Check, disabledConfig;
+	import std.exception : assertThrown;
+	import std.file : exists, remove, tempDir;
+	import std.path : buildPath;
+	import std.uuid : randomUUID;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.vague_names_check = Check.enabled;
+	sac.vague_names = "data";
+
+	immutable escapedPath = buildPath(tempDir, "dscanner-escape-" ~ randomUUID().toString() ~ ".d");
+	scope (exit)
+		if (exists(escapedPath))
+			remove(escapedPath);
+
+	assertThrown!AssertError(assertAnalyzerWarningsDMDAt("../" ~ escapedPath[tempDir.length + 1 .. $],
+		"module escape; int count;", sac));
+	assert(!exists(escapedPath));
+}
+
+unittest
+{
+	import dscanner.analysis.config : Check, disabledConfig;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.vague_names_check = Check.enabled;
+	sac.vague_names = "data";
+
+	assertAnalyzerWarningsDMDAt("/virtual/pkg/example.d", q{
 		module pkg.example;
 		int data; /+
 		    ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
