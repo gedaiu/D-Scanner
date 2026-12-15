@@ -70,21 +70,6 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	}
 }
 
-extern (C++) private class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
-{
-	alias visit = SemanticTimeTransitiveVisitor.visit;
-
-	string[][] modules;
-
-	override void visit(AST.Import imported)
-	{
-		string[] path;
-		foreach (package_; imported.packages)
-			path ~= package_.toString().idup;
-		modules ~= path ~ imported.id.toString().idup;
-	}
-}
-
 /// Number of leading identifiers of the longest imported module path that starts `identifiers`
 private size_t importedPrefixLength(const string[][] importedModules, const string[] identifiers)
 {

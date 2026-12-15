@@ -461,3 +461,19 @@ protected:
 		return false;
 	}
 }
+
+/// Collects the path of every import in a module, including local and late imports
+extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
+{
+	alias visit = SemanticTimeTransitiveVisitor.visit;
+
+	string[][] modules;
+
+	override void visit(AST.Import imported)
+	{
+		string[] path;
+		foreach (package_; imported.packages)
+			path ~= package_.toString().idup;
+		modules ~= path ~ imported.id.toString().idup;
+	}
+}

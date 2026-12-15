@@ -263,6 +263,9 @@ struct StaticAnalysisConfig
 	@INI("Check for modules that only contain public imports, outside package.d")
 	string public_import_only_module_check = Check.disabled;
 
+	@INI("Check that a test module imports the module it is named after")
+	string test_imports_subject_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
