@@ -40,6 +40,7 @@ import dscanner.analysis.line_length : LineLengthCheck;
 import dscanner.analysis.local_imports : LocalImportCheck;
 import dscanner.analysis.logic_precedence : LogicPrecedenceCheck;
 import dscanner.analysis.max_boolean_operators : MaxBooleanOperatorsCheck;
+import dscanner.analysis.flag_params : FlagParamsCheck;
 import dscanner.analysis.negative_names : NegativeNamesCheck;
 import dscanner.analysis.member_chain : MemberChainCheck;
 import dscanner.analysis.vague_names : VagueNamesCheck;
@@ -317,6 +318,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new NegativeNamesCheck!ASTCodegen(
 			fileName,
 			config.negative_names_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config))
+		visitors ~= new FlagParamsCheck!ASTCodegen(
+			fileName,
+			config.flag_params_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))

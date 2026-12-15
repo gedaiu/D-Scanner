@@ -212,6 +212,9 @@ struct StaticAnalysisConfig
 	@INI("Check for negatively phrased names such as isNotReady")
 	string negative_names_check = Check.disabled;
 
+	@INI("Check for bool parameters and bare true or false arguments")
+	string flag_params_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
