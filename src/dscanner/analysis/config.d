@@ -170,6 +170,9 @@ struct StaticAnalysisConfig
 	@INI("Check that if|else|for|foreach|while|do|try|catch are always followed by a BlockStatement { }")
 	string always_curly_check = Check.disabled;
 
+	@INI("Check for if statements nested inside other if statements")
+	string nested_if_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
