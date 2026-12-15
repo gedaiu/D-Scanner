@@ -307,6 +307,45 @@ private MessageSet analyzeCollecting(string fileName, ASTCodegen.Module dmdModul
 	return analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config, cloneCollector);
 }
 
+/// Reads a file, reporting on stderr and returning an empty array when it cannot be read
+private ubyte[] readFileOrSkip(string fileName)
+{
+	import std.file : FileException;
+
+	try
+		return readFile(fileName);
+	catch (FileException e)
+	{
+		stderr.writeln(e.msg);
+		return [];
+	}
+}
+
+/// Stands in for standard input on disk, so checks can read the source again later
+private enum stdinFileName = "stdin.d";
+
+/// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
+private ubyte[] readSourceOrSkip(ref string fileName)
+{
+	if (fileName != "stdin")
+		return readFileOrSkip(fileName);
+
+	auto code = readStdin();
+	fileName = stdinFileName;
+	File f = File(fileName, "w");
+	f.rawWrite(code);
+	f.close();
+	return code;
+}
+
+private void removeStdinFile(const string[] fileNames)
+{
+	import std.file : exists, remove;
+
+	if (fileNames.canFind("stdin") && exists(stdinFileName))
+		remove(stdinFileName);
+}
+
 void generateReport(string[] fileNames, const StaticAnalysisConfig config, string reportFile = "")
 {
 	auto reporter = new DScannerJsonReporter();
@@ -315,9 +354,11 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 	auto cloneCollector = new CloneCollector;
 	ulong lineOfCodeCount;
 
+	scope (exit)
+		removeStdinFile(fileNames);
 	foreach (fileName; fileNames)
 	{
-		auto code = readFile(fileName);
+		auto code = readSourceOrSkip(fileName);
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
 			continue;
@@ -348,9 +389,11 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 	auto reporter = new SonarQubeGenericIssueDataReporter();
 	auto cloneCollector = new CloneCollector;
 
+	scope (exit)
+		removeStdinFile(fileNames);
 	foreach (fileName; fileNames)
 	{
-		auto code = readFile(fileName);
+		auto code = readSourceOrSkip(fileName);
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
 			continue;
@@ -380,28 +423,13 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
  */
 bool analyze(string[] fileNames, const StaticAnalysisConfig config, string errorFormat)
 {
-	import std.file : exists, remove;
-
 	bool hasErrors;
 	auto cloneCollector = new CloneCollector;
+	scope (exit)
+		removeStdinFile(fileNames);
 	foreach (fileName; fileNames)
 	{
-		bool isStdin;
-		ubyte[] code;
-
-		if (fileName == "stdin")
-		{
-			code = readStdin();
-			fileName = "stdin.d";
-			File f = File(fileName, "w");
-			f.rawWrite(code);
-			f.close();
-			isStdin = true;
-		}
-		else
-		{
-			code = readFile(fileName);
-		}
+		auto code = readSourceOrSkip(fileName);
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
 			continue;
@@ -414,15 +442,9 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 		if (results is null)
 			continue;
 
-		hasErrors = !results.empty;
+		hasErrors = hasErrors || !results.empty;
 		foreach (result; results[])
 			messageFunctionFormat(errorFormat, result, false, code);
-
-		if (isStdin)
-		{
-			assert(exists(fileName));
-			remove(fileName);
-		}
 	}
 	foreach (results; cloneCollector.messageSets)
 	{
@@ -443,9 +465,11 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 	import std.format : format;
 
 	bool hasErrors;
+	scope (exit)
+		removeStdinFile(fileNames);
 	foreach (fileName; fileNames)
 	{
-		auto code = readFile(fileName);
+		auto code = readSourceOrSkip(fileName);
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
 			continue;
@@ -608,5 +632,206 @@ version (unittest)
 			import std.experimental.logger : globalLogLevel, LogLevel;
 			globalLogLevel = LogLevel.error;
 		}
+	}
+}
+
+version (unittest)
+{
+	private string makeScratchDir(string testName)
+	{
+		import std.file : mkdirRecurse, tempDir;
+		import std.path : buildPath;
+		import std.uuid : randomUUID;
+
+		auto dir = buildPath(tempDir, "dscanner_run_test_" ~ testName ~ "_" ~ randomUUID().toString());
+		mkdirRecurse(dir);
+		return dir;
+	}
+
+	private string writeScratchFile(string dir, string name, string content)
+	{
+		import std.file : write;
+		import std.path : buildPath;
+
+		auto path = buildPath(dir, name);
+		write(path, content);
+		return path;
+	}
+
+	private enum undocumentedSource = "module a;\nint value;\n";
+	private enum cleanSource = "module clean;\n/// doc\nint value;\n";
+
+	/// Runs `action` with `content` as the process standard input.
+	version (Posix) private void withStdin(string content, scope void delegate() action)
+	{
+		import core.stdc.stdio : clearerr, cstdin = stdin;
+		import core.sys.posix.unistd : close, dup, dup2;
+		import std.file : write;
+		import std.path : buildPath;
+
+		auto dir = makeScratchDir("stdin");
+		auto path = writeScratchFile(dir, "input.d", content);
+		auto input = File(path, "r");
+		auto savedDescriptor = dup(0);
+		dup2(input.fileno, 0);
+		clearerr(cstdin);
+		scope (exit)
+		{
+			dup2(savedDescriptor, 0);
+			close(savedDescriptor);
+			clearerr(cstdin);
+		}
+		action();
+	}
+
+	private StaticAnalysisConfig enabledDuplicateConfig()
+	{
+		auto config = defaultStaticAnalysisConfig();
+		config.duplicate_code_check = Check.enabled;
+		return config;
+	}
+}
+
+unittest
+{
+	import std.file : rmdirRecurse;
+
+	auto dir = makeScratchDir("exit_status");
+	scope (exit)
+		rmdirRecurse(dir);
+	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+	auto clean = writeScratchFile(dir, "clean.d", cleanSource);
+
+	assert(analyze([warned, clean], defaultStaticAnalysisConfig(), defaultErrorFormat),
+		"a clean final file must not clear the warnings of an earlier file");
+}
+
+unittest
+{
+	import std.file : rmdirRecurse;
+
+	auto dir = makeScratchDir("clean_exit_status");
+	scope (exit)
+		rmdirRecurse(dir);
+	auto clean = writeScratchFile(dir, "clean.d", cleanSource);
+
+	assert(!analyze([clean], defaultStaticAnalysisConfig(), defaultErrorFormat));
+}
+
+unittest
+{
+	import std.file : rmdirRecurse;
+
+	auto dir = makeScratchDir("unreadable_analyze");
+	scope (exit)
+		rmdirRecurse(dir);
+	auto unreadable = dir;
+	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+
+	assert(analyze([unreadable, warned], defaultStaticAnalysisConfig(), defaultErrorFormat),
+		"an unreadable file is skipped and the remaining files are still analyzed");
+}
+
+unittest
+{
+	import std.file : readText, rmdirRecurse;
+	import std.json : parseJSON;
+	import std.path : buildPath;
+
+	auto dir = makeScratchDir("unreadable_report");
+	scope (exit)
+		rmdirRecurse(dir);
+	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+	auto reportFile = buildPath(dir, "report.json");
+
+	generateReport([dir, warned], defaultStaticAnalysisConfig(), reportFile);
+
+	assert(parseJSON(readText(reportFile))["issues"].array.length > 0);
+}
+
+unittest
+{
+	import std.file : readText, rmdirRecurse;
+	import std.json : parseJSON;
+	import std.path : buildPath;
+
+	auto dir = makeScratchDir("unreadable_sonar");
+	scope (exit)
+		rmdirRecurse(dir);
+	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+	auto reportFile = buildPath(dir, "report.json");
+
+	generateSonarQubeGenericIssueDataReport([dir, warned], defaultStaticAnalysisConfig(), reportFile);
+
+	assert(parseJSON(readText(reportFile))["issues"].array.length > 0);
+}
+
+version (unittest) version (Posix)
+{
+	private string[] issueLocations(string reportContent)
+	{
+		import std.json : JSONValue, parseJSON;
+
+		string[] locations;
+		foreach (issue; parseJSON(reportContent)["issues"].array)
+		{
+			JSONValue stripped = issue;
+			stripped.object.remove("fileName");
+			stripped.object.remove("primaryLocation");
+			locations ~= stripped.toString();
+			if (auto location = "primaryLocation" in issue.object)
+				locations ~= (*location)["textRange"].toString();
+		}
+		return locations;
+	}
+
+	private string reportOf(string[] inputs, bool sonar, string stdinContent = null)
+	{
+		import std.file : readText, rmdirRecurse;
+		import std.path : buildPath;
+
+		auto dir = makeScratchDir("report");
+		scope (exit)
+			rmdirRecurse(dir);
+		auto reportFile = buildPath(dir, "report.json");
+		void run()
+		{
+			if (sonar)
+				generateSonarQubeGenericIssueDataReport(inputs, defaultStaticAnalysisConfig(), reportFile);
+			else
+				generateReport(inputs, defaultStaticAnalysisConfig(), reportFile);
+		}
+
+		if (stdinContent is null)
+			run();
+		else
+			withStdin(stdinContent, &run);
+		return readText(reportFile);
+	}
+
+	unittest
+	{
+		import std.file : rmdirRecurse;
+
+		auto dir = makeScratchDir("stdin_report");
+		scope (exit)
+			rmdirRecurse(dir);
+		auto source = "module a;\nint f(int x) { return x; }\nint value;\n";
+		auto file = writeScratchFile(dir, "a.d", source);
+
+		assert(issueLocations(reportOf(["stdin"], false, source)) == issueLocations(reportOf([file], false)));
+	}
+
+	unittest
+	{
+		import std.file : rmdirRecurse;
+
+		auto dir = makeScratchDir("stdin_sonar");
+		scope (exit)
+			rmdirRecurse(dir);
+		auto source = "module a;\nint f(int x) { return x; }\nint value;\n";
+		auto file = writeScratchFile(dir, "a.d", source);
+
+		assert(issueLocations(reportOf(["stdin"], true, source)) == issueLocations(reportOf([file], true)));
 	}
 }

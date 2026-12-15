@@ -253,7 +253,12 @@ class SonarQubeGenericIssueDataReporter
 	private static Location getLocation(Message.Diagnostic diag)
 	{
 		return Location(diag.message, diag.fileName,
-			TextRange(diag.startLine, diag.endLine, diag.startColumn, diag.endColumn));
+			TextRange(diag.startLine, diag.endLine, zeroBased(diag.startColumn), zeroBased(diag.endColumn)));
+	}
+
+	private static long zeroBased(size_t oneBasedColumn)
+	{
+		return oneBasedColumn > 0 ? oneBasedColumn - 1 : 0;
 	}
 
 	private static string getSeverity(string key)
@@ -295,4 +300,41 @@ class SonarQubeGenericIssueDataReporter
 			}
 		}
 	}
+}
+
+version (unittest)
+{
+	private JSONValue sonarIssueFor(Message message)
+	{
+		auto reporter = new SonarQubeGenericIssueDataReporter();
+		reporter.addMessage(message);
+		return parseJSON(reporter.getContent())["issues"][0];
+	}
+}
+
+unittest
+{
+	auto message = Message(Message.Diagnostic.from("a.d", [13, 28], 2, [14, 29], "primary"), "dscanner.style.x");
+	message.supplemental = [Message.Diagnostic.from("b.d", [0, 5], 3, [1, 6], "twin")];
+
+	auto issue = sonarIssueFor(message);
+
+	assert(issue["primaryLocation"]["textRange"] == parseJSON(`{"startLine": 2, "endLine": 2, "startColumn": 13, "endColumn": 28}`));
+	assert(issue["secondaryLocations"][0]["textRange"] == parseJSON(`{"startLine": 3, "endLine": 3, "startColumn": 0, "endColumn": 5}`));
+}
+
+unittest
+{
+	auto message = Message(Message.Diagnostic.from("a.d", [0, 0], 1, [0, 0], "syntax"), "dscanner.syntax");
+
+	assert(sonarIssueFor(message)["primaryLocation"]["textRange"] == parseJSON(`{"startLine": 1, "endLine": 1, "startColumn": 0, "endColumn": 0}`));
+}
+
+unittest
+{
+	auto style = sonarIssueFor(Message(Message.Diagnostic.from("a.d", [0, 0], 1, [1, 1], "m"), "dscanner.style.x"));
+	auto other = sonarIssueFor(Message(Message.Diagnostic.from("a.d", [0, 0], 1, [1, 1], "m"), "dscanner.suspicious.x"));
+
+	assert(style["type"].str == "CODE_SMELL" && style["severity"].str == "MINOR");
+	assert(other["type"].str == "BUG" && other["severity"].str == "MAJOR");
 }
