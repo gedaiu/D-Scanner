@@ -29,6 +29,7 @@ import dscanner.analysis.has_public_example : HasPublicExampleCheck;
 import dscanner.analysis.if_constraints_indent : IfConstraintsIndentCheck;
 import dscanner.analysis.ifelsesame : IfElseSameCheck;
 import dscanner.analysis.nested_if : NestedIfCheck;
+import dscanner.analysis.nested_loop : NestedLoopCheck;
 import dscanner.analysis.imports_sortedness : ImportSortednessCheck;
 import dscanner.analysis.incorrect_infinite_range : IncorrectInfiniteRangeCheck;
 import dscanner.analysis.label_var_same_name_check : LabelVarNameCheck;
@@ -250,6 +251,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new NestedIfCheck!ASTCodegen(
 			fileName,
 			config.nested_if_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config))
+		visitors ~= new NestedLoopCheck!ASTCodegen(
+			fileName,
+			config.nested_loop_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))

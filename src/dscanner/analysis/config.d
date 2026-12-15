@@ -173,6 +173,9 @@ struct StaticAnalysisConfig
 	@INI("Check for if statements nested inside other if statements")
 	string nested_if_check = Check.disabled;
 
+	@INI("Check for loops nested inside other loops")
+	string nested_loop_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
