@@ -203,6 +203,12 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of dots in a member access chain")
 	int max_member_chain = 2;
 
+	@INI("Check for vague names such as data, temp or obj")
+	string vague_names_check = Check.disabled;
+
+	@INI("Comma-separated list of names vague_names_check reports")
+	string vague_names = "data,temp,tmp,obj,x,foo,bar,stuff,thing,info";
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
