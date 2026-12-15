@@ -188,6 +188,9 @@ struct StaticAnalysisConfig
 	@INI("Check for if statements that only throw, which could use enforce")
 	string enforce_check = Check.disabled;
 
+	@INI("Check for catch clauses that swallow exceptions or only branch on them")
+	string catch_control_flow_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
