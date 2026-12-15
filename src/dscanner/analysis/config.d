@@ -236,6 +236,12 @@ struct StaticAnalysisConfig
 	@INI("Check for comments that contain D code")
 	string commented_code_check = Check.disabled;
 
+	@INI("Check for imports of modules listed in forbidden_imports")
+	string forbidden_imports_check = Check.disabled;
+
+	@INI("Comma-separated list of modules or packages that must not be imported")
+	string forbidden_imports = "";
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
