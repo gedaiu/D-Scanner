@@ -176,6 +176,9 @@ struct StaticAnalysisConfig
 	@INI("Check for loops nested inside other loops")
 	string nested_loop_check = Check.disabled;
 
+	@INI("Check for functions whose whole body is a single if statement")
+	string early_return_check = Check.disabled;
+
 	@INI("Check for conditions with too many && and || operators")
 	string max_boolean_operators_check = Check.disabled;
 
