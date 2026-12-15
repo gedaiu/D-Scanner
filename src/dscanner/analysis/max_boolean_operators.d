@@ -67,6 +67,7 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	extern (D) private auto operatorsIn(AST.Expression condition)
 	{
 		auto counter = new BooleanOperatorCounter!AST;
+		counter.leftmostOffset = condition.loc.fileOffset;
 		condition.accept(counter);
 		return counter;
 	}
@@ -81,14 +82,13 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
+	import std.algorithm.comparison : min;
 
 	int count;
 	size_t leftmostOffset = size_t.max;
 
 	override void visit(AST.Expression exp)
 	{
-		import std.algorithm.comparison : min;
-
 		leftmostOffset = min(leftmostOffset, exp.loc.fileOffset);
 		super.visit(exp);
 	}
@@ -96,6 +96,12 @@ extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveV
 	override void visit(AST.FuncExp exp)
 	{
 		visit(cast(AST.Expression) exp);
+	}
+
+	override void visit(AST.UnaExp exp)
+	{
+		leftmostOffset = min(leftmostOffset, exp.loc.fileOffset);
+		super.visit(exp);
 	}
 
 	override void visit(AST.LogicalExp exp)
@@ -119,7 +125,8 @@ private size_t conditionStart(const(char)[] source, size_t leftmostOffset, size_
 		starts ~= before.length - 1;
 		before = before[0 .. $ - 1].stripRight;
 	}
-	return starts.retro.find!(start => isBalanced(source, start, questionOffset)).front;
+	auto balanced = starts.retro.find!(start => isBalanced(source, start, questionOffset));
+	return balanced.empty ? leftmostOffset : balanced.front;
 }
 
 private bool isBalanced(const(char)[] source, size_t from, size_t until)
@@ -525,6 +532,30 @@ unittest
 		{
 			while (call(a, b) && c && d && e) { auto lambda = () => a && b && c && d; } /+
 			       ^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f() { return is(int == int) ? 1 : 0; }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f(bool a) { return (/* flag */ a) ? 1 : 0; }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f(bool a, bool b, bool c, bool d)
+		{
+			return !a && b && c && d ? 1 : 0; /+
+			       ^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		int f(bool a, bool b, bool c, bool d)
+		{
+			return !(a && b && c) && d ? 1 : 0; /+
+			       ^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
 		}
 	}c, sac);
 

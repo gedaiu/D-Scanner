@@ -1,7 +1,8 @@
 module dscanner.analysis.member_chain;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : extentOf;
+import dscanner.analysis.source_range : extentOf, findToken, tokenAfter;
+import dmd.tokens : TOK;
 import dmd.visitor;
 import dmd.visitor.transitive;
 import std.algorithm.comparison : max;
@@ -27,10 +28,21 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		auto collector = new ImportedModuleCollector!AST;
+		auto collector = new ScopeImportCollector!AST;
 		mod.accept(collector);
 		importedModules = collector.modules;
 		super.visit(mod);
+	}
+
+	override void visit(AST.FuncDeclaration func)
+	{
+		auto collector = new ScopeImportCollector!AST;
+		if (func.fbody !is null)
+			func.fbody.accept(collector);
+		auto enclosingImports = importedModules;
+		importedModules = enclosingImports ~ collector.modules;
+		super.visit(func);
+		importedModules = enclosingImports;
 	}
 
 	override void visit(AST.DotIdExp chain)
@@ -61,13 +73,45 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		}
 		if (auto rootIdentifier = root.isIdentifierExp())
 			identifiers = rootIdentifier.ident.toString().idup ~ identifiers;
+		// dmd parses a parenthesized `(a.b)` receiver as a type
+		if (auto rootType = root.isTypeExp() ? root.isTypeExp().type.isTypeIdentifier() : null)
+		{
+			string[] typeIdentifiers = [rootType.ident.toString().idup];
+			foreach (member; rootType.idents[])
+				typeIdentifiers ~= member.toString().idup;
+			dots += cast(int) rootType.idents.length;
+			identifiers = typeIdentifiers ~ identifiers;
+		}
 
 		const startsWithReceiver = root.isThisExp() !is null || root.isSuperExp() !is null;
-		const links = max(0, dots - calledLinks - (startsWithReceiver ? 1 : 0) - importedPrefixLength(importedModules, identifiers));
+		const links = max(0, dots - calledLinks - (startsWithReceiver ? 1 : 0) - cast(int) importedPrefixLength(importedModules, identifiers));
 		if (links > maxLinks)
-			addErrorMessage(extentOf(source, chain), KEY, format!MESSAGE(links, maxLinks));
+			addErrorMessage(chainExtent(chain), KEY, format!MESSAGE(links, maxLinks));
 		root.accept(this);
 	}
+
+	/// Extent of `chain`, found by one walk from its root instead of a recursive walk per link
+	extern (D) private size_t[2] chainExtent(AST.DotIdExp chain)
+	{
+		AST.Expression[] links;
+		AST.Expression root = chain;
+		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+			links ~= root;
+
+		const rootExtent = extentOf(source, root);
+		size_t end = rootExtent[1];
+		foreach_reverse (link; links)
+			end = tokenAfter(source, findToken(source, end, TOK.dot).start).end;
+		return [rootExtent[0], end];
+	}
+}
+
+/// Imports of one scope, leaving out those local to the functions nested in it
+extern (C++) private class ScopeImportCollector(AST) : ImportedModuleCollector!AST
+{
+	alias visit = ImportedModuleCollector!AST.visit;
+
+	override void visit(AST.FuncDeclaration) {}
 }
 
 /// Number of leading identifiers of the longest imported module path that starts `identifiers`
@@ -245,6 +289,55 @@ unittest
 			^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
 			a.b().c.d.e; /+
 			^^^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C { void m() {} void f() { this.m(); } }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import std.stdio;
+		void f() { std.stdio.writeln(); }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void f() { std.stdio.writeln(); }
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void load() { import std; }
+		struct S { S* b; }
+		void f(S std)
+		{
+			auto p = std.b.b.b; /+
+			         ^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void outer()
+		{
+			import std.datetime.systime;
+			void inner() { auto latest = std.datetime.systime.SysTime.max; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { S* b; }
+		void f(S x)
+		{
+			auto p = (x.b).b.b; /+
+			         ^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct S { S* b; }
+		void f(S x)
+		{
+			auto p = x.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b; /+
+			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 44 links; the maximum is 2. +/
 		}
 	}c, sac);
 
