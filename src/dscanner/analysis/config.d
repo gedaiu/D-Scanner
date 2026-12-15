@@ -242,6 +242,12 @@ struct StaticAnalysisConfig
 	@INI("Check for classes that mix public mutable fields with methods")
 	string hybrid_class_check = Check.disabled;
 
+	@INI("Check for imports of modules listed in forbidden_imports")
+	string forbidden_imports_check = Check.disabled;
+
+	@INI("Comma-separated list of modules or packages that must not be imported")
+	string forbidden_imports = "";
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
