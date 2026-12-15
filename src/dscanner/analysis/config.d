@@ -236,6 +236,9 @@ struct StaticAnalysisConfig
 	@INI("Check for comments that contain D code")
 	string commented_code_check = Check.disabled;
 
+	@INI("Check for comments after closing braces such as } // end if")
+	string closing_brace_comment_check = Check.disabled;
+
 	@INI("Check for sortedness of imports")
 	string imports_sortedness = Check.disabled;
 
