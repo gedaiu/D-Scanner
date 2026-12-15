@@ -288,7 +288,7 @@ private size_t lineBreaksBefore(const(char)[] source, size_t offset)
 		&& !(source[i] == '\r' && i + 1 < source.length && source[i + 1] == '\n'));
 }
 
-private bool endsLineBreak(const(char)[] source, size_t i)
+bool endsLineBreak(const(char)[] source, size_t i)
 {
 	const isSeparatorEnd = i >= 2 && (source[i] == 0xA8 || source[i] == 0xA9)
 		&& source[i - 1] == 0x80 && source[i - 2] == 0xE2;

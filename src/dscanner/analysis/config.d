@@ -251,6 +251,15 @@ struct StaticAnalysisConfig
 	@INI("Check for selective or renamed imports whose names are never used")
 	string unused_imports_check = Check.disabled;
 
+	@INI("Check for structurally duplicated code, even when names differ")
+	string duplicate_code_check = Check.disabled;
+
+	@INI("Smallest subtree or statement window, in AST nodes, that duplicate_code_check reports")
+	int min_clone_nodes = 50;
+
+	@INI("Treat copies that differ only in literal values as duplicates")
+	bool clone_ignore_literals = false;
+
 	@INI("Check for unittest blocks with too many asserts")
 	string max_asserts_check = Check.disabled;
 

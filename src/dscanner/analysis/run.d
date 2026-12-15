@@ -75,6 +75,7 @@ import dscanner.analysis.redundant_storage_class;
 import dscanner.analysis.unused_result;
 import dscanner.analysis.cyclomatic_complexity;
 import dscanner.analysis.body_on_disabled_funcs;
+import dscanner.analysis.duplicate_code : CloneCollector;
 import dscanner.reports : DScannerJsonReporter, SonarQubeGenericIssueDataReporter;
 import dscanner.utils;
 
@@ -299,11 +300,19 @@ private ulong countLinesOfCode(string fileName, ubyte[] code)
 	return getTokensForParser(code, lexerConfig, &cache).count!(token => isLineOfCode(token.type));
 }
 
+/// Analyzes one parsed file, remembering what the checks that compare modules need from it
+private MessageSet analyzeCollecting(string fileName, ASTCodegen.Module dmdModule, const StaticAnalysisConfig config,
+	CloneCollector cloneCollector)
+{
+	return analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config, cloneCollector);
+}
+
 void generateReport(string[] fileNames, const StaticAnalysisConfig config, string reportFile = "")
 {
 	auto reporter = new DScannerJsonReporter();
 	first = true;
 	auto statsCollector = new StatsCollector!ASTCodegen();
+	auto cloneCollector = new CloneCollector;
 	ulong lineOfCodeCount;
 
 	foreach (fileName; fileNames)
@@ -315,9 +324,11 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 		lineOfCodeCount += countLinesOfCode(fileName, code);
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 		dmdModule.accept(statsCollector);
-		MessageSet messageSet = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
+		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
+	foreach (messageSet; cloneCollector.messageSets)
+		reporter.addMessageSet(messageSet);
 
 	string reportFileContent = reporter.getContent(statsCollector, lineOfCodeCount);
 	if (reportFile == "")
@@ -335,6 +346,7 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 	string reportFile = "")
 {
 	auto reporter = new SonarQubeGenericIssueDataReporter();
+	auto cloneCollector = new CloneCollector;
 
 	foreach (fileName; fileNames)
 	{
@@ -343,9 +355,11 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 		if (code.length == 0)
 			continue;
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
-		MessageSet messageSet = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
+		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
+	foreach (messageSet; cloneCollector.messageSets)
+		reporter.addMessageSet(messageSet);
 
 	string reportFileContent = reporter.getContent();
 	if (reportFile == "")
@@ -369,6 +383,7 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 	import std.file : exists, remove;
 
 	bool hasErrors;
+	auto cloneCollector = new CloneCollector;
 	foreach (fileName; fileNames)
 	{
 		bool isStdin;
@@ -394,7 +409,7 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 		if (global.errors > 0 || global.warnings > 0)
 			hasErrors = true;
-		MessageSet results = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
+		MessageSet results = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 
 		if (results is null)
 			continue;
@@ -408,6 +423,12 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 			assert(exists(fileName));
 			remove(fileName);
 		}
+	}
+	foreach (results; cloneCollector.messageSets)
+	{
+		hasErrors = true;
+		foreach (result; results[])
+			messageFunctionFormat(errorFormat, result, false, readFile(result.fileName));
 	}
 	return hasErrors;
 }

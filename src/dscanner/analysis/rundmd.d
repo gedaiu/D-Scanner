@@ -87,6 +87,7 @@ import dscanner.analysis.useless_assert : UselessAssertCheck;
 import dscanner.analysis.useless_initializer : UselessInitializerChecker;
 import dscanner.analysis.vcall_in_ctor : VcallCtorChecker;
 import dscanner.analysis.allman : AllManCheck;
+import dscanner.analysis.duplicate_code : CloneCollector, DuplicateCodeCheck;
 
 version (unittest)
 	enum ut = true;
@@ -120,10 +121,11 @@ private void setupDmd()
 	initDMD();
 }
 
-MessageSet analyzeDmd(string fileName, ASTCodegen.Module m, const char[] moduleName, const StaticAnalysisConfig config)
+MessageSet analyzeDmd(string fileName, ASTCodegen.Module m, const char[] moduleName, const StaticAnalysisConfig config,
+	CloneCollector cloneCollector = null)
 {
 	MessageSet set = new MessageSet;
-	auto visitors = getDmdAnalyzersForModuleAndConfig(fileName, config, moduleName);
+	auto visitors = getDmdAnalyzersForModuleAndConfig(fileName, config, moduleName, cloneCollector);
 
 	foreach (visitor; visitors)
 	{
@@ -137,7 +139,7 @@ MessageSet analyzeDmd(string fileName, ASTCodegen.Module m, const char[] moduleN
 }
 
 BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const StaticAnalysisConfig config,
-	const char[] moduleName)
+	const char[] moduleName, CloneCollector cloneCollector = null)
 {
 	BaseAnalyzerDmd[] visitors;
 
@@ -398,6 +400,15 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new UnusedImportsCheck!ASTCodegen(
 			fileName,
 			config.unused_imports_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(DuplicateCodeCheck!ASTCodegen)(config))
+		visitors ~= new DuplicateCodeCheck!ASTCodegen(
+			fileName,
+			config.duplicate_code_check == Check.skipTests && !ut,
+			config.min_clone_nodes,
+			config.clone_ignore_literals,
+			cloneCollector
 		);
 
 	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
