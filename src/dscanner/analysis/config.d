@@ -248,6 +248,9 @@ struct StaticAnalysisConfig
 	@INI("Comma-separated list of modules or packages that must not be imported")
 	string forbidden_imports = "";
 
+	@INI("Check for selective or renamed imports whose names are never used")
+	string unused_imports_check = Check.disabled;
+
 	@INI("Check for unittest blocks with too many asserts")
 	string max_asserts_check = Check.disabled;
 
