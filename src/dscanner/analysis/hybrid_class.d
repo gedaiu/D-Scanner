@@ -21,8 +21,9 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		const collected = visitMembers(classDeclaration);
-		if (collected.hasField && collected.hasMethod)
+		const readOnlyStorage = (members.storageClass | classDeclaration.storage_class) & (STC.const_ | STC.immutable_);
+		const collected = visitMembers(classDeclaration, readOnlyStorage);
+		if (!classDeclaration.isAnonymous() && collected.isHybrid)
 			addErrorMessage(nameRange(classDeclaration), KEY, MESSAGE.format(classDeclaration.ident.toString()));
 	}
 
@@ -68,8 +69,31 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.VarDeclaration variable)
 	{
 		const isPublicField = members.isPublic && isMutableInstanceField(variable, members.storageClass);
-		members.hasField = members.hasField || isPublicField;
+		if (isPublicField)
+			members.add(Members.field);
 		super.visit(variable);
+	}
+
+	override void visitFuncBody(AST.FuncDeclaration func)
+	{
+		const outerMembers = members;
+		members = Members();
+		super.visitFuncBody(func);
+		members = outerMembers;
+	}
+
+	override void visit(AST.ConditionalDeclaration conditionalDeclaration)
+	{
+		const worldsBefore = members.worlds;
+		if (conditionalDeclaration.decl)
+			foreach (declaration; (*conditionalDeclaration.decl)[])
+				declaration.accept(this);
+		const worldsAfterThen = members.worlds;
+		members.worlds = worldsBefore;
+		if (conditionalDeclaration.elsedecl)
+			foreach (declaration; (*conditionalDeclaration.elsedecl)[])
+				declaration.accept(this);
+		members.worlds |= worldsAfterThen;
 	}
 
 	override void visit(AST.VisibilityDeclaration visibilityDeclaration)
@@ -83,14 +107,16 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.FuncDeclaration func)
 	{
 		const isPublicMethod = members.isPublic && !((func.storage_class | members.storageClass) & STC.static_);
-		members.hasMethod = members.hasMethod || isPublicMethod;
+		if (isPublicMethod)
+			members.add(Members.method);
 		visitMembers(func);
 	}
 
-	extern (D) private Members visitMembers(Node)(Node node)
+	extern (D) private Members visitMembers(Node)(Node node, STC inheritedStorage = STC.init)
 	{
 		const outerMembers = members;
 		members = Members();
+		members.storageClass = inheritedStorage;
 		super.visit(node);
 		const collected = members;
 		members = outerMembers;
@@ -116,8 +142,25 @@ private struct Members
 {
 	bool isPublic = true;
 	STC storageClass;
-	bool hasField;
-	bool hasMethod;
+	/// Bit `n` is set when a build with field (1) and method (2) flags `n` is possible.
+	ubyte worlds = 1;
+
+	enum ubyte field = 1;
+	enum ubyte method = 2;
+
+	void add(ubyte kind)
+	{
+		ubyte updated;
+		foreach (flags; 0 .. 4)
+			if (worlds & (1 << flags))
+				updated |= 1 << (flags | kind);
+		worlds = updated;
+	}
+
+	bool isHybrid() const
+	{
+		return (worlds & (1 << (field | method))) != 0;
+	}
 }
 
 unittest
@@ -473,6 +516,65 @@ unittest
 		{
 			void delegate() onClick = () {};
 			int function(int) twice = (int value) => value * 2;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Built
+		{
+			this() { int local; }
+			void run() {}
+		}
+		class Tested
+		{
+			unittest { int local; }
+			void run() {}
+		}
+		class Closed
+		{
+			~this() { int local; }
+			invariant { int local; }
+			void run() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		const class Frozen
+		{
+			int value;
+			void f() {}
+		}
+		immutable class Fixed
+		{
+			int value;
+			void f() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Platform
+		{
+			version (Windows) { int value; } else { void f() {} }
+		}
+		class Staged
+		{
+			static if (true) { int value; } else { void f() {} }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Platform /+
+		      ^^^^^^^^ [warn]: Class `Platform` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		{
+			version (Windows) { int value; }
+			void f() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+			auto c = new class { int a; void b() {} };
 		}
 	}c, sac);
 }

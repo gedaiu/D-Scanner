@@ -3,6 +3,7 @@ module dscanner.analysis.max_asserts;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : findToken;
 import dmd.tokens : TOK;
+import std.algorithm.searching : startsWith;
 import std.format : format;
 
 /**
@@ -43,7 +44,8 @@ extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.AssertExp exp)
 	{
-		assertCount++;
+		if (source[exp.loc.fileOffset .. $].startsWith("assert"))
+			assertCount++;
 		super.visit(exp);
 	}
 }
@@ -303,4 +305,21 @@ unittest
 			%s
 		}
 	}(asserts(11)), skippingTests);
+
+	StaticAnalysisConfig zeroMax = disabledConfig();
+	zeroMax.max_asserts_check = Check.enabled;
+	zeroMax.max_asserts = 0;
+
+	assertAnalyzerWarnings(q{
+		unittest { void f() in(true) do {} }
+		unittest { int f() out(r; r > 0) do { return 1; } }
+	}c, zeroMax);
+
+	assertAnalyzerWarnings(q{
+		unittest /+
+		^^^^^^^^ [warn]: Unittest has 1 asserts; the maximum is 0. +/
+		{
+			void f() in { assert(true); } do {}
+		}
+	}c, zeroMax);
 }

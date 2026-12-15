@@ -13,6 +13,7 @@ private struct HttpCall
 	string name;
 	size_t argumentsWithConnection;
 	immutable string[][] enablingModules;
+	bool ufcsNeedsStringReceiver;
 }
 
 private static immutable httpCalls = [
@@ -26,8 +27,8 @@ private static immutable httpCalls = [
 	HttpCall("connect", 2, curlModules),
 	HttpCall("download", 3, curlModules),
 	HttpCall("upload", 3, curlModules),
-	HttpCall("byLine", 4, curlModules),
-	HttpCall("byChunk", 3, curlModules),
+	HttpCall("byLine", 4, curlModules, true),
+	HttpCall("byChunk", 3, curlModules, true),
 	HttpCall("byLineAsync", 5, curlModules),
 	HttpCall("byChunkAsync", 4, curlModules),
 	HttpCall("requestHTTP", 4, vibeModules),
@@ -52,8 +53,10 @@ private bool isCallWithoutConnection(const string[][] importedModules, string na
  * in any form and anywhere in the file (an import of `std` or `std.net` counts for `std.net.curl`).
  * A call is reported when it has fewer arguments than `argumentsWithConnection`, the position of the
  * `conn` parameter in `std.net.curl` (checked against its signatures), or of the settings parameter in
- * vibe.d. A UFCS receiver counts as an argument unless it is a module path rooted at `std`, so
- * `cache.get(key)` is indistinguishable from `get(cache, key)` and stays quiet.
+ * vibe.d, or a `conn:` or `settings:` named argument. A UFCS receiver counts as an argument unless it is a
+ * module path rooted at an imported package or module alias, so
+ * `cache.get(key)` is indistinguishable from `get(cache, key)` and stays quiet. `byLine` and `byChunk` are
+ * only matched as UFCS calls on a string literal, since `File.byLine` shares the name.
  *
  * The `std.net.curl` byLineAsync and byChunkAsync overloads that take `postData` supply `conn` one
  * argument later; they are checked against the shorter overload. vibe.d has overloads
@@ -69,12 +72,24 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.suspicious.http_timeout";
 	enum string MESSAGE = "HTTP request `%s` has no timeout; pass a connection or settings object with one.";
 
-	extern (D) this(string fileName)
+	extern (D) this(string fileName, bool skipTests = false)
 	{
-		super(fileName);
+		super(fileName, skipTests);
 	}
 
 	private string[][] importedModules;
+	private string[] moduleAliases;
+	private string[string] renamedImports;
+
+	override void visit(AST.Import importDeclaration)
+	{
+		if (importDeclaration.aliasId)
+			moduleAliases ~= importDeclaration.aliasId.toString().idup;
+		foreach (index, renamed; importDeclaration.aliases[])
+			if (renamed)
+				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
+		super.visit(importDeclaration);
+	}
 
 	override void visit(AST.Module mod)
 	{
@@ -86,14 +101,24 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CallExp call)
 	{
-		const name = calleeName(call.e1);
-		const argumentCount = (call.arguments ? call.arguments.length : 0) + receiverArgumentCount(call.e1);
-		if (isCallWithoutConnection(importedModules, name, argumentCount))
+		const writtenName = calleeName(call.e1);
+		const name = renamedImports.get(writtenName, writtenName);
+		auto receiver = receiverOf(call.e1);
+		const hasReceiverArgument = receiver && !isModulePath(receiver);
+		const argumentCount = (call.arguments ? call.arguments.length : 0) + hasReceiverArgument;
+		const isLocalFile = hasReceiverArgument && !receiver.isStringExp() && needsStringReceiver(name);
+		if (!isLocalFile && !hasConnectionLabel(call) && isCallWithoutConnection(importedModules, name, argumentCount))
 		{
-			const token = findIdentifier(source, call.e1.loc.fileOffset, name);
+			const token = findIdentifier(source, call.e1.loc.fileOffset, writtenName);
 			addErrorMessage([token.start, token.end], KEY, format!MESSAGE(name));
 		}
 		super.visit(call);
+	}
+
+	extern (D) private static bool hasConnectionLabel(AST.CallExp call)
+	{
+		return call.names !is null && (*call.names)[].any!(label => label.name !is null
+			&& (label.name.toString() == "conn" || label.name.toString() == "settings"));
 	}
 
 	extern (D) private static string calleeName(AST.Expression callee)
@@ -109,22 +134,30 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 		return instance ? instance.name.toString().idup : null;
 	}
 
-	extern (D) private static size_t receiverArgumentCount(AST.Expression callee)
+	extern (D) private static AST.Expression receiverOf(AST.Expression callee)
 	{
 		auto access = callee.isDotIdExp();
 		auto templated = callee.isDotTemplateInstanceExp();
-		auto receiver = access ? access.e1 : templated ? templated.e1 : null;
-		return receiver && !isStdModulePath(receiver) ? 1 : 0;
+		return access ? access.e1 : templated ? templated.e1 : null;
 	}
 
-	extern (D) private static bool isStdModulePath(AST.Expression receiver)
+	extern (D) private bool isModulePath(AST.Expression receiver)
 	{
 		for (; receiver.isDotIdExp() !is null; receiver = receiver.isDotIdExp().e1)
 		{
 		}
 		auto root = receiver.isIdentifierExp();
-		return root !is null && root.ident.toString() == "std";
+		if (root is null)
+			return false;
+		const rootName = root.ident.toString();
+		return rootName == "std" || moduleAliases.canFind(rootName)
+			|| importedModules.any!(imported => imported[0] == rootName);
 	}
+}
+
+private bool needsStringReceiver(string name)
+{
+	return httpCalls.canFind!(call => call.name == name && call.ufcsNeedsStringReceiver);
 }
 
 version (unittest)
@@ -573,6 +606,83 @@ unittest
 			auto page = get;
 			auto fn = &get;
 			auto alias_ = post;
+		}
+	}c, enabledConfig());
+}
+
+unittest
+{
+	import dmd.astcodegen : ASTCodegen;
+	import dscanner.analysis.rundmd : parseDmdModule;
+	import std.file : remove, write;
+
+	static size_t warningCount(string code, bool skipTests)
+	{
+		enum fileName = "http_timeout_skip_tests.d";
+		write(fileName, code);
+		scope (exit)
+			remove(fileName);
+		auto check = new HttpTimeoutCheck!ASTCodegen(fileName, skipTests);
+		parseDmdModule(fileName, code).accept(check);
+		return check.messages.length;
+	}
+
+	enum code = "import std.net.curl; unittest { get(\"https://example.org\"); }";
+	assert(warningCount(code, true) == 0);
+	assert(warningCount(code, false) == 1);
+	assert(warningCount("import std.net.curl; void f() { get(\"https://example.org\"); }", true) == 1);
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	assertAnalyzerWarnings(q{
+		import curl = std.net.curl;
+		void request()
+		{
+			auto page = curl.get("https://example.org"); /+
+			                 ^^^ [warn]: HTTP request `get` has no timeout; pass a connection or settings object with one. +/
+			auto secured = curl.get("https://example.org", HTTP());
+		}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		import vibe.http.client;
+		void request()
+		{
+			auto client = vibe.http.client.connectHTTP("localhost", 443, true); /+
+			                               ^^^^^^^^^^^ [warn]: HTTP request `connectHTTP` has no timeout; pass a connection or settings object with one. +/
+		}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		import std.net.curl : fetch = get;
+		void request()
+		{
+			auto page = fetch("https://example.org"); /+
+			            ^^^^^ [warn]: HTTP request `get` has no timeout; pass a connection or settings object with one. +/
+			auto secured = fetch("https://example.org", HTTP());
+		}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		import std.net.curl;
+		void request(HTTP conn)
+		{
+			auto lines = byLine("https://example.org", conn: conn);
+		}
+	}c, enabledConfig());
+
+	assertAnalyzerWarnings(q{
+		import std.net.curl;
+		import std.stdio;
+		void request(File file)
+		{
+			foreach (line; file.byLine()) {}
+			foreach (chunk; file.byChunk(4096)) {}
+			foreach (line; "https://example.org".byLine()) {} /+
+			                                     ^^^^^^ [warn]: HTTP request `byLine` has no timeout; pass a connection or settings object with one. +/
 		}
 	}c, enabledConfig());
 }

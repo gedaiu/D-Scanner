@@ -103,10 +103,15 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	override void visit(AST.InterfaceDeclaration) {}
 
+	override void visit(AST.UnitTestDeclaration) {}
+
 	override void visit(AST.TemplateDeclaration declaration)
 	{
-		foreach (member; *declaration.members)
-			member.accept(this);
+		const isEponymousFunction = declaration.members.length == 1
+			&& (*declaration.members)[0].isFuncDeclaration() !is null
+			&& (*declaration.members)[0].ident == declaration.ident;
+		if (isEponymousFunction)
+			(*declaration.members)[0].accept(this);
 	}
 
 	override void visit(AST.FuncDeclaration func)
@@ -129,11 +134,34 @@ extern (C++) private class CalledNameCollector(AST) : SemanticTimeTransitiveVisi
 	override void visit(AST.FuncDeclaration func)
 	{
 		localNames ~= identifierText(func.ident);
+		const scopeStart = localNames.length;
 		auto parameters = func.type.isTypeFunction().parameterList.parameters.peekSlice();
 		localNames ~= parameters.filter!(parameter => parameter.ident !is null)
 			.map!(parameter => identifierText(parameter.ident))
 			.array;
 		super.visit(func);
+		localNames.length = scopeStart;
+	}
+
+	override void visit(AST.CompoundStatement statement)
+	{
+		const scopeStart = localNames.length;
+		super.visit(statement);
+		localNames.length = scopeStart;
+	}
+
+	override void visit(AST.ForStatement statement)
+	{
+		const scopeStart = localNames.length;
+		super.visit(statement);
+		localNames.length = scopeStart;
+	}
+
+	override void visit(AST.ForeachStatement statement)
+	{
+		const scopeStart = localNames.length;
+		super.visit(statement);
+		localNames.length = scopeStart;
 	}
 
 	override void visit(AST.VarDeclaration variable)
@@ -541,6 +569,54 @@ unittest
 		int compute()
 		{
 			return 1;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void helper() {} /+
+		     ^^^^^^ [warn]: Function `helper` is declared above its first caller `use`; move it below. +/
+
+		void use()
+		{
+			{
+				auto helper = () {};
+			}
+			helper();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void helper() {}
+
+		void use()
+		{
+			auto helper = () {};
+			helper();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		template Group(T)
+		{
+			void helper() {}
+		}
+
+		void use()
+		{
+			Group!int.helper();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void helper() {}
+
+		unittest
+		{
+			void check()
+			{
+				helper();
+			}
+			check();
 		}
 	}c, sac);
 }

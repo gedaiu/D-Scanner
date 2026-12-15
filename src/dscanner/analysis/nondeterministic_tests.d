@@ -5,8 +5,6 @@ import dscanner.analysis.source_range : findIdentifier;
 import std.algorithm.searching : canFind;
 import std.format : format;
 
-private enum size_t neverSeeded = size_t.max;
-
 private struct RandomCall
 {
 	string name;
@@ -21,12 +19,22 @@ private static immutable randomCalls = [
 	RandomCall("randomSample", 3),
 	RandomCall("randomCover", 2),
 	RandomCall("randomUUID", 1),
-	RandomCall("unpredictableSeed", neverSeeded),
-	RandomCall("dice", neverSeeded),
+	RandomCall("unpredictableSeed", size_t.max),
+	RandomCall("dice", size_t.max),
 ];
 
-private bool isUnseededRandomCall(string name, size_t argumentCount)
+/// Overloads that take a generator are told apart from the default-generator ones by shape.
+private bool isUnseededRandomCall(Expression)(string name, Expression[] arguments)
 {
+	const argumentCount = arguments.length;
+	const isLiteral = (size_t index) => index < argumentCount
+		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp());
+	if (name == "uniform" && argumentCount == 1)
+		return false;
+	if (name == "dice")
+		return argumentCount < 2 || isLiteral(0);
+	if (name == "randomSample" && argumentCount == 3)
+		return arguments[2].isIntegerExp() !is null;
 	return randomCalls.canFind!(randomCall => randomCall.name == name && argumentCount < randomCall.argumentsWithGenerator);
 }
 
@@ -41,8 +49,9 @@ private static immutable clockNames = ["currTime", "currStdTime", "currAppTick"]
  * `rndGen`, and calls to the `std.random` functions listed in `randomCalls`, whatever they resolve to.
  *
  * A call is exempt when it has enough arguments to pass an explicit generator. A UFCS receiver counts as
- * the first argument unless it is a module path rooted at `std`. `dice` is always reported, and only
- * calls are matched, so a variable that merely shares a name with one of the functions is not reported.
+ * the first argument unless it is a module path rooted at `std` or at an import alias. Overloads that
+ * share an argument count with a generator-free form are told apart by their literal arguments. Only calls
+ * are matched, so a variable that merely shares a name with one of the functions is not reported.
  */
 extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 {
@@ -82,13 +91,31 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		super.visit(access);
 	}
 
+	override void visit(AST.Import importDeclaration)
+	{
+		if (importDeclaration.aliasId)
+			moduleAliases ~= importDeclaration.aliasId.toString().idup;
+		foreach (index, renamed; importDeclaration.aliases[])
+			if (renamed)
+				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
+		super.visit(importDeclaration);
+	}
+
 	override void visit(AST.CallExp call)
 	{
-		const name = calleeName(call.e1);
-		const argumentCount = (call.arguments ? call.arguments.length : 0) + receiverArgumentCount(call.e1);
-		if (unittestDepth > 0 && isUnseededRandomCall(name, argumentCount))
-			reportName(call.e1.loc.fileOffset, name);
+		const writtenName = calleeName(call.e1);
+		const name = renamedImports.get(writtenName, writtenName);
+		auto arguments = callArguments(call);
+		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments))
+			reportName(call.e1.loc.fileOffset, writtenName, name);
 		super.visit(call);
+	}
+
+	extern (D) private AST.Expression[] callArguments(AST.CallExp call)
+	{
+		AST.Expression[] explicitArguments = call.arguments ? (*call.arguments)[] : null;
+		auto receiver = receiverOf(call.e1);
+		return receiver && !isModulePath(receiver) ? receiver ~ explicitArguments : explicitArguments;
 	}
 
 	extern (D) private static string calleeName(AST.Expression callee)
@@ -104,26 +131,30 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		return instance ? instance.name.toString().idup : null;
 	}
 
-	extern (D) private static size_t receiverArgumentCount(AST.Expression callee)
+	extern (D) private static AST.Expression receiverOf(AST.Expression callee)
 	{
 		auto access = callee.isDotIdExp();
 		auto templated = callee.isDotTemplateInstanceExp();
-		auto receiver = access ? access.e1 : templated ? templated.e1 : null;
-		return receiver && !isStdModulePath(receiver) ? 1 : 0;
+		return access ? access.e1 : templated ? templated.e1 : null;
 	}
 
-	extern (D) private static bool isStdModulePath(AST.Expression receiver)
+	extern (D) private bool isModulePath(AST.Expression receiver)
 	{
 		for (; receiver.isDotIdExp() !is null; receiver = receiver.isDotIdExp().e1)
 		{
 		}
 		auto root = receiver.isIdentifierExp();
-		return root !is null && root.ident.toString() == "std";
+		return root !is null && (root.ident.toString() == "std" || moduleAliases.canFind(root.ident.toString()));
 	}
 
-	extern (D) private void reportName(size_t searchStart, string name)
+	private string[] moduleAliases;
+	private string[string] renamedImports;
+
+	extern (D) private void reportName(size_t searchStart, string name, string reportedName = null)
 	{
 		const token = findIdentifier(source, searchStart, name);
+		if (reportedName)
+			return addErrorMessage([token.start, token.end], KEY, format!MESSAGE(reportedName));
 		addErrorMessage([token.start, token.end], KEY, format!MESSAGE(name));
 	}
 }
@@ -382,8 +413,9 @@ unittest
 	assertAnalyzerWarnings(q{
 		unittest
 		{
-			auto side = dice(generator, 0.5, 0.5); /+
-			            ^^^^ [warn]: Nondeterministic `dice` in a unittest; inject a fixed value or a seeded generator. +/
+			auto side = dice(generator, 0.5, 0.5);
+			auto weighted = dice(0.5, 0.25, 0.25); /+
+			                ^^^^ [warn]: Nondeterministic `dice` in a unittest; inject a fixed value or a seeded generator. +/
 		}
 	}c, sac);
 
@@ -418,4 +450,47 @@ unittest
 			                 ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
 		}
 	}c, skippingTests);
+
+	assertAnalyzerWarnings(q{
+		import std.random;
+		unittest
+		{
+			auto rng = Random(42);
+			auto n = uniform!int(rng);
+			auto v = dice(rng, 1, 2);
+			auto w = rng.dice(1, 2);
+			auto bits = rng.uniform!ubyte();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import r = std.random;
+		unittest
+		{
+			auto n = r.uniform(0, 10); /+
+			           ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			auto seeded = r.uniform(0, 10, generator);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import std.random : pick = uniform;
+		unittest
+		{
+			auto n = pick(0, 10); /+
+			         ^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			auto seeded = pick(0, 10, generator);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		import std.random;
+		unittest
+		{
+			auto s = randomSample([1, 2, 3], 1, 3); /+
+			         ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
+			auto seeded = randomSample([1, 2, 3], 1, generator);
+			auto both = randomSample([1, 2, 3], 1, 3, generator);
+		}
+	}c, sac);
 }

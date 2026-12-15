@@ -419,10 +419,16 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 
 	if (moduleName.shouldRunDmd!(ForwardingClassCheck!ASTCodegen)(config))
-		visitors ~= new ForwardingClassCheck!ASTCodegen(fileName);
+		visitors ~= new ForwardingClassCheck!ASTCodegen(
+			fileName,
+			config.forwarding_class_check == Check.skipTests && !ut
+		);
 
 	if (moduleName.shouldRunDmd!(HttpTimeoutCheck!ASTCodegen)(config))
-		visitors ~= new HttpTimeoutCheck!ASTCodegen(fileName);
+		visitors ~= new HttpTimeoutCheck!ASTCodegen(
+			fileName,
+			config.http_timeout_check == Check.skipTests && !ut
+		);
 
 	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
 		visitors ~= new CyclomaticComplexityCheck!ASTCodegen(

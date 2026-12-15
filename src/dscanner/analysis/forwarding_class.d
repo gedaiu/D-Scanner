@@ -2,6 +2,8 @@ module dscanner.analysis.forwarding_class;
 
 import dscanner.analysis.base;
 import dmd.astenums : STC;
+import dmd.visitor : SemanticTimeTransitiveVisitor;
+import std.algorithm.searching : canFind;
 
 /// Checks for classes whose methods all forward to a single field
 extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
@@ -23,7 +25,7 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 
 		const collected = visitMembers(classDeclaration);
-		if (collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target))
+		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target))
 			addErrorMessage(nameRange(classDeclaration), KEY,
 				MESSAGE.format(classDeclaration.ident.toString(), collected.target));
 	}
@@ -96,14 +98,37 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	extern (D) private static const(char)[] forwardTarget(AST.FuncDeclaration func)
 	{
 		auto body_ = func.fbody ? func.fbody.isCompoundStatement() : null;
-		if (body_ is null || body_.statements.length != 1)
-			return null;
-		auto statement = body_.statements.opIndex(0);
-		auto expression = statementExpression(statement);
+		const isBlockWithOneStatement = body_ !is null && body_.statements.length == 1;
+		auto statement = isBlockWithOneStatement ? body_.statements.opIndex(0) : body_ is null ? func.fbody : null;
+		auto expression = statement ? statementExpression(statement) : null;
 		auto call = expression ? expression.isCallExp() : null;
 		auto accessed = call ? call.e1 : expression;
 		auto member = accessed ? accessed.isDotIdExp() : null;
-		return member ? fieldName(member.e1) : null;
+		auto templatedMember = accessed ? accessed.isDotTemplateInstanceExp() : null;
+		auto receiver = member ? member.e1 : templatedMember ? templatedMember.e1 : null;
+		const target = receiver ? fieldName(receiver) : null;
+		const isForwarding = target !is null && !parameterNames(func).canFind(target)
+			&& !(call && hasAssignment(call.arguments));
+		return isForwarding ? target : null;
+	}
+
+	extern (D) private static string[] parameterNames(AST.FuncDeclaration func)
+	{
+		auto type = func.type ? func.type.isTypeFunction() : null;
+		auto parameters = type ? type.parameterList.parameters : null;
+		string[] names;
+		foreach (parameter; parameters ? (*parameters)[] : null)
+			if (parameter.ident)
+				names ~= parameter.ident.toString().idup;
+		return names;
+	}
+
+	extern (D) private static bool hasAssignment(AST.Expressions* arguments)
+	{
+		auto finder = new AssignmentFinder!AST;
+		foreach (argument; arguments ? (*arguments)[] : null)
+			argument.accept(finder);
+		return finder.found;
 	}
 
 	extern (D) private static const(char)[] fieldName(AST.Expression expression)
@@ -125,6 +150,18 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	}
 
 	private Members members;
+}
+
+extern (C++) private class AssignmentFinder(AST) : SemanticTimeTransitiveVisitor
+{
+	alias visit = SemanticTimeTransitiveVisitor.visit;
+
+	bool found;
+
+	override void visit(AST.AssignExp) { found = true; }
+	override void visit(AST.BinAssignExp) { found = true; }
+	override void visit(AST.PreExp) { found = true; }
+	override void visit(AST.PostExp) { found = true; }
 }
 
 private struct Members
@@ -481,4 +518,94 @@ unittest
 			int third() { return inner.z() * 2; }
 		}
 	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.forwarding_class_check = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+		class C
+		{
+			int[] items;
+			size_t a(int[] items) { return items.length; }
+			size_t b(int[] items) { return items.length; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Sink { void send(int n) {} }
+		class C
+		{
+			Sink s;
+			int seq;
+			void next() { s.send(++seq); }
+			void reset() { s.send(seq = 0); }
+		}
+		class Counting
+		{
+			Sink s;
+			int seq;
+			void next() { s.send(seq++); }
+			void add() { s.send(seq += 2); }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C /+
+		      ^ [warn]: Class `C` only forwards calls to `x`; use the field directly or alias this. +/
+		{
+			int[] x;
+			size_t a() => x.length;
+			size_t b() => x.length;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class C /+
+		      ^ [warn]: Class `C` only forwards calls to `s`; use the field directly or alias this. +/
+		{
+			S s;
+			void a() { s.run!int(); }
+			void b() { s.run!uint(); }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+			auto w = new class
+			{
+				int[] x;
+				size_t a() { return x.length; }
+				size_t b() { return x.length; }
+			};
+		}
+	}c, sac);
+}
+
+unittest
+{
+	import dmd.astcodegen : ASTCodegen;
+	import dscanner.analysis.rundmd : parseDmdModule;
+	import std.file : remove, write;
+
+	static size_t warningCount(string code, bool skipTests)
+	{
+		enum fileName = "forwarding_class_skip_tests.d";
+		write(fileName, code);
+		scope (exit)
+			remove(fileName);
+		auto check = new ForwardingClassCheck!ASTCodegen(fileName, skipTests);
+		parseDmdModule(fileName, code).accept(check);
+		return check.messages.length;
+	}
+
+	enum code = "unittest { class C { int[] x; size_t a() { return x.length; } size_t b() { return x.length; } } }";
+	assert(warningCount(code, true) == 0);
+	assert(warningCount(code, false) == 1);
 }

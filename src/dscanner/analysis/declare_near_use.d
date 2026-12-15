@@ -2,6 +2,7 @@ module dscanner.analysis.declare_near_use;
 
 import dscanner.analysis.base;
 import dmd.identifier : Identifier;
+import dmd.root.array : peekSlice;
 
 /// Checks for local variables declared many lines before their first use
 extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
@@ -23,7 +24,7 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	private extern (D) struct Declaration
 	{
 		Identifier name;
-		int line;
+		size_t line;
 		size_t[2] range;
 		bool isUsed;
 	}
@@ -41,9 +42,25 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration func)
 	{
+		const outerDeclarationCount = declarationsInScope.length;
+		auto functionType = func.type ? func.type.isTypeFunction() : null;
+		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null)
+			if (parameter.ident !is null)
+				declarationsInScope ~= Declaration(parameter.ident, 0, [0, 0], true);
 		functionDepth++;
 		super.visit(func);
 		functionDepth--;
+		declarationsInScope.length = outerDeclarationCount;
+	}
+
+	override void visit(AST.TemplateDeclaration templateDeclaration)
+	{
+		const isEponymousFunction = templateDeclaration.members && templateDeclaration.members.length == 1
+			&& (*templateDeclaration.members)[0].isFuncDeclaration() !is null;
+		if (isEponymousFunction)
+			(*templateDeclaration.members)[0].accept(this);
+		else
+			super.visit(templateDeclaration);
 	}
 
 	override void visit(AST.FuncLiteralDeclaration literal)
@@ -93,25 +110,52 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(variable);
 		if (functionDepth > 0)
-			declarationsInScope ~= Declaration(variable.ident, variable.loc.linnum, nameRange(variable));
+			declarationsInScope ~= Declaration(variable.ident, physicalLine(variable.loc.fileOffset), nameRange(variable));
 	}
 
 	override void visit(AST.IdentifierExp use)
+	{
+		markUsed(use.ident, use.loc.fileOffset);
+		super.visit(use);
+	}
+
+	override void visit(AST.TypeIdentifier use)
+	{
+		markUsed(use.ident, use.loc.fileOffset);
+		super.visit(use);
+	}
+
+	extern (D) private void markUsed(Identifier name, size_t useOffset)
 	{
 		import std.algorithm.searching : countUntil;
 		import std.format : format;
 		import std.range : retro;
 
-		const reversedIndex = declarationsInScope.retro.countUntil!(declaration => declaration.name is use.ident);
-		if (reversedIndex >= 0)
+		const reversedIndex = declarationsInScope.retro.countUntil!(declaration => declaration.name is name);
+		if (reversedIndex < 0)
+			return;
+		auto declaration = &declarationsInScope[$ - 1 - reversedIndex];
+		const distance = cast(int) (physicalLine(useOffset) - declaration.line);
+		if (!declaration.isUsed && distance > maxDistance)
+			addErrorMessage(declaration.range, KEY, MESSAGE.format(declaration.name.toString(), distance, maxDistance));
+		declaration.isUsed = true;
+	}
+
+	private size_t[] newlineOffsets;
+	private bool hasScannedNewlines;
+
+	extern (D) private size_t physicalLine(size_t offset)
+	{
+		import std.range : assumeSorted;
+
+		if (!hasScannedNewlines)
 		{
-			auto declaration = &declarationsInScope[$ - 1 - reversedIndex];
-			const distance = use.loc.linnum - declaration.line;
-			if (!declaration.isUsed && distance > maxDistance)
-				addErrorMessage(declaration.range, KEY, MESSAGE.format(declaration.name.toString(), distance, maxDistance));
-			declaration.isUsed = true;
+			foreach (index, character; source)
+				if (character == '\n')
+					newlineOffsets ~= index;
+			hasScannedNewlines = true;
 		}
-		super.visit(use);
+		return newlineOffsets.assumeSorted.lowerBound(offset).length + 1;
 	}
 }
 
@@ -511,5 +555,40 @@ unittest
 			count = 1;
 			int other; int doubled = other * 2;
 		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		void f(T)()
+		{
+			int n; /+
+			    ^ [warn]: Variable `n` is declared 2 lines before its first use; the maximum is 0. +/
+			n = 1;
+		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+			int n;
+			void g(int n) { ++n; }
+		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+		void f()
+		{
+			enum width = 8; int[width] buf;
+			assert(width > 0);
+		}
+	}c, strict);
+
+	assertAnalyzerWarnings(q{
+void f(int input)
+{
+	int value; /+
+	    ^^^^^ [warn]: Variable `value` is declared 3 lines before its first use; the maximum is 0. +/
+#line 1000
+	value = input;
+}
 	}c, strict);
 }
