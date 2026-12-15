@@ -163,7 +163,7 @@ jobs:
         shell: bash
 
       - name: Run style checks
-        if: ${{ matrix.compiler.dmd == 'dmd' && matrix.build.type == 'make' }}
+        if: ${{ matrix.compiler.dmd == 'dmd' && matrix.build.type == 'make' && runner.os != 'Windows' }}
         run: |
           make style
 
