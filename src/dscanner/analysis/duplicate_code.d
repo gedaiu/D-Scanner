@@ -1,7 +1,7 @@
 module dscanner.analysis.duplicate_code;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : balancedEnd, endsLineBreak, tokenAt;
+import dscanner.analysis.source_range : balancedEnd, endsLineBreak, tokenAfter, tokenAt;
 import dmd.tokens : TOK;
 
 /// A subtree or statement window that is a candidate for being a copy of another one.
@@ -556,6 +556,27 @@ private template FingerprintedNodes(AST)
 		NoDuplicates!(staticMap!(parameterOf, __traits(getOverloads, BaseAnalyzerDmd, "visit"))));
 }
 
+/// Extends `end` through trailing `.member`, `!arg`, `(args)` and `[index]` tokens.
+private size_t postfixEnd(const(char)[] source, size_t end)
+{
+	while (source[end - 1] != '}')
+	{
+		const next = tokenAt(source, end);
+		const argument = tokenAfter(source, next.start);
+		if (source[end - 1] == '.')
+			end = next.end;
+		else if (next.value == TOK.dot)
+			end = argument.end;
+		else if (next.value == TOK.not)
+			end = argument.value == TOK.leftParenthesis ? balancedEnd(source, argument.start, argument.start) : argument.end;
+		else if (next.value == TOK.leftParenthesis || next.value == TOK.leftBracket)
+			end = balancedEnd(source, next.start, next.start);
+		else
+			break;
+	}
+	return end;
+}
+
 /// Reports blocks of code that appear more than once, even when the copies use different names
 extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 {
@@ -580,9 +601,7 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private size_t statementEnd(size_t start, size_t lastOffset, bool takesSemicolon)
 	{
-		auto end = balancedEnd(source, start, lastOffset);
-		if (source[end - 1] == '.')
-			end = tokenAt(source, end).end;
+		const end = postfixEnd(source, balancedEnd(source, start, lastOffset));
 		const next = tokenAt(source, end);
 		return takesSemicolon && next.value == TOK.semicolon ? next.end : end;
 	}
@@ -1205,6 +1224,48 @@ unittest
 {
 	const code = q{int f(S a){before(1); return a.b.c;} int g(S t){before(2); return t.d.e;}};
 	assertWarned(code, 3, ["return a.b.c;", "return t.d.e;"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return foo!(int, 2);} int g(S t){before(2); return bar!(int, 2);}};
+	assertWarned(code, 3, ["return foo!(int, 2);", "return bar!(int, 2);"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return x.y!"z";} int g(S t){before(2); return p.q!"z";}};
+	assertWarned(code, 3, ["return x.y!\"z\";", "return p.q!\"z\";"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return a.b!int.c;} int g(S t){before(2); return t.d!int.c;}};
+	assertWarned(code, 3, ["return a.b!int.c;", "return t.d!int.c;"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return a[i];} int g(S t){before(2); return t[i];}};
+	assertWarned(code, 3, ["return a[i];", "return t[i];"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return a[1 .. 2];} int g(S t){before(2); return t[1 .. 2];}};
+	assertWarned(code, 3, ["return a[1 .. 2];", "return t[1 .. 2];"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return foo!int(x);} int g(S t){before(2); return bar!int(x);}};
+	assertWarned(code, 3, ["return foo!int(x);", "return bar!int(x);"]);
+}
+
+unittest
+{
+	const code = q{int f(S a){before(1); return a.b!int;} int g(S t){before(2); return t.d!int;}};
+	assertWarned(code, 3, ["return a.b!int;", "return t.d!int;"]);
 }
 
 unittest
