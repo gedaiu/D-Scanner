@@ -49,6 +49,7 @@ import dscanner.analysis.max_asserts : MaxAssertsCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
 import dscanner.analysis.forbidden_imports : ForbiddenImportsCheck;
 import dscanner.analysis.unused_imports : UnusedImportsCheck;
+import dscanner.analysis.unittest_string_name : UnittestStringNameCheck;
 import dscanner.analysis.layer_imports : LayerImportsCheck;
 import dscanner.analysis.hybrid_class : HybridClassCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
@@ -410,6 +411,9 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			config.clone_ignore_literals,
 			cloneCollector
 		);
+
+	if (moduleName.shouldRunDmd!(UnittestStringNameCheck!ASTCodegen)(config))
+		visitors ~= new UnittestStringNameCheck!ASTCodegen(fileName);
 
 	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
 		visitors ~= new MaxAssertsCheck!ASTCodegen(fileName, config.max_asserts);
