@@ -413,7 +413,10 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 
 	if (moduleName.shouldRunDmd!(UnittestStringNameCheck!ASTCodegen)(config))
-		visitors ~= new UnittestStringNameCheck!ASTCodegen(fileName);
+		visitors ~= new UnittestStringNameCheck!ASTCodegen(
+			fileName,
+			config.unittest_string_name_check == Check.skipTests && !ut
+		);
 
 	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
 		visitors ~= new MaxAssertsCheck!ASTCodegen(fileName, config.max_asserts);
