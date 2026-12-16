@@ -227,11 +227,26 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of lines between a local variable declaration and its first use")
 	int max_declaration_distance = 5;
 
-	@INI("Check for long non-documentation comments")
+	@INI("Check for comments longer than the limit set for their kind")
 	string max_comment_lines_check = Check.disabled;
 
-	@INI("Maximum number of lines in a non-documentation comment")
-	int max_comment_lines = 5;
+	@INI("Maximum number of lines in a // comment run; -1 means unlimited")
+	int max_line_comment_lines = 5;
+
+	@INI("Maximum number of lines in a /* */ comment; -1 means unlimited")
+	int max_block_comment_lines = 5;
+
+	@INI("Maximum number of lines in a /+ +/ comment; -1 means unlimited")
+	int max_nesting_comment_lines = 5;
+
+	@INI("Maximum number of lines in a /// comment run; -1 means unlimited")
+	int max_doc_line_comment_lines = -1;
+
+	@INI("Maximum number of lines in a /** */ comment; -1 means unlimited")
+	int max_doc_block_comment_lines = -1;
+
+	@INI("Maximum number of lines in a /++ +/ comment; -1 means unlimited")
+	int max_doc_nesting_comment_lines = -1;
 
 	@INI("Check for comments that contain D code")
 	string commented_code_check = Check.disabled;

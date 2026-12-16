@@ -56,7 +56,7 @@ import dscanner.analysis.layer_imports : LayerImportsCheck;
 import dscanner.analysis.hybrid_class : HybridClassCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
 import dscanner.analysis.closing_brace_comment : ClosingBraceCommentCheck;
-import dscanner.analysis.max_comment_lines : MaxCommentLinesCheck;
+import dscanner.analysis.max_comment_lines : CommentLineLimits, MaxCommentLinesCheck;
 import dscanner.analysis.declare_near_use : DeclareNearUseCheck;
 import dscanner.analysis.param_mutation : ParamMutationCheck;
 import dscanner.analysis.callee_below_caller : CalleeBelowCallerCheck;
@@ -371,7 +371,14 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new MaxCommentLinesCheck!ASTCodegen(
 			fileName,
 			config.max_comment_lines_check == Check.skipTests,
-			config.max_comment_lines
+			CommentLineLimits([
+				config.max_line_comment_lines,
+				config.max_block_comment_lines,
+				config.max_nesting_comment_lines,
+				config.max_doc_line_comment_lines,
+				config.max_doc_block_comment_lines,
+				config.max_doc_nesting_comment_lines,
+			])
 		);
 
 	if (moduleName.shouldRunDmd!(CommentedCodeCheck!ASTCodegen)(config))
