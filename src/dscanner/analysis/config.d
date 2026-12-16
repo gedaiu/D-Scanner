@@ -275,6 +275,9 @@ struct StaticAnalysisConfig
 	@INI("Treat copies that differ only in literal values as duplicates")
 	bool clone_ignore_literals = false;
 
+	@INI("Check for exactly one blank line around declarations with a body, and at most one elsewhere")
+	string declaration_spacing_check = Check.disabled;
+
 	@INI("Check for if, switch and ?: inside unittests and trial it/describe/describeCredentialsRule calls")
 	string test_conditionals_check = Check.disabled;
 

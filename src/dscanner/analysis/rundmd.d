@@ -48,6 +48,7 @@ import dscanner.analysis.module_name_matches_file : ModuleNameMatchesFileCheck;
 import dscanner.analysis.max_asserts : MaxAssertsCheck;
 import dscanner.analysis.test_conditionals : TestConditionalsCheck;
 import dscanner.analysis.test_loops : TestLoopsCheck;
+import dscanner.analysis.declaration_spacing : DeclarationSpacingCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
 import dscanner.analysis.forbidden_imports : ForbiddenImportsCheck;
 import dscanner.analysis.unused_imports : UnusedImportsCheck;
@@ -435,6 +436,9 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 
 	if (moduleName.shouldRunDmd!(TestLoopsCheck!ASTCodegen)(config))
 		visitors ~= new TestLoopsCheck!ASTCodegen(fileName);
+
+	if (moduleName.shouldRunDmd!(DeclarationSpacingCheck!ASTCodegen)(config))
+		visitors ~= new DeclarationSpacingCheck!ASTCodegen(fileName);
 
 	if (moduleName.shouldRunDmd!(NondeterministicTestsCheck!ASTCodegen)(config))
 		visitors ~= new NondeterministicTestsCheck!ASTCodegen(fileName);
