@@ -23,9 +23,11 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 
 	enum string KEY = "dscanner.suspicious.unused_import";
 	enum string MESSAGE = "Imported symbol `%s` is never used.";
+	enum string FIX_NAME = "Remove unused import";
 
-	private SourceToken[] importNames;
+	private ImportedName[] importNames;
 	private SourceToken[] importTokens;
+	private ImportStatementSpan[] importStatements;
 	private bool isVisibleOutsideModule;
 
 	extern (D) this(string fileName, bool skipTests = false)
@@ -66,7 +68,7 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Import imported)
 	{
-		import std.algorithm.searching : countUntil;
+		import std.algorithm.searching : countUntil, find;
 
 		if (isVisibleOutsideModule)
 			return;
@@ -75,15 +77,61 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		if (moduleName < 0)
 			return;
 
-		if (imported.aliasId)
-			importNames ~= importTokens[moduleName - 2];
+		const statement = importStatements.find!(span => span.contains(moduleName))[0];
+		const colon = importTokens[moduleName .. statement.last].countUntil!(token => token.value == TOK.colon);
+		const firstBinding = moduleName + colon + 1;
+		const ownStart = imported.aliasId ? moduleName - 2 : moduleName;
+		const ownEnd = imported.aliases.length
+			? bindingEnd(firstBinding, imported.aliases)
+			: moduleName + importTokens[moduleName .. statement.last].countUntil!(token => token.value == TOK.comma)
+				.ifNegative(statement.last - moduleName);
+		const isWholeStatement = statement.first == ownStart && statement.last == ownEnd;
+		auto statementRemoval = isWholeStatement ? removalOf(statement) : null;
 
-		auto binding = importTokens[moduleName .. $].countUntil!(token => token.value == TOK.colon) + moduleName + 1;
-		foreach (renamed; imported.aliases)
+		if (imported.aliasId)
+			importNames ~= ImportedName(importTokens[moduleName - 2], imported.aliases.length
+				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start], "", FIX_NAME)]
+				: statementRemoval);
+
+		size_t binding = firstBinding;
+		foreach (index, renamed; imported.aliases)
 		{
-			importNames ~= importTokens[binding];
-			binding += renamed ? 4 : 2;
+			const end = binding + (renamed ? 3 : 1);
+			const isLast = index + 1 == imported.aliases.length;
+			AutoFix[] fixes = imported.aliases.length > 1
+				? [AutoFix.replacement(isLast
+					? [importTokens[binding - 1].start, importTokens[end - 1].end]
+					: [importTokens[binding].start, importTokens[end + 1].start], "", FIX_NAME)]
+				: imported.aliasId
+					? [AutoFix.replacement([importTokens[firstBinding - 2].end, importTokens[end - 1].end], "", FIX_NAME)]
+					: statementRemoval;
+			importNames ~= ImportedName(importTokens[binding], fixes);
+			binding = end + 1;
 		}
+	}
+
+	extern (D) private size_t bindingEnd(size_t firstBinding, ref typeof(AST.Import.aliases) aliases)
+	{
+		import std.algorithm.iteration : map, sum;
+
+		return firstBinding + aliases[].map!(renamed => renamed ? 4 : 2).sum - 1;
+	}
+
+	/// Deletes the statement, with its line when nothing else is on it.
+	extern (D) private AutoFix[] removalOf(ImportStatementSpan statement)
+	{
+		size_t start = statement.keywordStart;
+		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t'))
+			start--;
+		if (start > 0 && source[start - 1] != '\n')
+			return null;
+
+		size_t end = statement.semicolonEnd;
+		while (end < source.length && (source[end] == ' ' || source[end] == '\t'))
+			end++;
+		if (end < source.length && source[end] == '\n')
+			return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
+		return [AutoFix.replacement([statement.keywordStart, end], "", FIX_NAME)];
 	}
 
 	override void visit(AST.Module m)
@@ -95,15 +143,39 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 			return;
 
 		importTokens = scan.importTokens;
+		importStatements = scan.importStatements;
 		super.visit(m);
 
-		foreach (name; importNames)
+		foreach (imported; importNames)
 		{
-			const text = source[name.start .. name.end];
+			const text = source[imported.name.start .. imported.name.end];
 			if (text !in scan.usedNames)
-				addErrorMessage([name.start, name.end], KEY, MESSAGE.format(text));
+				addErrorMessage([imported.name.start, imported.name.end], KEY, MESSAGE.format(text), imported.fixes);
 		}
 	}
+}
+
+private struct ImportedName
+{
+	SourceToken name;
+	AutoFix[] fixes;
+}
+
+/// An import statement, with its tokens at `importTokens[first .. last]`.
+private struct ImportStatementSpan
+{
+	size_t keywordStart, semicolonEnd;
+	size_t first, last;
+
+	bool contains(size_t tokenIndex) const
+	{
+		return first <= tokenIndex && tokenIndex < last;
+	}
+}
+
+private size_t ifNegative(ptrdiff_t value, size_t fallback)
+{
+	return value < 0 ? fallback : value;
 }
 
 private struct TokenScan
@@ -111,6 +183,7 @@ private struct TokenScan
 	bool hidesNames;
 	bool[string] usedNames;
 	SourceToken[] importTokens;
+	ImportStatementSpan[] importStatements;
 }
 
 private TokenScan scanTokens(const(char)[] source)
@@ -127,9 +200,16 @@ private TokenScan scanTokens(const(char)[] source)
 			return TokenScan(true);
 
 		if (previous.value == TOK.import_ && token.value != TOK.leftParenthesis)
+		{
 			isInsideImport = true;
-		else if (token.value == TOK.semicolon)
+			scan.importStatements ~= ImportStatementSpan(previous.start, 0, scan.importTokens.length);
+		}
+		else if (token.value == TOK.semicolon && isInsideImport)
+		{
 			isInsideImport = false;
+			scan.importStatements[$ - 1].semicolonEnd = token.end;
+			scan.importStatements[$ - 1].last = scan.importTokens.length;
+		}
 
 		if (isInsideImport)
 			scan.importTokens ~= token;
@@ -474,6 +554,46 @@ unittest
 				import io = std.stdio; /+
 				       ^^ [warn]: Imported symbol `io` is never used. +/
 			}
+		}
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	assertAutoFix(q{
+		import std.algorithm : map, filter; // fix
+		import std.range : iota, chain; // fix
+		import io = std.stdio : put = writeln; // fix
+		import f = std.file : slurp = read; // fix
+		auto g(int[] a) { put(); f.remove(); return a.filter!(x => x > 0).chain(a); }
+	}c, q{
+		import std.algorithm : filter; // fix
+		import std.range : chain; // fix
+		import std.stdio : put = writeln; // fix
+		import f = std.file; // fix
+		auto g(int[] a) { put(); f.remove(); return a.filter!(x => x > 0).chain(a); }
+	}c, unusedImportsConfig());
+}
+
+unittest
+{
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	assertAutoFix(q{
+		void f()
+		{
+			import std.stdio : writeln; // fix
+			import io = std.stdio; // fix
+			int x;
+		}
+	}c, q{
+		void f()
+		{
+			// fix
+			// fix
+			int x;
 		}
 	}c, unusedImportsConfig());
 }
