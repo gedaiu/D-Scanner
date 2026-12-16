@@ -46,6 +46,8 @@ import dscanner.analysis.test_imports_subject : TestImportsSubjectCheck;
 import dscanner.analysis.public_import_only_module : PublicImportOnlyModuleCheck;
 import dscanner.analysis.module_name_matches_file : ModuleNameMatchesFileCheck;
 import dscanner.analysis.max_asserts : MaxAssertsCheck;
+import dscanner.analysis.test_conditionals : TestConditionalsCheck;
+import dscanner.analysis.test_loops : TestLoopsCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
 import dscanner.analysis.forbidden_imports : ForbiddenImportsCheck;
 import dscanner.analysis.unused_imports : UnusedImportsCheck;
@@ -420,6 +422,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 
 	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
 		visitors ~= new MaxAssertsCheck!ASTCodegen(fileName, config.max_asserts);
+
+	if (moduleName.shouldRunDmd!(TestConditionalsCheck!ASTCodegen)(config))
+		visitors ~= new TestConditionalsCheck!ASTCodegen(fileName);
+
+	if (moduleName.shouldRunDmd!(TestLoopsCheck!ASTCodegen)(config))
+		visitors ~= new TestLoopsCheck!ASTCodegen(fileName);
 
 	if (moduleName.shouldRunDmd!(NondeterministicTestsCheck!ASTCodegen)(config))
 		visitors ~= new NondeterministicTestsCheck!ASTCodegen(fileName);
