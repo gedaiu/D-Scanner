@@ -108,7 +108,8 @@ ubyte[] applyReplacements(const(ubyte)[] code, AutoFix.CodeReplacement[] changes
 {
 	import std.algorithm : sort;
 
-	changes.sort!"a.range[0] < b.range[0]";
+	// at the same start an insertion sorts first, so the removal after it is applied before it
+	changes.sort!((a, b) => a.range[0] != b.range[0] ? a.range[0] < b.range[0] : a.range[1] < b.range[1]);
 	improveAutoFixWhitespace(cast(const(char)[]) code, changes);
 	ubyte[] result = code.dup;
 	foreach_reverse (change; changes)
@@ -148,8 +149,8 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 
 	foreach (ref replacement; replacements)
 	{
-		assert(replacement.range[0] >= 0 && replacement.range[0] < code.length
-		&& replacement.range[1] >= 0 && replacement.range[1] < code.length
+		assert(replacement.range[0] >= 0 && replacement.range[0] <= code.length
+		&& replacement.range[1] >= 0 && replacement.range[1] <= code.length
 		&& replacement.range[0] <= replacement.range[1],
 			"trying to autofix whitespace on code that doesn't match with what the replacements were generated for");
 
@@ -261,4 +262,12 @@ unittest
 	assert(test("import a;\nimport b;", r(7, 8, "")) == "import ;\nimport b;");
 	assert(test("import a;\r\nimport b;", r(7, 8, "")) == "import ;\r\nimport b;");
 	assert(test("a b c", r(2, 3, "")) == "a c");
+}
+
+unittest
+{
+	auto insertion = AutoFix.CodeReplacement([4, 4], "moved\n");
+	auto removal = AutoFix.CodeReplacement([4, 9], "");
+	auto result = cast(string) applyReplacements(cast(const(ubyte)[]) "one\ngone\ntwo\n", [removal, insertion]);
+	assert(result == "one\nmoved\ntwo\n", result);
 }

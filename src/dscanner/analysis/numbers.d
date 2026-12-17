@@ -14,6 +14,23 @@ import std.regex;
 /**
  * Checks for long and hard-to-read number literals
  */
+/// Separates a decimal digit run into groups of 3 and a `0b` binary run into groups of 4, counted from the right
+string withDigitGroups(string digits) pure @safe
+{
+	import std.algorithm.searching : startsWith;
+
+	const isBinary = digits.startsWith("0b");
+	const prefix = isBinary ? "0b" : "";
+	return prefix ~ groupedFromRight(digits[prefix.length .. $], isBinary ? 4 : 3);
+}
+
+private string groupedFromRight(string digits, size_t groupSize) pure @safe
+{
+	if (digits.length <= groupSize)
+		return digits;
+	return groupedFromRight(digits[0 .. $ - groupSize], groupSize) ~ "_" ~ digits[$ - groupSize .. $];
+}
+
 extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
@@ -64,8 +81,22 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 
 		auto tokenText = to!string(lexer.token.ptr);
 
-		if (!matchFirst(tokenText, badDecimalRegex).empty || !matchFirst(tokenText, badBinaryRegex).empty)
-			addErrorMessage([intExpr.loc.fileOffset, tokenAt(source, intExpr.loc.fileOffset).end], KEY, MSG);
+		if (matchFirst(tokenText, badDecimalRegex).empty && matchFirst(tokenText, badBinaryRegex).empty)
+			return;
+
+		const literalStart = intExpr.loc.fileOffset + (lexer.token.ptr - cast(const(char)*) bytes.ptr);
+		const digits = leadingDigits(tokenText);
+		const isFixable = digits.length < tokenText.length ? tokenText[digits.length] != '_' : true;
+		auto fixes = isFixable
+			? [AutoFix.replacement([literalStart, literalStart + digits.length], withDigitGroups(digits), "Group the digits")]
+			: null;
+		addErrorMessage([intExpr.loc.fileOffset, tokenAt(source, intExpr.loc.fileOffset).end], KEY, MSG, fixes);
+	}
+
+	/// The `0b` binary or decimal digit run that starts a literal, without its suffix
+	extern (D) private static string leadingDigits(string literal)
+	{
+		return matchFirst(literal, ctRegex!`^(0b[01]+|\d+)`)[0];
 	}
 
 	private bool isIntegerLiteral(TOK token)
@@ -77,7 +108,7 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
-	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD;
+	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, assertAutoFix;
 	import std.stdio : stderr;
 
 	StaticAnalysisConfig sac = disabledConfig();
@@ -99,6 +130,24 @@ unittest
 			    ^^^^^^ [warn]: Use underscores to improve number constant readability. +/
 			a = 1000000; /+
 			    ^^^^^^^ [warn]: Use underscores to improve number constant readability. +/
+		}
+	}c, sac);
+
+	assert(withDigitGroups("10000") == "10_000");
+	assert(withDigitGroups("1234567") == "1_234_567");
+	assert(withDigitGroups("0b1010101010") == "0b10_1010_1010");
+
+	assertAutoFix(q{
+		void testNumbers()
+		{
+			auto a = 1000000UL; // fix
+			auto b = 12345_678;
+		}
+	}c, q{
+		void testNumbers()
+		{
+			auto a = 1_000_000UL; // fix
+			auto b = 12345_678;
 		}
 	}c, sac);
 

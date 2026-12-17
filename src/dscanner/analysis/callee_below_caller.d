@@ -27,6 +27,7 @@ struct MisplacedCallee
 	string name;
 	size_t[2] nameOffsets;
 	string firstCaller;
+	size_t[2] callerNameOffsets;
 }
 
 MisplacedCallee[] misplacedCallees(const ModuleFunction[] functions)
@@ -45,7 +46,7 @@ MisplacedCallee[] misplacedCallees(const ModuleFunction[] functions)
 
 		const caller = functions[callerIndex];
 		if (!isMutuallyRecursive(functions, callee.name, caller.name))
-			misplaced ~= MisplacedCallee(callee.name, callee.nameOffsets, caller.name);
+			misplaced ~= MisplacedCallee(callee.name, callee.nameOffsets, caller.name, caller.nameOffsets);
 	}
 	return misplaced;
 }
@@ -58,6 +59,189 @@ ptrdiff_t firstCallerIndex(const ModuleFunction[] functions, string calleeName)
 bool isMutuallyRecursive(const ModuleFunction[] functions, string calleeName, string callerName)
 {
 	return functions.any!(function_ => function_.name == calleeName && function_.calledNames.canFind(callerName));
+}
+
+/// `[start, end)` of whole lines holding the function named at `nameOffset`, with the comments right above it
+size_t[2] functionLines(const(char)[] source, size_t nameOffset)
+{
+	import dscanner.analysis.source_range : lineStartOf;
+	import std.string : strip;
+
+	auto start = lineStartOf(source, declarationStartOutsideComments(source, nameOffset));
+	while (start > 0 && isCommentLine(lineBefore(source, start)))
+	{
+		const opening = commentStart(source, start - 1);
+		const openingLine = lineStartOf(source, opening);
+		const isOwnLine = source[openingLine .. opening].strip.length == 0;
+		if (!isOwnLine)
+			break;
+		start = openingLine;
+	}
+	return [start, lineEndAfter(source, functionEnd(source, nameOffset))];
+}
+
+/// First token of the declaration named at `nameOffset`: the token after the last `{`, `}`, `;` or `:` before it, ignoring comments
+private size_t declarationStartOutsideComments(const(char)[] source, size_t nameOffset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	size_t start;
+	bool startsNext = true;
+	foreach (token; tokensFrom(source, 0))
+	{
+		if (token.start >= nameOffset)
+			break;
+		if (startsNext)
+			start = token.start;
+		startsNext = token.value == TOK.leftCurly || token.value == TOK.rightCurly
+			|| token.value == TOK.semicolon || token.value == TOK.colon;
+	}
+	return start;
+}
+
+/// Start of the comment whose last line ends at `lineEnd`: the opening `/*` or `/+` of a block comment, or the line itself
+private size_t commentStart(const(char)[] source, size_t lineEnd)
+{
+	import dscanner.analysis.source_range : lineStartOf;
+	import std.algorithm.searching : endsWith;
+	import std.string : lastIndexOf, stripRight;
+
+	const line = source[0 .. lineEnd].stripRight;
+	const opening = line.endsWith("*/") ? "/*" : line.endsWith("+/") ? "/+" : null;
+	if (opening is null)
+		return lineStartOf(source, lineEnd);
+	const openingOffset = source[0 .. lineEnd].lastIndexOf(opening);
+	return openingOffset < 0 ? lineEnd : openingOffset;
+}
+
+/// Offset after the body of the function named at `nameOffset`, or `size_t.max` when it has contracts
+size_t functionEnd(const(char)[] source, size_t nameOffset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : balancedEnd, tokenAfter, tokensFrom;
+
+	size_t depth;
+	foreach (token; tokensFrom(source, nameOffset))
+	{
+		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket;
+		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket;
+		depth += isOpening;
+		depth -= isClosing;
+		if (depth > 0)
+			continue;
+		if (token.value == TOK.semicolon)
+			return token.end;
+		if (token.value == TOK.in_ || token.value == TOK.out_ || token.value == TOK.do_)
+			return size_t.max;
+		if (token.value == TOK.leftCurly)
+			return balancedEnd(source, token.start, token.start);
+	}
+	return size_t.max;
+}
+
+/// Whether the module text between `start` and `end` has an attribute label such as `private:` that a moved function would cross
+bool crossesLabel(const(char)[] source, size_t start, size_t end)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	size_t depth;
+	bool statementAllowsColon;
+	foreach (token; tokensFrom(source, start))
+	{
+		if (token.start >= end)
+			return false;
+		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly;
+		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
+		if (depth == 0 && token.value == TOK.colon && !statementAllowsColon)
+			return true;
+		if (depth == 0 && (token.value == TOK.import_ || token.value == TOK.enum_ || token.value == TOK.class_
+			|| token.value == TOK.interface_ || token.value == TOK.struct_ || token.value == TOK.union_))
+			statementAllowsColon = true;
+		depth += isOpening;
+		depth -= isClosing;
+		if (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.rightCurly))
+			statementAllowsColon = false;
+	}
+	return false;
+}
+
+/// Whether the declaration at `offset` sits directly in the module, outside any `{ }` block
+bool isAtModuleLevel(const(char)[] source, size_t offset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	ptrdiff_t depth;
+	foreach (token; tokensFrom(source, 0))
+	{
+		if (token.start >= offset)
+			break;
+		depth += token.value == TOK.leftCurly;
+		depth -= token.value == TOK.rightCurly;
+	}
+	return depth == 0;
+}
+
+/// Replacements that move the callee's lines to right after its caller, or null when the move is not safe
+AutoFix[] moveBelowCaller(const(char)[] source, size_t[2] calleeName, size_t[2] callerName)
+{
+	const callee = functionLines(source, calleeName[0]);
+	const callerEnd = functionEnd(source, callerName[0]);
+	const isSafe = callerEnd != size_t.max && callee[1] != size_t.max
+		&& isAtModuleLevel(source, callee[0]) && isAtModuleLevel(source, callerName[0])
+		&& !crossesLabel(source, callee[1], callerEnd);
+	if (!isSafe)
+		return null;
+
+	const removalEnd = isBlankLine(lineAt(source, callee[1])) ? lineEndAfter(source, callee[1]) : callee[1];
+	const insertion = lineEndAfter(source, callerEnd);
+	auto fix = AutoFix.replacement([callee[0], removalEnd], "", "Move below its first caller")
+		.concat(AutoFix.insertionAt(insertion, "\n" ~ source[callee[0] .. callee[1]].idup));
+	return [fix];
+}
+
+private const(char)[] lineAt(const(char)[] source, size_t start)
+{
+	import std.string : indexOf;
+
+	const end = source[start .. $].indexOf('\n');
+	return end < 0 ? source[start .. $] : source[start .. start + end];
+}
+
+private const(char)[] lineBefore(const(char)[] source, size_t lineStart)
+{
+	import dscanner.analysis.source_range : lineStartOf;
+
+	return source[lineStartOf(source, lineStart - 1) .. lineStart - 1];
+}
+
+private size_t lineEndAfter(const(char)[] source, size_t offset)
+{
+	import std.string : indexOf;
+
+	if (offset >= source.length)
+		return source.length;
+	const end = source[offset .. $].indexOf('\n');
+	return end < 0 ? source.length : offset + end + 1;
+}
+
+private bool isBlankLine(const(char)[] line)
+{
+	import std.string : strip;
+
+	return line.strip.length == 0;
+}
+
+private bool isCommentLine(const(char)[] line)
+{
+	import std.algorithm.searching : endsWith, startsWith;
+	import std.string : stripLeft;
+
+	const text = line.stripLeft;
+	return text.startsWith("//") || text.startsWith("/*") || text.startsWith("/+")
+		|| text.endsWith("*/") || text.endsWith("+/");
 }
 
 /**
@@ -82,10 +266,23 @@ extern (C++) class CalleeBelowCallerCheck(AST) : BaseAnalyzerDmd
 	{
 		auto collector = new ModuleFunctionCollector!AST;
 		mod.accept(collector);
-		foreach (misplaced; misplacedCallees(collector.functions))
-			addErrorMessage(misplaced.nameOffsets, KEY,
+		import std.algorithm.searching : count;
+
+		auto misplaced = misplacedCallees(collector.functions);
+		// moves interact when they share a caller or neighbour each other, so one runs per pass
+		bool hasOfferedMove;
+		foreach (callee; misplaced)
+		{
+			const hasOverloads = collector.functions.count!(function_ => function_.name == callee.name) > 1;
+			const callerMovesToo = misplaced.canFind!(other => other.name == callee.firstCaller);
+			auto fixes = hasOverloads || callerMovesToo || hasOfferedMove
+				? null
+				: moveBelowCaller(source, callee.nameOffsets, callee.callerNameOffsets);
+			hasOfferedMove = hasOfferedMove || fixes.length > 0;
+			addErrorMessage(callee.nameOffsets, KEY,
 				format!"Function `%s` is declared above its first caller `%s`; move it below."(
-					misplaced.name, misplaced.firstCaller));
+					callee.name, callee.firstCaller), fixes);
+		}
 	}
 }
 
@@ -213,7 +410,8 @@ extern (C++) private class CalledNameCollector(AST) : SemanticTimeTransitiveVisi
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
-	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD, assertAutoFix,
+		withSingleFixesApplied;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.callee_below_caller_check = Check.enabled;
@@ -648,4 +846,124 @@ unittest
 			helper();
 		}
 	}c, sac);
+
+	assertAutoFix(q{
+/// Adds one
+int increment(int value) // fix
+{
+	return value + 1;
+}
+
+/// Adds two
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+}c, q{
+/// Adds two
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+
+/// Adds one
+int increment(int value) // fix
+{
+	return value + 1;
+}
+}c, sac);
+
+	assertAnalyzerWarnings(q{
+int increment(int value) /+
+    ^^^^^^^^^ [warn]: Function `increment` is declared above its first caller `addTwo`; move it below. +/
+{
+	return value + 1;
+}
+
+private:
+
+int addTwo(int value)
+{
+	return increment(value);
+}
+}c, sac);
+
+	enum labelledModule = q{
+int increment(int value)
+{
+	return value + 1;
+}
+
+private:
+
+int addTwo(int value)
+{
+	return increment(value);
+}
+};
+	assert(withSingleFixesApplied(labelledModule, sac) == labelledModule);
+
+	assertAutoFix(q{
+/**
+  Adds one
+*/
+int increment(int value) // fix
+{
+	return value + 1;
+}
+
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+}c, q{
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+
+/**
+  Adds one
+*/
+int increment(int value) // fix
+{
+	return value + 1;
+}
+}c, sac);
+
+	assertAutoFix(q{
+/**
+  Returns a block like:
+  ---
+  type A {
+  }
+  ---
+*/
+int increment(int value) // fix
+{
+	return value + 1;
+}
+
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+}c, q{
+int addTwo(int value)
+{
+	return increment(increment(value));
+}
+
+/**
+  Returns a block like:
+  ---
+  type A {
+  }
+  ---
+*/
+int increment(int value) // fix
+{
+	return value + 1;
+}
+}c, sac);
 }
