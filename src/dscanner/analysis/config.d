@@ -263,6 +263,9 @@ struct StaticAnalysisConfig
 	@INI("Check for classes that mix public mutable fields with methods")
 	string hybrid_class_check = Check.disabled;
 
+	@INI("Check for private members, accessors, field clumps and private helpers that hint at a hidden concept")
+	string hidden_concept_check = Check.disabled;
+
 	@INI("Check for imports of modules listed in forbidden_imports")
 	string forbidden_imports_check = Check.disabled;
 

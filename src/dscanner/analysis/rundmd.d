@@ -56,6 +56,7 @@ import dscanner.analysis.unused_imports : UnusedImportsCheck;
 import dscanner.analysis.unittest_string_name : UnittestStringNameCheck;
 import dscanner.analysis.layer_imports : LayerImportsCheck;
 import dscanner.analysis.hybrid_class : HybridClassCheck;
+import dscanner.analysis.hidden_concept : HiddenConceptCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
 import dscanner.analysis.closing_brace_comment : ClosingBraceCommentCheck;
 import dscanner.analysis.max_comment_lines : CommentLineLimits, MaxCommentLinesCheck;
@@ -401,6 +402,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new HybridClassCheck!ASTCodegen(
 			fileName,
 			config.hybrid_class_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(HiddenConceptCheck!ASTCodegen)(config))
+		visitors ~= new HiddenConceptCheck!ASTCodegen(
+			fileName,
+			config.hidden_concept_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(ForbiddenImportsCheck!ASTCodegen)(config))
