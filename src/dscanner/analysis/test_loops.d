@@ -36,6 +36,20 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
 
+	/// `each` runs its callback once per element, which is a loop under another name
+	override void visit(AST.DotTemplateInstanceExp exp)
+	{
+		import std.string : indexOf;
+
+		if (insideTest && exp.ti.name.toString() == "each")
+		{
+			const start = exp.e1.loc.fileOffset + (cast(const(char)[]) source[exp.e1.loc.fileOffset .. $]).indexOf("each");
+			addErrorMessage([start, start + "each".length], KEY, MESSAGE);
+		}
+
+		super.visit(exp);
+	}
+
 	private template VisitLoop(NodeType)
 	{
 		override void visit(NodeType stmt)
@@ -161,4 +175,19 @@ unittest
 			^^^^^ [warn]: Loop inside a test; write one test per case or assert on the whole range. +/
 		}
 	}c, skippingTests);
+
+	assertAnalyzerWarnings(q{
+		unittest
+		{
+			items.each!(item => check(item)); /+
+			      ^^^^ [warn]: Loop inside a test; write one test per case or assert on the whole range. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void work()
+		{
+			items.each!(item => check(item));
+		}
+	}c, sac);
 }
