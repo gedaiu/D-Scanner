@@ -658,36 +658,15 @@ unittest
 }
 
 
-version (unittest)
-{
-	/// Applies every warning's only fix at once, like `dscanner fix --applySingle`
-	private string withSingleFixesApplied(string code)
-	{
-		import dscanner.analysis.autofix : applyReplacements;
-		import dscanner.analysis.config : Check, disabledConfig;
-		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
-		import std.algorithm : filter, map;
-		import std.array : join;
-		import std.file : remove, write;
-
-		auto config = disabledConfig();
-		config.unused_imports_check = Check.enabled;
-		enum fileName = "unused_imports_test.d";
-		write(fileName, code);
-		scope (exit)
-			remove(fileName);
-
-		auto parsed = parseDmdModule(fileName, code);
-		auto changes = analyzeDmd(fileName, parsed, "test", config)[]
-			.filter!(message => message.autofixes.length == 1)
-			.map!(message => message.autofixes[0].expectReplacements)
-			.join;
-		return cast(string) applyReplacements(cast(const(ubyte)[]) code, changes);
-	}
-}
-
 unittest
 {
+	import dscanner.analysis.config : Check, disabledConfig;
+	import dscanner.analysis.helpers : singleFixesApplied = withSingleFixesApplied;
+
+	auto config = disabledConfig();
+	config.unused_imports_check = Check.enabled;
+	string withSingleFixesApplied(string code) => singleFixesApplied(code, config);
+
 	assert(withSingleFixesApplied(q{
 		import std.string : toLower, capitalize;
 		import std.algorithm : map, filter, canFind;

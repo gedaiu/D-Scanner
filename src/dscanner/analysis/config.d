@@ -270,7 +270,7 @@ struct StaticAnalysisConfig
 	string duplicate_code_check = Check.disabled;
 
 	@INI("Smallest subtree or statement window, in AST nodes, that duplicate_code_check reports")
-	int min_clone_nodes = 50;
+	int min_clone_nodes = 25;
 
 	@INI("Treat copies that differ only in literal values as duplicates")
 	bool clone_ignore_literals = false;

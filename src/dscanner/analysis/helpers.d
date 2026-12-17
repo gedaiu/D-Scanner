@@ -187,6 +187,28 @@ private T[] removeFirstEqual(T)(T[] items, T target)
 	return index < 0 ? items : items.remove(index);
 }
 
+/// Applies every warning's only fix at once, like `dscanner fix --applySingle`, and returns the result
+string withSingleFixesApplied(string code, const StaticAnalysisConfig config)
+{
+	import dscanner.analysis.autofix : applyReplacements;
+	import std.algorithm : filter, map;
+	import std.array : join;
+	import std.file : write;
+	import std.uuid : randomUUID;
+
+	const fileName = "fixes_test_" ~ randomUUID.toString.replace("-", "_") ~ ".d";
+	write(fileName, code);
+	scope (exit)
+		remove(fileName);
+
+	auto parsed = parseDmdModule(fileName, code);
+	auto changes = analyzeDmd(fileName, parsed, "test", config)[]
+		.filter!(message => message.autofixes.length == 1)
+		.map!(message => message.autofixes[0].expectReplacements)
+		.join;
+	return cast(string) applyReplacements(cast(const(ubyte)[]) code, changes);
+}
+
 void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, bool semantic = false,
 		string file = __FILE__, size_t line = __LINE__)
 {

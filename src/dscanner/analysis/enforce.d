@@ -1,6 +1,9 @@
 module dscanner.analysis.enforce;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : balancedEnd, findToken, tokensFrom;
+import dmd.tokens : TOK;
+import std.format : format;
 
 /// Checks for `if` statements without `else` whose only statement throws a new exception
 extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
@@ -10,6 +13,9 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 
 	enum string KEY = "dscanner.style.enforce";
 	enum string MESSAGE = "if-throw can be replaced with enforce.";
+	enum string FIX_NAME = "Use enforce";
+
+	private bool isImportScheduled;
 
 	extern (D) this(string fileName, bool skipTests = false)
 	{
@@ -24,8 +30,116 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 			&& thrown !is null
 			&& (thrown.exp.isNewExp() !is null || thrown.exp.isNewAnonClassExp() !is null);
 		if (throwsNewException)
-			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE);
+			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE,
+				enforceFix(stmt, thrown.exp.isNewExp()));
 		super.visit(stmt);
+	}
+
+	/// `if (cond) throw new E(msg);` as `enforce!E(!cond, msg);`, when that keeps the behavior and comments
+	extern (D) private AutoFix[] enforceFix(AST.IfStatement stmt, AST.NewExp created)
+	{
+		import std.string : strip;
+
+		const hasOneArgument = created !is null && created.thisexp is null && created.arguments !is null
+			&& created.arguments.length == 1 && (created.names is null || (*created.names)[0].name is null);
+		if (!hasOneArgument)
+			return null;
+
+		const conditionOpen = findToken(source, stmt.loc.fileOffset, TOK.leftParenthesis);
+		const conditionEnd = balancedEnd(source, conditionOpen.start, conditionOpen.start);
+		const statementEnd = endOfBody(conditionEnd);
+		const argumentsOpen = findToken(source, created.loc.fileOffset, TOK.leftParenthesis);
+		if (hasComment(stmt.loc.fileOffset, statementEnd) || argumentsOpen.start >= statementEnd)
+			return null;
+
+		const newKeyword = findToken(source, created.loc.fileOffset, TOK.new_);
+		const exceptionType = source[newKeyword.end .. argumentsOpen.start].strip;
+		const message = source[argumentsOpen.end .. balancedEnd(source, argumentsOpen.start, argumentsOpen.start) - 1]
+			.strip;
+		const condition = source[conditionOpen.end .. conditionEnd - 1].strip;
+
+		const call = format!"%s(%s, %s);"(enforceName(exceptionType), negated(stmt.condition, condition), message);
+		auto replacements = [AutoFix.replacement(stmt.loc.fileOffset, statementEnd, call, FIX_NAME)];
+		auto importFix = enforceImport();
+		return [importFix.length ? replacements[0].concat(importFix[0]) : replacements[0]];
+	}
+
+	extern (D) private size_t endOfBody(size_t conditionEnd)
+	{
+		auto next = tokensFrom(source, conditionEnd).front;
+		if (next.value == TOK.leftCurly)
+			return balancedEnd(source, next.start, next.start);
+		return findToken(source, conditionEnd, TOK.semicolon).end;
+	}
+
+	extern (D) private bool hasComment(size_t start, size_t end)
+	{
+		import std.algorithm.searching : any;
+		import std.algorithm.iteration : filter;
+
+		return tokensFrom(source, start, true)
+			.filter!(token => token.start < end)
+			.any!(token => token.value == TOK.comment || token.start >= end);
+	}
+
+	/// The fix adding `import std.exception : enforce;`, once per module, when nothing imports it yet
+	extern (D) private AutoFix[] enforceImport()
+	{
+		import std.regex : matchAll, matchFirst, regex;
+
+		if (isImportScheduled || matchFirst(source, regex(`std\.exception\s*[;,]|std\.exception\s*:[^;]*\benforce\b`)))
+			return null;
+		isImportScheduled = true;
+
+		size_t insertAt;
+		foreach (topLevelImport; matchAll(source, regex(`(?m)^(?:public\s+|static\s+)?import\b[^;]*;[^\n]*\n`)))
+			insertAt = topLevelImport.pre.length + topLevelImport.hit.length;
+		if (insertAt == 0)
+		{
+			auto moduleDeclaration = matchFirst(source, regex(`(?m)^module\b[^;]*;[^\n]*\n`));
+			insertAt = moduleDeclaration ? moduleDeclaration.pre.length + moduleDeclaration.hit.length : 0;
+		}
+		return [AutoFix.insertionAt(insertAt, "import std.exception : enforce;\n", FIX_NAME)];
+	}
+
+	/// The condition under which the code keeps going: `!x` loses its `!`, `==` and `is` flip
+	extern (D) private const(char)[] negated(AST.Expression condition, const(char)[] text)
+	{
+		import std.algorithm.searching : startsWith;
+		import std.string : strip;
+
+		const operatorStart = condition.loc.fileOffset - (text.ptr - source.ptr);
+		const isInside = operatorStart < text.length;
+		if (condition.isNotExp() && text.startsWith("!"))
+			return text[1 .. $].strip;
+		if (isInside && (condition.isEqualExp() || condition.isIdentityExp()))
+		{
+			const operator = text[operatorStart .. $];
+			const before = text[0 .. operatorStart];
+			if (operator.startsWith("=="))
+				return before ~ "!=" ~ operator[2 .. $];
+			if (operator.startsWith("!="))
+				return before ~ "==" ~ operator[2 .. $];
+			if (operator.startsWith("!is"))
+				return before ~ "is" ~ operator[3 .. $];
+			if (operator.startsWith("is"))
+				return before ~ "!is" ~ operator[2 .. $];
+		}
+
+		const isSimple = condition.isIdentifierExp() || condition.isCallExp() || condition.isDotIdExp()
+			|| condition.isIndexExp() || condition.isDotTemplateInstanceExp() || condition.isThisExp();
+		return isSimple ? "!" ~ text : "!(" ~ text ~ ")";
+	}
+
+	extern (D) private static string enforceName(const(char)[] exceptionType)
+	{
+		import std.algorithm.searching : all;
+		import std.ascii : isAlphaNum;
+
+		if (exceptionType == "Exception")
+			return "enforce";
+		const isPlainName = exceptionType.all!(character => character.isAlphaNum || character == '_');
+		return isPlainName ? ("enforce!" ~ exceptionType).idup : ("enforce!(" ~ exceptionType ~ ")").idup;
 	}
 
 	private AST.ThrowStatement soleThrow(AST.Statement body)
@@ -217,3 +331,41 @@ unittest
 		}
 	}c, sac);
 }
+
+unittest
+{
+	import dscanner.analysis.config : Check, disabledConfig;
+	import dscanner.analysis.helpers : withSingleFixesApplied;
+
+	auto config = disabledConfig();
+	config.enforce_check = Check.enabled;
+	string fixed(string code) => withSingleFixesApplied(code, config);
+
+	enum imported = "import std.exception;\n";
+
+	assert(fixed(imported ~ "void f() { if (ready) throw new MyException(\"m\", 42); }")
+		== imported ~ "void f() { if (ready) throw new MyException(\"m\", 42); }");
+	assert(fixed(imported ~ "void f() { if (ready) throw new Exception(); }")
+		== imported ~ "void f() { if (ready) throw new Exception(); }");
+	assert(fixed(imported ~ "void f() { if (ready) { // why\n throw new Exception(\"m\"); } }")
+		== imported ~ "void f() { if (ready) { // why\n throw new Exception(\"m\"); } }");
+
+	assert(fixed(imported ~ "void f() { if (!ready) throw new Exception(\"m\"); }")
+		== imported ~ "void f() { enforce(ready, \"m\"); }");
+	assert(fixed(imported ~ "void f() {\n\tif (a == b)\n\t{\n\t\tthrow new MyError(\"m\");\n\t}\n}")
+		== imported ~ "void f() {\n\tenforce!MyError(a != b, \"m\");\n}");
+	assert(fixed(imported ~ "void f() { if (p is null) throw new MyError(\"m\"); }")
+		== imported ~ "void f() { enforce!MyError(p !is null, \"m\"); }");
+	assert(fixed(imported ~ "void f() { if (p !is null) throw new MyError(\"m\"); }")
+		== imported ~ "void f() { enforce!MyError(p is null, \"m\"); }");
+	assert(fixed(imported ~ "void f() { if (a < b) throw new MyError(\"m\"); }")
+		== imported ~ "void f() { enforce!MyError(!(a < b), \"m\"); }");
+	assert(fixed(imported ~ "void f() { if (list.empty) throw new MyError(\"m\"); }")
+		== imported ~ "void f() { enforce!MyError(!list.empty, \"m\"); }");
+	assert(fixed(imported ~ "void f() { if (bad) throw new errors.MyError(\"m\"); }")
+		== imported ~ "void f() { enforce!(errors.MyError)(!bad, \"m\"); }");
+
+	assert(fixed("module m;\nimport std.stdio;\nvoid f() { if (a) throw new Exception(\"x\"); if (b) throw new Exception(\"y\"); }\n")
+		== "module m;\nimport std.stdio;\nimport std.exception : enforce;\nvoid f() { enforce(!a, \"x\"); enforce(!b, \"y\"); }\n");
+}
+
