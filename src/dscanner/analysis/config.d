@@ -197,6 +197,9 @@ struct StaticAnalysisConfig
 	@INI("Minimum number of branches on a tag field before polymorphism_check warns")
 	int min_polymorphism_branches = 3;
 
+	@INI("Comma-separated enums whose dispatch polymorphism_check ignores, such as library tags like Json.Type")
+	string polymorphism_ignored_enums = "";
+
 	@INI("Check for long member access chains (Law of Demeter)")
 	string member_chain_check = Check.disabled;
 

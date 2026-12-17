@@ -321,7 +321,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new PolymorphismCheck!ASTCodegen(
 			fileName,
 			config.polymorphism_check == Check.skipTests && !ut,
-			config.min_polymorphism_branches
+			config.min_polymorphism_branches,
+			config.polymorphism_ignored_enums
 		);
 
 	if (moduleName.shouldRunDmd!(MemberChainCheck!ASTCodegen)(config))

@@ -25,11 +25,27 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Dispatch on `%s`; consider polymorphism instead.";
 
 	immutable int minBranches;
+	private string[] ignoredEnums;
 
-	extern (D) this(string fileName, bool skipTests = false, int minBranches = 3)
+	extern (D) this(string fileName, bool skipTests = false, int minBranches = 3, string ignoredEnums = "")
 	{
+		import std.algorithm.iteration : filter, map, splitter;
+		import std.array : array;
+		import std.string : strip;
+
 		super(fileName, skipTests);
 		this.minBranches = minBranches;
+		this.ignoredEnums = ignoredEnums.splitter(',').map!(name => name.strip.idup).filter!(name => name.length > 0)
+			.array;
+	}
+
+	/// Whether every dispatched value is a member of an enum the project cannot make polymorphic
+	extern (D) private bool isIgnoredDispatch(const string[] values)
+	{
+		import std.algorithm.searching : all, any, canFind, startsWith;
+
+		return ignoredEnums.length > 0 && values.length > 0 && values.all!(value => ignoredEnums
+			.any!(name => value.startsWith(name ~ ".") || value.canFind("." ~ name ~ ".")));
 	}
 
 	override void visit(AST.SwitchStatement stmt)
@@ -37,7 +53,7 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		auto cases = new CaseCounter!AST;
 		stmt._body.accept(cases);
 		const field = tagAccess(stmt.condition).field;
-		if (field !is null && cases.count >= minBranches)
+		if (field !is null && cases.count >= minBranches && !isIgnoredDispatch(cases.values))
 		{
 			const keyword = findToken(source, stmt.loc.fileOffset, TOK.switch_);
 			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(field));
@@ -51,8 +67,10 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : all, canFind, find;
 		import std.array : array;
 
-		const comparisons = ifChain(stmt).map!(link => comparedTagAccesses(link.condition)).array;
-		if (comparisons.length >= minBranches)
+		auto chain = ifChain(stmt);
+		const comparisons = chain.map!(link => comparedTagAccesses(link.condition)).array;
+		const values = chain.map!(link => comparedValue(link.condition)).array;
+		if (comparisons.length >= minBranches && !isIgnoredDispatch(values))
 		{
 			auto dispatched = comparisons[0].find!(candidate => comparisons.all!(links => links.canFind(candidate)));
 			if (dispatched.length > 0)
@@ -80,6 +98,18 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		if (equality is null || equality.op != EXP.equal)
 			return [];
 		return [tagAccess(equality.e1), tagAccess(equality.e2)].filter!(access => access.field !is null).array;
+	}
+
+	/// The side of an `==` that is not a tag access, as source-like text
+	extern (D) private string comparedValue(AST.Expression condition)
+	{
+		import std.string : fromStringz;
+
+		auto equality = condition.isEqualExp();
+		if (equality is null)
+			return null;
+		auto value = tagAccess(equality.e1).field is null ? equality.e1 : equality.e2;
+		return fromStringz(value.toChars()).idup;
 	}
 
 	extern (D) private void visitBranches(AST.IfStatement stmt)
@@ -112,16 +142,23 @@ extern (C++) private class CaseCounter(AST) : SemanticTimeTransitiveVisitor
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
 	int count;
+	string[] values;
 
 	override void visit(AST.CaseStatement stmt)
 	{
+		import std.string : fromStringz;
+
 		count++;
+		values ~= fromStringz(stmt.exp.toChars()).idup;
 		super.visit(stmt);
 	}
 
 	override void visit(AST.CaseRangeStatement stmt)
 	{
+		import std.string : fromStringz;
+
 		count++;
+		values ~= fromStringz(stmt.first.toChars()).idup;
 		super.visit(stmt);
 	}
 
@@ -539,3 +576,50 @@ unittest
 		}
 	}c, sac);
 }
+
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.polymorphism_check = Check.enabled;
+	sac.polymorphism_ignored_enums = " Json.Type, Bson.Type ";
+
+	assertAnalyzerWarnings(q{
+		void f(Json value)
+		{
+			switch (value.type)
+			{
+			case Json.Type.object: break;
+			case Json.Type.array: break;
+			case Json.Type.string: break;
+			default: break;
+			}
+
+			if (value.type == Bson.Type.null_) {}
+			else if (value.type == Bson.Type.object) {}
+			else if (value.type == vibe.data.bson.Bson.Type.array) {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void f(Shape shape)
+		{
+			switch (shape.kind) /+
+			^^^^^^ [warn]: Dispatch on `kind`; consider polymorphism instead. +/
+			{
+			case Json.Type.object: break;
+			case Kind.circle: break;
+			case Kind.square: break;
+			default: break;
+			}
+
+			if (shape.type == Kind.circle) {} /+
+			^^ [warn]: Dispatch on `type`; consider polymorphism instead. +/
+			else if (shape.type == Kind.square) {}
+			else if (shape.type == Kind.line) {}
+		}
+	}c, sac);
+}
+
