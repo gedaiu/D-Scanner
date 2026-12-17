@@ -57,7 +57,6 @@ import dscanner.analysis.parameter_clump : ParameterClumpCheck;
 import dscanner.analysis.feature_envy : FeatureEnvyCheck;
 import dscanner.analysis.unused_imports : UnusedImportsCheck;
 import dscanner.analysis.unittest_string_name : UnittestStringNameCheck;
-import dscanner.analysis.layer_imports : LayerImportsCheck;
 import dscanner.analysis.hybrid_class : HybridClassCheck;
 import dscanner.analysis.hidden_concept : HiddenConceptCheck;
 import dscanner.analysis.commented_code : CommentedCodeCheck;
@@ -495,13 +494,6 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 
 	if (moduleName.shouldRunDmd!(TestImportsSubjectCheck!ASTCodegen)(config))
 		visitors ~= new TestImportsSubjectCheck!ASTCodegen(fileName);
-
-	if (moduleName.shouldRunDmd!(LayerImportsCheck!ASTCodegen)(config))
-		visitors ~= new LayerImportsCheck!ASTCodegen(
-			fileName,
-			config.layer_imports_check == Check.skipTests && !ut,
-			config.import_layers
-		);
 
 	if (moduleName.shouldRunDmd!(ForwardingClassCheck!ASTCodegen)(config))
 		visitors ~= new ForwardingClassCheck!ASTCodegen(

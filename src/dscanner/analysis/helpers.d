@@ -212,11 +212,12 @@ string withSingleFixesApplied(string code, const StaticAnalysisConfig config)
 void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, bool semantic = false,
 		string file = __FILE__, size_t line = __LINE__)
 {
-	assertAnalyzerWarningsDMDAt("test.d", code, config, semantic, file, line);
+	assertAnalyzerWarningsDMDAt("test.d", code, config, semantic, null, file, line);
 }
 
+/// `companionFiles` maps relative paths to contents written beside the analysed file, for checks that look at other modules
 void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const StaticAnalysisConfig config,
-		bool semantic = false, string file = __FILE__, size_t line = __LINE__)
+		bool semantic = false, const string[string] companionFiles = null, string file = __FILE__, size_t line = __LINE__)
 {
 	import dmd.globals : global;
 	import std.algorithm : find, sort;
@@ -244,6 +245,14 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			throw new AssertError("Analysed path must stay inside the scratch directory: " ~ analysedFileName, file, line);
 		mkdirRecurse(dirName(analysedFileName));
 		write(analysedFileName, code);
+	}
+
+	foreach (companionName, companionCode; companionFiles)
+	{
+		if (buildNormalizedPath(companionName).startsWith("..") || companionName.isAbsolute)
+			throw new AssertError("Companion path must stay inside the scratch directory: " ~ companionName, file, line);
+		mkdirRecurse(dirName(companionName));
+		write(companionName, companionCode);
 	}
 
 	auto dmdModule = parseDmdModule(file, code);

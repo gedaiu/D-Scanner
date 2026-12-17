@@ -347,12 +347,6 @@ struct StaticAnalysisConfig
 	@INI("Check that a test module imports the module it is named after")
 	string test_imports_subject_check = Check.disabled;
 
-	@INI("Check for imports that cross the configured package layering")
-	string layer_imports_check = Check.disabled;
-
-	@INI("Comma-separated packages from the top layer to the bottom layer; a layer may import only itself and layers below it")
-	string import_layers = "";
-
 	@INI("Check for classes that only forward every call to a single field")
 	string forwarding_class_check = Check.disabled;
 
