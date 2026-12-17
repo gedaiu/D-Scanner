@@ -212,6 +212,9 @@ struct StaticAnalysisConfig
 	@INI("Comma-separated list of names vague_names_check reports")
 	string vague_names = "data,temp,tmp,obj,x,foo,bar,stuff,thing,info";
 
+	@INI("Comma-separated type-name suffixes vague_names_check reports, such as Manager or Helper")
+	string vague_type_suffixes = "Manager,Helper,Util,Utils,Processor,Handler";
+
 	@INI("Check for negatively phrased names such as isNotReady")
 	string negative_names_check = Check.disabled;
 
@@ -271,6 +274,33 @@ struct StaticAnalysisConfig
 
 	@INI("Comma-separated list of modules or packages that must not be imported")
 	string forbidden_imports = "";
+
+	@INI("Check that imports follow the module layering declared in layers.json")
+	string cross_layer_import_check = Check.disabled;
+
+	@INI("Path to the layers.json for cross_layer_import_check; empty searches upward from each file")
+	string layers_file = "";
+
+	@INI("Check for parameter groups shared by several functions and for runs of same-typed primitive parameters")
+	string parameter_clump_check = Check.disabled;
+
+	@INI("Smallest group of parameters, in any order, that parameter_clump_check reports when two functions share it")
+	int parameter_clump_min_size = 3;
+
+	@INI("Smallest number of same-typed primitive parameters that parameter_clump_check reports")
+	int parameter_clump_min_same_primitive = 3;
+
+	@INI("Check for methods that use another object's members more than their own")
+	string feature_envy_check = Check.disabled;
+
+	@INI("Smallest number of uses of one other object that feature_envy_check reports")
+	int feature_envy_min_accesses = 5;
+
+	@INI("How many times more a method must use the other object than its own members before feature_envy_check reports it")
+	int feature_envy_ratio = 2;
+
+	@INI("Comma-separated types feature_envy_check ignores, such as library types the code cannot extend")
+	string feature_envy_ignored_types = "";
 
 	@INI("Check for selective or renamed imports whose names are never used")
 	string unused_imports_check = Check.disabled;

@@ -10,17 +10,58 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 
 	enum string KEY = "dscanner.style.vague_names";
 	enum string MESSAGE = "Name `%s` is vague; use a name that says what it holds.";
+	enum string TYPE_SUFFIX_MESSAGE = "Type `%s` ends in `%s`, a technical role; name it after the domain concept it represents.";
 
 	private string[] vagueNames;
+	private string[] vagueTypeSuffixes;
 
-	extern (D) this(string fileName, bool skipTests = false, string vagueNames = "")
+	extern (D) this(string fileName, bool skipTests = false, string vagueNames = "", string vagueTypeSuffixes = "")
+	{
+		super(fileName, skipTests);
+		this.vagueNames = commaSeparated(vagueNames);
+		this.vagueTypeSuffixes = commaSeparated(vagueTypeSuffixes);
+	}
+
+	extern (D) private static string[] commaSeparated(string list)
 	{
 		import std.algorithm.iteration : filter, map, splitter;
 		import std.array : array;
 		import std.string : strip;
 
-		super(fileName, skipTests);
-		this.vagueNames = vagueNames.splitter(',').map!strip.filter!"a.length".array;
+		return list.splitter(',').map!strip.filter!"a.length".array;
+	}
+
+	override void visit(AST.ClassDeclaration classDeclaration)
+	{
+		reportIfVagueType(classDeclaration);
+		super.visit(classDeclaration);
+	}
+
+	override void visit(AST.InterfaceDeclaration interfaceDeclaration)
+	{
+		reportIfVagueType(interfaceDeclaration);
+		super.visit(interfaceDeclaration);
+	}
+
+	override void visit(AST.StructDeclaration structDeclaration)
+	{
+		reportIfVagueType(structDeclaration);
+		super.visit(structDeclaration);
+	}
+
+	extern (D) private void reportIfVagueType(AST.AggregateDeclaration aggregate)
+	{
+		import std.algorithm.searching : endsWith, find;
+		import std.format : format;
+		import std.range : empty, front;
+
+		if (aggregate.ident is null || aggregate.isAnonymous())
+			return;
+
+		const name = aggregate.ident.toString().idup;
+		auto suffix = vagueTypeSuffixes.find!(candidate => name.endsWith(candidate));
+		if (!suffix.empty)
+			addErrorMessage(nameRange(aggregate), KEY, TYPE_SUFFIX_MESSAGE.format(name, suffix.front));
 	}
 
 	override void visit(AST.VarDeclaration variable)
@@ -65,6 +106,9 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
 		if (func !is null && func.ident == templ.ident)
 			reportIfVagueSignature(func);
+		auto aggregate = isEponymousFunction ? (*templ.members)[0].isAggregateDeclaration() : null;
+		if (aggregate !is null && aggregate.ident == templ.ident)
+			reportIfVagueType(aggregate);
 		super.visit(templ);
 	}
 
@@ -312,4 +356,28 @@ unittest
 				assert(data);
 		}
 	}c, sac);
+
+	StaticAnalysisConfig suffixSac = disabledConfig();
+	suffixSac.vague_names_check = Check.enabled;
+	suffixSac.vague_type_suffixes = "Manager,Helper,Util";
+
+	assertAnalyzerWarnings(q{
+		class Invoice {}
+		struct Ledger {}
+		interface Mailbox {}
+		void helperManager() {}
+		int utilManager;
+	}c, suffixSac);
+
+	assertAnalyzerWarnings(q{
+		class SessionManager {} /+
+		      ^^^^^^^^^^^^^^ [warn]: Type `SessionManager` ends in `Manager`, a technical role; name it after the domain concept it represents. +/
+		struct StringHelper {} /+
+		       ^^^^^^^^^^^^ [warn]: Type `StringHelper` ends in `Helper`, a technical role; name it after the domain concept it represents. +/
+		interface DateUtil {} /+
+		          ^^^^^^^^ [warn]: Type `DateUtil` ends in `Util`, a technical role; name it after the domain concept it represents. +/
+		class Box(T) {}
+		class CacheHelper(T) {} /+
+		      ^^^^^^^^^^^ [warn]: Type `CacheHelper` ends in `Helper`, a technical role; name it after the domain concept it represents. +/
+	}c, suffixSac);
 }

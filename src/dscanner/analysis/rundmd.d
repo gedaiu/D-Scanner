@@ -52,6 +52,9 @@ import dscanner.analysis.test_name_should : TestNameShouldCheck;
 import dscanner.analysis.declaration_spacing : DeclarationSpacingCheck;
 import dscanner.analysis.nondeterministic_tests : NondeterministicTestsCheck;
 import dscanner.analysis.forbidden_imports : ForbiddenImportsCheck;
+import dscanner.analysis.cross_layer_import : CrossLayerImportCheck;
+import dscanner.analysis.parameter_clump : ParameterClumpCheck;
+import dscanner.analysis.feature_envy : FeatureEnvyCheck;
 import dscanner.analysis.unused_imports : UnusedImportsCheck;
 import dscanner.analysis.unittest_string_name : UnittestStringNameCheck;
 import dscanner.analysis.layer_imports : LayerImportsCheck;
@@ -337,7 +340,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new VagueNamesCheck!ASTCodegen(
 			fileName,
 			config.vague_names_check == Check.skipTests && !ut,
-			config.vague_names
+			config.vague_names,
+			config.vague_type_suffixes
 		);
 
 	if (moduleName.shouldRunDmd!(NegativeNamesCheck!ASTCodegen)(config))
@@ -415,6 +419,30 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.forbidden_imports_check == Check.skipTests && !ut,
 			config.forbidden_imports
+		);
+
+	if (moduleName.shouldRunDmd!(CrossLayerImportCheck!ASTCodegen)(config))
+		visitors ~= new CrossLayerImportCheck!ASTCodegen(
+			fileName,
+			config.cross_layer_import_check == Check.skipTests && !ut,
+			config.layers_file
+		);
+
+	if (moduleName.shouldRunDmd!(ParameterClumpCheck!ASTCodegen)(config))
+		visitors ~= new ParameterClumpCheck!ASTCodegen(
+			fileName,
+			config.parameter_clump_check == Check.skipTests && !ut,
+			config.parameter_clump_min_size,
+			config.parameter_clump_min_same_primitive
+		);
+
+	if (moduleName.shouldRunDmd!(FeatureEnvyCheck!ASTCodegen)(config))
+		visitors ~= new FeatureEnvyCheck!ASTCodegen(
+			fileName,
+			config.feature_envy_check == Check.skipTests && !ut,
+			config.feature_envy_min_accesses,
+			config.feature_envy_ratio,
+			config.feature_envy_ignored_types
 		);
 
 	if (moduleName.shouldRunDmd!(UnusedImportsCheck!ASTCodegen)(config))
