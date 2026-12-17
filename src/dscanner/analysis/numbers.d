@@ -41,6 +41,7 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 
 	private auto badBinaryRegex = ctRegex!(`^0b[01]{9,}`);
 	private auto badDecimalRegex = ctRegex!(`^\d{5,}`);
+	private bool[size_t] reportedLiteralStarts;
 
 	extern (D) this(string fileName, bool skipTests = false)
 	{
@@ -85,6 +86,9 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 			return;
 
 		const literalStart = intExpr.loc.fileOffset + (lexer.token.ptr - cast(const(char)*) bytes.ptr);
+		if (literalStart in reportedLiteralStarts)
+			return;
+		reportedLiteralStarts[literalStart] = true;
 		const digits = leadingDigits(tokenText);
 		const isFixable = digits.length < tokenText.length ? tokenText[digits.length] != '_' : true;
 		auto fixes = isFixable
@@ -148,6 +152,18 @@ unittest
 		{
 			auto a = 1_000_000UL; // fix
 			auto b = 12345_678;
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void testNumbers()
+		{
+			check(true, 86400); // fix
+		}
+	}c, q{
+		void testNumbers()
+		{
+			check(true, 86_400); // fix
 		}
 	}c, sac);
 
