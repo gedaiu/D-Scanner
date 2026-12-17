@@ -23,6 +23,7 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		string name;
 		size_t[2] range;
 		bool isUsed = false;
+		bool mayBeRange = false;
 	}
 
 	private alias VarSet = VarInfo[string];
@@ -88,7 +89,31 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 			|| varDeclaration.storage_class & STC.manifest || isConstType(varDeclaration.type);
 
 		bool markAsUsed = isConst || isFromCastOrNew(varDeclaration._init) || inAggregate;
-		currentScope[varName] = VarInfo(varName, identifierRange(varDeclaration.loc.fileOffset, varName), markAsUsed);
+		currentScope[varName] = VarInfo(varName, identifierRange(varDeclaration.loc.fileOffset, varName), markAsUsed,
+			mayBeRange(varDeclaration));
+	}
+
+	/// Iterating a range pops it; without types, an inferred non-literal or a named type may be one, an array type is not
+	private static bool mayBeRange(AST.VarDeclaration varDeclaration)
+	{
+		if (varDeclaration.type !is null)
+			return varDeclaration.type.isTypeIdentifier() !is null || varDeclaration.type.isTypeInstance() !is null;
+
+		auto initExpr = varDeclaration._init ? varDeclaration._init.isExpInitializer() : null;
+		if (initExpr is null)
+			return false;
+
+		auto value = initExpr.exp;
+		return value.isArrayLiteralExp() is null && value.isAssocArrayLiteralExp() is null && value.isStringExp() is null;
+	}
+
+	override void visit(AST.ForeachStatement foreachStatement)
+	{
+		super.visit(foreachStatement);
+
+		auto aggregate = foreachStatement.aggr ? foreachStatement.aggr.isIdentifierExp() : null;
+		if (aggregate && aggregate.ident)
+			markRangeAsIterated(cast(string) aggregate.ident.toString());
 	}
 
 	private bool isConstType(AST.Type type)
@@ -142,6 +167,35 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		auto identifier2 = indexExpression.e2.isIdentifierExp();
 		if (identifier2 && identifier2.ident)
 			markAsUsed(cast(string) identifier2.ident.toString());
+	}
+
+	/// The value leaves through a mutable slot: appended into a container or handed back to the caller
+	override void visit(AST.CatAssignExp catAssign)
+	{
+		super.visit(catAssign);
+		markIdentifierAsUsed(catAssign.e2);
+	}
+
+	override void visit(AST.ReturnStatement returnStatement)
+	{
+		super.visit(returnStatement);
+		markIdentifierAsUsed(returnStatement.exp);
+	}
+
+	/// The transitive visitor walks an `=> value` lambda's expression without its return statement
+	override void visit(AST.FuncLiteralDeclaration lambda)
+	{
+		super.visit(lambda);
+		auto returned = lambda.fbody ? lambda.fbody.isReturnStatement() : null;
+		if (returned)
+			markIdentifierAsUsed(returned.exp);
+	}
+
+	private extern (D) void markIdentifierAsUsed(AST.Expression expression)
+	{
+		auto identifier = expression ? expression.isIdentifierExp() : null;
+		if (identifier && identifier.ident)
+			markAsUsed(cast(string) identifier.ident.toString());
 	}
 
 	mixin VisitAssignNode!(AST.AssignExp);
@@ -209,9 +263,23 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		override void visit(NodeType node)
 		{
 			super.visit(node);
-			auto identifierExp = node.e1.isIdentifierExp();
+			auto identifierExp = indexedBase(node.e1).isIdentifierExp();
 			if (identifierExp && identifierExp.ident)
 				markAsUsed(cast(string) identifierExp.ident.toString());
+		}
+	}
+
+	private extern (D) void markRangeAsIterated(string varName)
+	{
+		import std.range : retro;
+
+		foreach (funcScope; usedVars.retro())
+		{
+			if (varName in funcScope)
+			{
+				funcScope[varName].isUsed = funcScope[varName].isUsed || funcScope[varName].mayBeRange;
+				break;
+			}
 		}
 	}
 
@@ -382,6 +450,44 @@ unittest
 			Json document = load(); /+
 			     ^^^^^^^^ [warn]: Variable document is never modified and could have been declared const or immutable. +/
 			writeln(document["name"]);
+		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		void iterate()
+		{
+			auto present = values.filter!(value => value > 0);
+			foreach (value; present) {}
+			Cursor rows = database.query(sql);
+			foreach (row; rows) {}
+			auto letters = ["a", "b"]; /+
+			     ^^^^^^^ [warn]: Variable letters is never modified and could have been declared const or immutable. +/
+			foreach (letter; letters) {}
+			string[] words = split(text); /+
+			         ^^^^^ [warn]: Variable words is never modified and could have been declared const or immutable. +/
+			foreach (word; words) {}
+			auto unused = values.filter!(value => value > 0); /+
+			     ^^^^^^ [warn]: Variable unused is never modified and could have been declared const or immutable. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		void leave()
+		{
+			FieldQueryList empty;
+			fieldQueries ~= empty;
+			string[string] models;
+			return models;
+		}
+		void capture()
+		{
+			Json value = load();
+			modifyAt(result, (Json _) => value);
+			auto wired = wire(instance);
+			wired[0].updateRule(rule);
+			auto total = count(); /+
+			     ^^^^^ [warn]: Variable total is never modified and could have been declared const or immutable. +/
+			result ~= total + 1;
 		}
 	}c, sac);
 

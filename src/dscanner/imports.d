@@ -57,10 +57,13 @@ private void visitFile(bool usingStdin, string fileName, RedBlackTree!string imp
 	global.params.useUnitTests = true;
 	ASTBase.Type._init();
 
+	import std.string : toStringz;
+
 	auto id = Identifier.idPool(fileName);
-	auto m = new ASTBase.Module(&(fileName.dup)[0], id, false, false);
+	auto m = new ASTBase.Module(fileName.toStringz, id, false, false);
 	ubyte[] bytes = usingStdin ? readStdin() : readFile(fileName);
-	auto input = cast(char[]) bytes;
+	// the lexer stops at a terminating zero, so without one it reads past the buffer
+	auto input = cast(char[]) bytes ~ '\0';
 
 	__gshared ErrorSinkNull errorSinkNull;
 	if (!errorSinkNull)

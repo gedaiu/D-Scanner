@@ -7,6 +7,8 @@ module dscanner.analysis.style;
 
 import dscanner.analysis.base;
 import dmd.astenums : LINK;
+import dmd.dsymbol : DSYM;
+import dmd.identifier : Identifier;
 import dmd.location : Loc;
 import std.conv : to;
 import std.format : format;
@@ -91,7 +93,63 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 	mixin VisitNode!(AST.UnionDeclaration, "Union", aggregateNameRegex);
 	mixin VisitNode!(AST.EnumDeclaration, "Enum", aggregateNameRegex);
 	mixin VisitNode!(AST.FuncDeclaration, "Function", varFunNameRegex);
-	mixin VisitNode!(AST.TemplateDeclaration, "Template", varFunNameRegex);
+
+	/// A templated aggregate follows its aggregate's rule; mixin templates and type aliases may be named like types
+	override void visit(AST.TemplateDeclaration templateDeclaration)
+	{
+		import std.algorithm.searching : any, find;
+
+		super.visit(templateDeclaration);
+
+		if (templateDeclaration.ident is null)
+			return;
+
+		auto templateName = cast(string) templateDeclaration.ident.toString();
+		auto eponymous = eponymousMembers(templateDeclaration.members, templateDeclaration.ident);
+		auto aggregates = eponymous.find!(member => member.isAggregateDeclaration() !is null);
+		if (aggregates.length)
+		{
+			if (templateName.matchFirst(aggregateNameRegex).length == 0)
+				addError(templateDeclaration.loc, aggregateKind(aggregates[0]), templateName);
+			return;
+		}
+
+		const mayBeTypeNamed = templateDeclaration.ismixin || eponymous.any!(member => member.isAliasDeclaration() !is null);
+		const matchesVariable = templateName.matchFirst(varFunNameRegex).length > 0;
+		const matchesType = mayBeTypeNamed && templateName.matchFirst(aggregateNameRegex).length > 0;
+
+		if (!matchesVariable && !matchesType)
+			addError(templateDeclaration.loc, "Template", templateName);
+	}
+
+	private extern (D) static string aggregateKind(AST.Dsymbol aggregate)
+	{
+		if (aggregate.isInterfaceDeclaration())
+			return "Interface";
+		if (aggregate.isClassDeclaration())
+			return "Class";
+		return aggregate.isUnionDeclaration() ? "Union" : "Struct";
+	}
+
+	private extern (D) static AST.Dsymbol[] eponymousMembers(AST.Dsymbols* members, Identifier name)
+	{
+		AST.Dsymbol[] found;
+		foreach (member; members ? (*members)[] : null)
+		{
+			if (member.ident == name)
+				found ~= member;
+
+			auto attribute = member.isAttribDeclaration();
+			if (attribute is null)
+				continue;
+
+			found ~= eponymousMembers(attribute.decl, name);
+			const isConditional = member.dsym == DSYM.conditionalDeclaration || member.isStaticIfDeclaration() !is null;
+			if (isConditional)
+				found ~= eponymousMembers((cast(AST.ConditionalDeclaration) cast(void*) member).elsedecl, name);
+		}
+		return found;
+	}
 
 	private template VisitNode(NodeType, string nodeName, string regex)
 	{
@@ -192,6 +250,31 @@ unittest
 		extern(Windows):
 			bool WinButWithBody(){} /+
 			     ^^^^^^^^^^^^^^ [warn]: Function name 'WinButWithBody' does not match style guidelines. +/
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		class MemoryCrate(T) {}
+		struct CacheEntry(T) {}
+		interface Source(T) {}
+		mixin template Proxy(T) {}
+		template Unqual(T)
+		{
+			static if (is(T U == const U))
+				alias Unqual = U;
+			else
+				alias Unqual = T;
+		}
+		template isNumber(T)
+		{
+			enum isNumber = true;
+		}
+		template IsEnumType(T) /+
+		         ^^^^^^^^^^ [warn]: Template name 'IsEnumType' does not match style guidelines. +/
+		{
+			enum IsEnumType = is(T == enum);
+		}
+		class bad_cache(T) {} /+
+		      ^^^^^^^^^ [warn]: Class name 'bad_cache' does not match style guidelines. +/
 	}c, sac);
 
 	stderr.writeln("Unittest for StyleChecker passed.");
