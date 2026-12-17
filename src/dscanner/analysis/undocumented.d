@@ -69,6 +69,8 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		return ignoredFunctionNames.canFind(funcName) || !matchAll(funcName, getSetRe).empty;
 	}
 
+	override void visit(AST.FuncLiteralDeclaration _) {}
+
 	override void visit(AST.CtorDeclaration ctorDecl)
 	{
 		if (ctorDecl.comment() !is null)
@@ -286,6 +288,16 @@ unittest
 				int a1, a2, a3;
 			}
 		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		///
+		alias suite = Spec!({
+			auto shared_ = 1;
+			it("runs", {
+				auto requestBody = 2;
+			});
+		});
 	}c, sac);
 
 	stderr.writeln("Unittest for UndocumentedDeclarationCheck passed.");
