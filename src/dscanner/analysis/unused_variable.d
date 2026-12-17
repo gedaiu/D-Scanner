@@ -132,8 +132,7 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TypeSArray staticArray)
 	{
-		if (auto identifierExpression = staticArray.dim.isIdentifierExp())
-			identifierExpression.accept(this);
+		staticArray.dim.accept(this);
 	}
 
 	override void visit(AST.IdentifierExp identifierExp)
@@ -162,10 +161,13 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 		if (!inMixin)
 			return;
 
+		import std.algorithm.iteration : joiner;
+
 		string str = cast(string) stringExp.toStringz();
-		currentScope.byKey
-			.filter!(param => canFind(str, param))
-			.each!(param => markAsUsed(param));
+		usedVars.map!(scope_ => scope_.byKey)
+			.joiner
+			.filter!(name => canFind(str, name))
+			.each!(name => markAsUsed(name));
 	}
 
 	override void visit(AST.TraitsExp traitsExp)
@@ -381,4 +383,26 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	}c, sac);
 
 	stderr.writeln("Unittest for UnusedVariableCheck passed.");
+
+	assertAnalyzerWarningsDMD(q{
+		void removeAll(string[] names)
+		{
+			int value;
+			static foreach (member; ["a", "b"])
+			{
+				{
+					mixin("value." ~ member ~ ";");
+				}
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		void allocate(size_t dataLength)
+		{
+			enum headerLength = 4;
+			auto bytes = new ubyte[headerLength + dataLength];
+			bytes[0] = 1;
+		}
+	}c, sac);
 }

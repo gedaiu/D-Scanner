@@ -25,6 +25,14 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	private enum string MSG = "Function return value is discarded";
 
 	private bool[string] nonVoidFuncs;
+	private bool[string] voidFuncs;
+	private DiscardedCall[] discardedCalls;
+
+	private static struct DiscardedCall
+	{
+		string funcName;
+		size_t[2] range;
+	}
 	private string[] aggregateStack;
 
 	extern (D) this(string fileName, bool skipTests = false)
@@ -45,13 +53,26 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 
 	mixin VisitAggregate!(AST.StructDeclaration);
 	mixin VisitAggregate!(AST.ClassDeclaration);
+	mixin VisitAggregate!(AST.InterfaceDeclaration);
+
+	override void visit(AST.Module mod)
+	{
+		super.visit(mod);
+		foreach (call; discardedCalls)
+		{
+			if (call.funcName in nonVoidFuncs && call.funcName !in voidFuncs)
+				addErrorMessage(call.range, KEY, MSG);
+		}
+	}
 
 	override void visit(AST.FuncDeclaration funcDeclaration)
 	{
 		import dmd.astenums : TY;
 
 		auto typeFunc = funcDeclaration.type.isTypeFunction();
-		if (typeFunc && typeFunc.next && typeFunc.next.ty != TY.Tvoid && typeFunc.next.ty != TY.Tnoreturn)
+		if (typeFunc && typeFunc.next && typeFunc.next.ty == TY.Tvoid)
+			voidFuncs[buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString())] = true;
+		else if (typeFunc && typeFunc.next && typeFunc.next.ty != TY.Tnoreturn)
 		{
 			auto typeIdent = typeFunc.next.isTypeIdentifier();
 			bool isNoReturn = typeIdent is null ? false : typeIdent.ident.toString() == "noreturn";
@@ -114,27 +135,15 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	{
 		foreach (statement; compoundStatement.statements)
 		{
-			if (hasUnusedResult(statement))
-			{
-				addErrorMessage(calleeRange(statement), KEY, MSG);
-			}
-
+			recordDiscardedCall(statement);
 			statement.accept(this);
 		}
 	}
 
 	override void visit(AST.IfStatement ifStatement)
 	{
-		if (hasUnusedResult(ifStatement.ifbody))
-		{
-			addErrorMessage(calleeRange(ifStatement.ifbody), KEY, MSG);
-		}
-
-		if (ifStatement.elsebody && hasUnusedResult(ifStatement.elsebody))
-		{
-			addErrorMessage(calleeRange(ifStatement.elsebody), KEY, MSG);
-		}
-
+		recordDiscardedCall(ifStatement.ifbody);
+		recordDiscardedCall(ifStatement.elsebody);
 		super.visit(ifStatement);
 	}
 
@@ -142,45 +151,28 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType statement)
 		{
-			if (hasUnusedResult(statement._body))
-			{
-				auto lineNum = cast(ulong) statement._body.loc.linnum;
-				auto charNum = cast(ulong) statement._body.loc.charnum;
-				addErrorMessage(lineNum, charNum, KEY, MSG);
-			}
-
+			recordDiscardedCall(statement._body);
 			super.visit(statement);
 		}
 	}
 
-	/// Range of the function called by a statement `hasUnusedResult` accepted.
-	extern (D) private size_t[2] calleeRange(AST.Statement statement)
+	/// Remembers a call statement; it is reported once every declaration of the module is known.
+	extern (D) private void recordDiscardedCall(AST.Statement statement)
 	{
 		import dscanner.analysis.source_range : extentOf;
 
-		return extentOf(source, statement.isExpStatement().exp.isCallExp().e1);
-	}
-
-	private bool hasUnusedResult(AST.Statement statement)
-	{
-		import dmd.astenums : TY;
-
-		auto exprStatement = statement.isExpStatement();
-		if (exprStatement is null)
-			return false;
-
-		auto callExpr = exprStatement.exp.isCallExp();
+		auto exprStatement = statement is null ? null : statement.isExpStatement();
+		auto callExpr = exprStatement is null ? null : exprStatement.exp.isCallExp();
 		if (callExpr is null)
-			return false;
+			return;
 
-		string funcName = "";
-
+		string funcName;
 		if (auto identExpr = callExpr.e1.isIdentifierExp())
 			funcName = cast(string) identExpr.ident.toString();
 		else if (auto dotIdExpr = callExpr.e1.isDotIdExp())
 			funcName = buildFullyQualifiedCallName(dotIdExpr);
 
-		return (funcName in nonVoidFuncs) !is null;
+		discardedCalls ~= DiscardedCall(funcName, extentOf(source, callExpr.e1));
 	}
 
 	private extern (D) string buildFullyQualifiedCallName(AST.DotIdExp dotIdExpr)
@@ -341,4 +333,46 @@ unittest
     }c, sac);
 
 	stderr.writeln("Unittest for UnusedResultChecker passed");
+
+	assertAnalyzerWarningsDMD(q{
+        struct Builder
+        {
+            int read() { return 1; }
+            void read(int value) {}
+        }
+        void main()
+        {
+            Builder builder;
+            builder.read(1);
+        }
+    }c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+        void main()
+        {
+            convert(1);
+        }
+        int convert(int value) { return value; }
+        void convert(ref int output, int value) {}
+    }c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+        interface Mapper
+        {
+            int handler(int value);
+        }
+        void run(void delegate(int) handler)
+        {
+            handler(1);
+        }
+    }c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+        void main()
+        {
+            later(); /+
+            ^^^^^ [warn]: %s +/
+        }
+        int later() { return 1; }
+    }c.format(MSG), sac);
 }

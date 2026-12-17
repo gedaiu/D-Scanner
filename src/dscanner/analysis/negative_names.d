@@ -55,9 +55,16 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.negative_names";
 	enum string MESSAGE = "Name `%s` is negative; use the positive form and negate at the call site.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	private string[] allowedNames;
+
+	extern (D) this(string fileName, bool skipTests = false, string allowedNames = "")
 	{
+		import std.algorithm.iteration : filter, map, splitter;
+		import std.array : array;
+		import std.string : strip;
+
 		super(fileName, skipTests);
+		this.allowedNames = allowedNames.splitter(',').map!(name => name.strip).filter!(name => name.length > 0).array;
 	}
 
 	override void visitVarDecl(AST.VarDeclaration decl)
@@ -113,7 +120,9 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportIfNegative(const(char)[] name, size_t[2] range)
 	{
-		if (isNegativeName(name.idup))
+		import std.algorithm.searching : canFind;
+
+		if (isNegativeName(name.idup) && !allowedNames.canFind(name))
 			addErrorMessage(range, KEY, format!MESSAGE(name));
 	}
 }
@@ -356,5 +365,25 @@ unittest
 			         ^^^^^^^ [warn]: Name `noError` is negative; use the positive form and negate at the call site. +/
 				assert(noError);
 		}
+	}c, sac);
+}
+
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.negative_names_check = Check.enabled;
+	sac.negative_names_allowed = "not, notEqual";
+
+	assertAnalyzerWarnings(q{
+		void notIn() {} /+
+		     ^^^^^ [warn]: Name `notIn` is negative; use the positive form and negate at the call site. +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void not() {}
+		void notEqual() {}
 	}c, sac);
 }

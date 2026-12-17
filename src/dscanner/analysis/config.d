@@ -215,6 +215,9 @@ struct StaticAnalysisConfig
 	@INI("Check for negatively phrased names such as isNotReady")
 	string negative_names_check = Check.disabled;
 
+	@INI("Comma-separated names the negative_names check accepts")
+	string negative_names_allowed = "";
+
 	@INI("Check for bool parameters and bare true or false arguments")
 	string flag_params_check = Check.disabled;
 

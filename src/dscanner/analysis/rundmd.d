@@ -342,7 +342,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 	if (moduleName.shouldRunDmd!(NegativeNamesCheck!ASTCodegen)(config))
 		visitors ~= new NegativeNamesCheck!ASTCodegen(
 			fileName,
-			config.negative_names_check == Check.skipTests && !ut
+			config.negative_names_check == Check.skipTests && !ut,
+			config.negative_names_allowed
 		);
 
 	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config))
