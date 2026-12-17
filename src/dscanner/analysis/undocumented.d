@@ -59,10 +59,7 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		bool canBeUndocumented = hasIgnorableStorageClass(funcDecl.storage_class) || isIgnorableFunctionName(funcName);
 
 		if (!canBeUndocumented)
-		{
 			addErrorMessage(nameRange(funcDecl), KEY, MSG.format(funcName));
-			super.visit(funcDecl);
-		}
 	}
 
 	private extern (D) bool isIgnorableFunctionName(string funcName)
@@ -292,4 +289,14 @@ unittest
 	}c, sac);
 
 	stderr.writeln("Unittest for UndocumentedDeclarationCheck passed.");
+
+	assertAnalyzerWarningsDMD(q{
+		int sum(int a, int b) /+
+		    ^^^ [warn]: Public declaration 'sum' is undocumented. +/
+		{
+			const total = a + b;
+			struct Pair { int first; }
+			return total;
+		}
+	}c, sac);
 }
