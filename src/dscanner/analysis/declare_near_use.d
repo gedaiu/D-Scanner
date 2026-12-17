@@ -27,15 +27,35 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		size_t line;
 		size_t[2] range;
 		bool isUsed;
+		size_t blockLevel;
 	}
 
 	private Declaration[] declarationsInScope;
 
+	/// Start of the statement currently visited in each enclosing block, innermost last
+	private size_t[] statementStarts;
+
 	override void visit(AST.CompoundStatement block)
 	{
 		const outerDeclarationCount = declarationsInScope.length;
-		super.visit(block);
+		statementStarts ~= size_t.max;
+		foreach (statement; block.statements[])
+		{
+			if (statement is null)
+				continue;
+			statementStarts[$ - 1] = statementStart(statement);
+			statement.accept(this);
+		}
+		statementStarts.length--;
 		declarationsInScope.length = outerDeclarationCount;
+	}
+
+	extern (D) private size_t statementStart(AST.Statement statement)
+	{
+		import dscanner.analysis.source_range : extentOf;
+
+		auto expression = statement.isExpStatement();
+		return expression is null || expression.exp is null ? statement.loc.fileOffset : extentOf(source, expression.exp)[0];
 	}
 
 	private int functionDepth;
@@ -130,7 +150,25 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(variable);
 		if (functionDepth > 0)
-			declarationsInScope ~= Declaration(variable.ident, physicalLine(variable.loc.fileOffset), nameRange(variable));
+			declarationsInScope ~= Declaration(variable.ident, physicalLine(declarationEnd(variable)), nameRange(variable), false, statementStarts.length);
+	}
+
+	/// A multi-line initializer belongs to the declaration, so distances start at the `;` that ends it
+	extern (D) private size_t declarationEnd(AST.VarDeclaration variable)
+	{
+		import dmd.tokens : TOK;
+		import dscanner.analysis.source_range : tokensFrom;
+
+		int depth;
+		foreach (token; tokensFrom(source, variable.loc.fileOffset))
+		{
+			const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly;
+			const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
+			depth += isOpening - isClosing;
+			if (depth < 0 || (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.comma)))
+				return token.start;
+		}
+		return variable.loc.fileOffset;
 	}
 
 	override void visit(AST.IdentifierExp use)
@@ -161,7 +199,9 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		if (reversedIndex < 0)
 			return;
 		auto declaration = &declarationsInScope[$ - 1 - reversedIndex];
-		const distance = cast(int) (physicalLine(useOffset) - declaration.line);
+		const isInDeclarationBlock = declaration.blockLevel > 0 && declaration.blockLevel <= statementStarts.length;
+		const usingStatement = isInDeclarationBlock ? statementStarts[declaration.blockLevel - 1] : useOffset;
+		const distance = cast(int) (physicalLine(usingStatement) - declaration.line);
 		if (!declaration.isUsed && distance > maxDistance)
 			addErrorMessage(declaration.range, KEY, MESSAGE.format(declaration.name.toString(), distance, maxDistance));
 		declaration.isUsed = true;
@@ -205,6 +245,64 @@ unittest
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.declare_near_use_check = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			const int[] values = [
+				1,
+				2,
+				3,
+				4,
+				5,
+				6
+			];
+			use(values);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test(int[] items)
+		{
+			int total;
+			foreach (item; items)
+			{
+				a();
+				b();
+				c();
+				d();
+				total += item;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto payload = 1;
+
+			request()
+				.post()
+				.header()
+				.header()
+				.header()
+				.send(payload);
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto document = parse(`{
+				"a": 1,
+				"b": 2,
+				"c": 3,
+				"d": 4,
+				"e": 5
+			}`);
+			use(document);
+		}
+	}c, sac);
 
 	assertAnalyzerWarnings(q{
 		void test()
@@ -530,7 +628,7 @@ unittest
 		void test()
 		{
 			int count; /+
-			    ^^^^^ [warn]: Variable `count` is declared 9 lines before its first use; the maximum is 5. +/
+			    ^^^^^ [warn]: Variable `count` is declared 7 lines before its first use; the maximum is 5. +/
 			a();
 			b();
 			c();
