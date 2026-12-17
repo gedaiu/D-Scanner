@@ -69,14 +69,17 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TypeSArray newExp)
 	{
-		if (auto identifierExpression = newExp.dim.isIdentifierExp())
-			identifierExpression.accept(this);
+		newExp.dim.accept(this);
 	}
 
 	override void visit(AST.IdentifierExp identifierExp)
 	{
 		if (identifierExp.ident)
 			markAsUsed(cast(string) identifierExp.ident.toString());
+
+		// code built from a symbol can reference any parameter
+		if (inMixin)
+			currentScope.byKey.each!(param => markAsUsed(param));
 
 		super.visit(identifierExp);
 	}
@@ -289,4 +292,20 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 	}c, sac);
 
 	stderr.writeln("Unittest for UnusedParameterCheck passed.");
+
+	assertAnalyzerWarningsDMD(q{
+		int[] slice(int[] items, size_t from, size_t to)
+		{
+			auto result = new int[to - from];
+			result[] = items[from .. from + result.length];
+			return result;
+		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		void call(string code)(int storage)
+		{
+			mixin(code);
+		}
+	}c, sac);
 }
