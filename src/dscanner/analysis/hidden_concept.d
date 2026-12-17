@@ -37,15 +37,16 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration classDeclaration)
 	{
+		const hasBaseTypes = classDeclaration.baseclasses && classDeclaration.baseclasses.length > 0;
 		if (!classDeclaration.isAnonymous())
-			checkAggregate(classDeclaration, true);
+			checkAggregate(classDeclaration, true, hasBaseTypes);
 		super.visit(classDeclaration);
 	}
 
 	override void visit(AST.StructDeclaration structDeclaration)
 	{
 		if (!structDeclaration.isAnonymous())
-			checkAggregate(structDeclaration, false);
+			checkAggregate(structDeclaration, false, false);
 		super.visit(structDeclaration);
 	}
 
@@ -58,21 +59,26 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		super.visit(templateDeclaration);
 	}
 
-	extern (D) private void checkAggregate(AST.AggregateDeclaration aggregate, bool isClass)
+	/// Accessors in a class with base types may implement an inherited contract, so they and their fields are left alone
+	extern (D) private void checkAggregate(AST.AggregateDeclaration aggregate, bool isClass, bool hasBaseTypes)
 	{
 		auto members = collectMembers(aggregate.members);
 		auto fieldNames = members.fields.map!(field => field.symbol.ident.toString().idup).array;
+		auto publicMethods = members.functions.filter!(method => method.visibility == Visibility.public_)
+			.map!(method => method.symbol.isFuncDeclaration()).filter!(method => method !is null).array;
+		auto contractFields = hasBaseTypes ? publicMethods.map!(method => accessedField(method)).array : null;
+		auto ownFields = members.fields.filter!(field => !contractFields.canFind(field.symbol.ident.toString())).array;
 
-		foreach (field; members.fields.filter!(field => field.visibility == Visibility.private_))
+		foreach (field; ownFields.filter!(field => field.visibility == Visibility.private_))
 			addErrorMessage(nameRange(field.symbol), KEY, PRIVATE_FIELD_MESSAGE.format(field.symbol.ident.toString()));
 
-		foreach (method; members.functions.filter!(method => method.visibility == Visibility.public_))
-			reportAccessor(method.symbol.isFuncDeclaration(), fieldNames);
+		foreach (method; hasBaseTypes ? null : publicMethods)
+			reportAccessor(method, fieldNames);
 
 		const aggregateName = aggregate.ident.toString().idup;
 		reportPrivateFunctions(aggregateName, members.functions, aggregate);
 
-		const publicFieldCount = members.fields.filter!(field => field.visibility == Visibility.public_ && field.isMutable).array.length;
+		const publicFieldCount = ownFields.filter!(field => field.visibility == Visibility.public_ && field.isMutableData).array.length;
 		const hasMethods = members.functions.canFind!(method => method.visibility == Visibility.public_);
 		if (isClass && hasMethods && publicFieldCount >= minClumpFields)
 			addErrorMessage(nameRange(aggregate), KEY, FIELD_CLUMP_MESSAGE.format(aggregateName, publicFieldCount));
@@ -82,12 +88,14 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void reportPrivateFunctions(string ownerName, Member[] functions, AST.Dsymbol anchor)
 	{
 		auto privateOnly = functions.filter!(function_ => function_.visibility == Visibility.private_).array;
-		if (privateOnly.length < minPrivateFunctions)
+		string[] names;
+		foreach (name; privateOnly.map!(function_ => function_.symbol.ident.toString().idup))
+			names ~= names.canFind(name) ? [] : [name];
+		if (names.length < minPrivateFunctions)
 			return;
 
-		auto names = privateOnly.map!(function_ => function_.symbol.ident.toString().idup).join(", ");
 		auto reported = anchor ? anchor : privateOnly[0].symbol;
-		addErrorMessage(nameRange(reported), KEY, PRIVATE_FUNCTIONS_MESSAGE.format(ownerName, privateOnly.length, names));
+		addErrorMessage(nameRange(reported), KEY, PRIVATE_FUNCTIONS_MESSAGE.format(ownerName, names.length, names.join(", ")));
 	}
 
 	extern (D) private void reportAccessor(AST.FuncDeclaration method, string[] fieldNames)
@@ -205,7 +213,7 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 		const isQualified = variable.type !is null && (variable.type.isConst() || variable.type.isImmutable());
 		const isMutable = !(allStorage & (STC.const_ | STC.immutable_)) && !isQualified;
-		members.fields ~= Member(variable, visibility, isMutable);
+		members.fields ~= Member(variable, visibility, isMutable && isPlainData(variable.type));
 	}
 
 	extern (D) private static void collectFunction(ref Members members, AST.FuncDeclaration function_, Visibility visibility)
@@ -213,6 +221,23 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		const isSpecial = function_.ident is null || function_.ident.toString().length > 1 && function_.ident.toString()[0 .. 2] == "__";
 		if (!isSpecial)
 			members.functions ~= Member(function_, visibility);
+	}
+
+	/// Basic types, strings, and arrays or maps of them: the values a struct would hold, unlike collaborators
+	extern (D) private static bool isPlainData(AST.Type type)
+	{
+		if (type is null)
+			return false;
+		if (type.isTypeBasic())
+			return true;
+		if (auto identifier = type.isTypeIdentifier())
+			return ["string", "wstring", "dstring", "size_t", "ptrdiff_t"].canFind(identifier.ident.toString());
+		if (auto map = type.isTypeAArray())
+			return isPlainData(map.next) && isPlainData(map.index);
+		if (auto dynamicArray = type.isTypeDArray())
+			return isPlainData(dynamicArray.next);
+		auto staticArray = type.isTypeSArray();
+		return staticArray && isPlainData(staticArray.next);
 	}
 
 	extern (D) private static Visibility visibilityOf(AST.Visibility.Kind kind)
@@ -233,7 +258,7 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 	{
 		AST.Dsymbol symbol;
 		Visibility visibility;
-		bool isMutable;
+		bool isMutableData;
 	}
 
 	private static struct Members
@@ -352,6 +377,47 @@ unittest
 		{
 			private void fixture() {}
 			private void otherFixture() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Operation : IOperation
+		{
+			private int _rule;
+			int rule() { return _rule; }
+		}
+		class Query : IQuery
+		{
+			IQuery parent;
+			IQuery and() { return parent; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Geometry
+		{
+			void normalize() {}
+			private void fix(int value) {}
+			private void fix(string value) {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		class Service
+		{
+			Crate crate;
+			Cache cache;
+			Logger logger;
+			void run() {}
+		}
+		class Limits /+
+		      ^^^^^^ [warn]: Class `Limits` has 3 public fields next to its methods; move them into a struct. +/
+		{
+			string[] hosts;
+			int[string] counts;
+			bool enabled;
+			Crate crate;
+			void check() {}
 		}
 	}c, sac);
 
