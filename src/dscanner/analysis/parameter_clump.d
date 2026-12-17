@@ -18,6 +18,7 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	private size_t minClumpSize;
 	private size_t minSamePrimitive;
 	private Signature[] signatures;
+	private string[][] callbackShapes;
 
 	extern (D) this(string fileName, bool skipTests = false, int minClumpSize = 3, int minSamePrimitive = 3)
 	{
@@ -29,8 +30,18 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.Module moduleDeclaration)
 	{
 		super.visit(moduleDeclaration);
-		foreach (signature; signatures)
-			reportClump(signature);
+		auto freeSignatures = signatures.filter!(signature => !callbackShapes.canFind(signature.typeShape)).array;
+		foreach (signature; freeSignatures)
+			reportClump(signature, freeSignatures);
+	}
+
+	/// A function or delegate alias fixes the parameters of every function that fills it
+	override void visit(AST.AliasDeclaration aliasDeclaration)
+	{
+		auto callbackType = aliasDeclaration.type ? callbackFunctionType(aliasDeclaration.type) : null;
+		if (callbackType !is null)
+			callbackShapes ~= parametersOf(callbackType).map!(parameter => parameter.type).array.sort.array;
+		super.visit(aliasDeclaration);
 	}
 
 	override void visit(AST.FuncDeclaration function_)
@@ -43,16 +54,31 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void record(AST.FuncDeclaration function_, AST.TypeFunction functionType)
 	{
+		auto named = parametersOf(functionType).filter!(parameter => parameter.name.length > 0).array;
+		auto signature = Signature(function_.ident.toString().idup, nameRange(function_), named.sort.array);
+		signatures ~= signature;
+		reportSamePrimitives(signature);
+	}
+
+	extern (D) private static Parameter[] parametersOf(AST.TypeFunction functionType)
+	{
 		import std.string : fromStringz;
 
 		Parameter[] parameters;
 		foreach (parameter; functionType.parameterList.parameters ? (*functionType.parameterList.parameters)[] : null)
-			if (parameter.ident !is null && parameter.type !is null)
-				parameters ~= Parameter(parameter.ident.toString().idup, parameter.type.toChars().fromStringz.idup);
+			if (parameter.type !is null)
+				parameters ~= Parameter(parameter.ident ? parameter.ident.toString().idup : "",
+					parameter.type.toChars().fromStringz.idup);
+		return parameters;
+	}
 
-		auto signature = Signature(function_.ident.toString().idup, nameRange(function_), parameters.sort.array);
-		signatures ~= signature;
-		reportSamePrimitives(signature);
+	extern (D) private static AST.TypeFunction callbackFunctionType(AST.Type type)
+	{
+		auto pointer = type.isTypePointer();
+		if (pointer !is null && pointer.next !is null)
+			return pointer.next.isTypeFunction();
+		auto delegate_ = type.isTypeDelegate();
+		return delegate_ !is null && delegate_.next !is null ? delegate_.next.isTypeFunction() : null;
 	}
 
 	extern (D) private void reportSamePrimitives(Signature signature)
@@ -67,9 +93,9 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	}
 
 	/// Reports the largest group this function shares with others, naming every function that shares it
-	extern (D) private void reportClump(Signature signature)
+	extern (D) private void reportClump(Signature signature, Signature[] candidates)
 	{
-		auto shared_ = signatures
+		auto shared_ = candidates
 			.filter!(other => other.name != signature.name)
 			.map!(other => setIntersection(signature.parameters, other.parameters).array)
 			.filter!(common => common.length >= minClumpSize)
@@ -78,7 +104,7 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 			return;
 
 		auto largest = shared_.maxElement!(common => common.length);
-		auto partners = signatures
+		auto partners = candidates
 			.filter!(other => other.name != signature.name && largest.all!(parameter => other.parameters.canFind(parameter)))
 			.map!(other => other.name).array.sort.uniq.array;
 		addErrorMessage(signature.range, KEY, CLUMP_MESSAGE.format(largest.map!(parameter => parameter.name), partners));
@@ -102,6 +128,11 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 		string name;
 		size_t[2] range;
 		Parameter[] parameters;
+
+		extern (D) string[] typeShape() const
+		{
+			return parameters.map!(parameter => parameter.type.idup).array.sort.array;
+		}
 	}
 }
 
@@ -155,6 +186,15 @@ unittest
 		     ^^^^ [warn]: `move` takes 3 `int` parameters; group the ones that belong together into a value type. +/
 		void label(string text, string font, int size) {}
 		void scale(Vector x, Vector y, Vector z) {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		alias Translator = void function(ref Builder output, Field field, Bson value);
+		alias Visitor = void delegate(Node node, Path path, Scope scope_);
+		void equality(ref Builder output, Field field, Bson value) {}
+		void notEqual(ref Builder output, Field field, Bson value) {}
+		void enter(Node node, Path path, Scope scope_) {}
+		void leave(Node node, Path path, Scope scope_) {}
 	}c, sac);
 
 	sac.parameter_clump_min_size = 2;

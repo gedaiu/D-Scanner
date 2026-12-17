@@ -21,6 +21,10 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	enum minClumpFields = 3;
 	enum minPrivateFunctions = 2;
+	enum serializationHooks = ["toJson", "fromJson", "toBson", "fromBson", "fromString",
+		"toRepresentation", "fromRepresentation"];
+
+	private size_t annotationDepth;
 
 	extern (D) this(string fileName, bool skipTests = false)
 	{
@@ -59,20 +63,24 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		super.visit(templateDeclaration);
 	}
 
-	/// Accessors in a class with base types may implement an inherited contract, so they and their fields are left alone
+	/// Accessors in a class with base types may implement an inherited contract, so they and their fields are left alone.
+	/// A type with a serialization hook owns its representation, and an annotated method is called by reflection.
 	extern (D) private void checkAggregate(AST.AggregateDeclaration aggregate, bool isClass, bool hasBaseTypes)
 	{
 		auto members = collectMembers(aggregate.members);
+		const isSelfSerialized = members.functions.canFind!(member => serializationHooks.canFind(member.symbol.ident.toString()));
 		auto fieldNames = members.fields.map!(field => field.symbol.ident.toString().idup).array;
 		auto publicMethods = members.functions.filter!(method => method.visibility == Visibility.public_)
 			.map!(method => method.symbol.isFuncDeclaration()).filter!(method => method !is null).array;
 		auto contractFields = hasBaseTypes ? publicMethods.map!(method => accessedField(method)).array : null;
 		auto ownFields = members.fields.filter!(field => !contractFields.canFind(field.symbol.ident.toString())).array;
+		auto plainMethods = members.functions.filter!(method => method.visibility == Visibility.public_ && !method.isAnnotated)
+			.map!(method => method.symbol.isFuncDeclaration()).filter!(method => method !is null).array;
 
-		foreach (field; ownFields.filter!(field => field.visibility == Visibility.private_))
+		foreach (field; isSelfSerialized ? null : ownFields.filter!(field => field.visibility == Visibility.private_).array)
 			addErrorMessage(nameRange(field.symbol), KEY, PRIVATE_FIELD_MESSAGE.format(field.symbol.ident.toString()));
 
-		foreach (method; hasBaseTypes ? null : publicMethods)
+		foreach (method; hasBaseTypes || isSelfSerialized ? null : plainMethods)
 			reportAccessor(method, fieldNames);
 
 		const aggregateName = aggregate.ident.toString().idup;
@@ -175,6 +183,14 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		if (auto storageDeclaration = symbol.isStorageClassDeclaration())
 			return collectInto(members, storageDeclaration.decl, visibility, storage | storageDeclaration.stc);
 
+		if (symbol.dsym == DSYM.userAttributeDeclaration)
+		{
+			annotationDepth++;
+			scope (exit)
+				annotationDepth--;
+			return collectInto(members, symbol.isAttribDeclaration().decl, visibility, storage);
+		}
+
 		if (symbol.dsym == DSYM.conditionalDeclaration || symbol.isStaticIfDeclaration())
 			return collectConditional(members, cast(AST.ConditionalDeclaration) cast(void*) symbol, visibility, storage);
 
@@ -185,7 +201,7 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 			return collectField(members, variable, visibility, storage);
 
 		if (auto function_ = symbol.isFuncDeclaration())
-			return collectFunction(members, function_, visibility);
+			return collectFunction(members, function_, visibility, annotationDepth > 0);
 
 		auto templateDeclaration = symbol.isTemplateDeclaration();
 		auto templated = templateDeclaration ? templateDeclaration.onemember : null;
@@ -216,11 +232,11 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		members.fields ~= Member(variable, visibility, isMutable && isPlainData(variable.type));
 	}
 
-	extern (D) private static void collectFunction(ref Members members, AST.FuncDeclaration function_, Visibility visibility)
+	extern (D) private static void collectFunction(ref Members members, AST.FuncDeclaration function_, Visibility visibility, bool isAnnotated)
 	{
 		const isSpecial = function_.ident is null || function_.ident.toString().length > 1 && function_.ident.toString()[0 .. 2] == "__";
 		if (!isSpecial)
-			members.functions ~= Member(function_, visibility);
+			members.functions ~= Member(function_, visibility, false, isAnnotated);
 	}
 
 	/// Basic types, strings, and arrays or maps of them: the values a struct would hold, unlike collaborators
@@ -259,6 +275,7 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		AST.Dsymbol symbol;
 		Visibility visibility;
 		bool isMutableData;
+		bool isAnnotated;
 	}
 
 	private static struct Members
@@ -418,6 +435,45 @@ unittest
 			bool enabled;
 			Crate crate;
 			void check() {}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct LazyTime
+		{
+			private string raw;
+			private long cached;
+			Json toJson() const { return Json(raw); }
+			long toType() const { return cached; }
+		}
+		class StoredFile
+		{
+			private string path;
+			override string toString() const { return path; }
+			static StoredFile fromString(string path) { return null; }
+		}
+		class Middleware
+		{
+			Parameters params;
+			@any void any(Parameters params) { this.params = params; }
+			@replace @safe string current() { return params.value; }
+			string name;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Cache
+		{
+			private string raw; /+
+			               ^^^ [warn]: Field `raw` is private; make it public, or move it with the code that uses it into its own type. +/
+			string value() const { return raw; } /+
+			       ^^^^^ [warn]: `value` only exposes field `raw`; make the field public instead. +/
+		}
+		class Model
+		{
+			string name;
+			@safe string getName() { return name; } /+
+			             ^^^^^^^ [warn]: `getName` only exposes field `name`; make the field public instead. +/
 		}
 	}c, sac);
 

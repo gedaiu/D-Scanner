@@ -103,6 +103,15 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		super.visit(access);
 	}
 
+	/// A method that fills a variable and returns it is building that value, not envying it
+	override void visit(AST.ReturnStatement returnStatement)
+	{
+		auto returned = returnStatement.exp ? returnStatement.exp.isIdentifierExp() : null;
+		if (usage !is null && returned !is null)
+			usage.built ~= returned.ident.toString().idup;
+		super.visit(returnStatement);
+	}
+
 	override void visit(AST.IdentifierExp identifier)
 	{
 		if (usage !is null && fieldScopes[$ - 1].canFind(identifier.ident.toString()))
@@ -122,7 +131,7 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	{
 		foreach (name, count; methodUsage.foreign)
 		{
-			const isEnvious = count >= minAccesses && count > methodUsage.own * ratio;
+			const isEnvious = count >= minAccesses && count > methodUsage.own * ratio && !methodUsage.built.canFind(name);
 			if (isEnvious)
 				addErrorMessage(nameRange(method), KEY,
 					MESSAGE.format(method.ident.toString(), name, count, methodUsage.own, name));
@@ -158,6 +167,7 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		string[string] variables;
 		size_t[string] foreign;
 		size_t own;
+		string[] built;
 	}
 }
 
@@ -207,6 +217,23 @@ unittest
 			{
 				auto order = currentOrder();
 				return order.a + order.b + order.c + order.d + order.e;
+			}
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct RuleTemplate
+		{
+			string path;
+			Rule rpcRule(string name)
+			{
+				Rule rule;
+				rule.name = name;
+				rule.method = "POST";
+				rule.path = path;
+				rule.mime = "application/json";
+				rule.handler = name;
+				return rule;
 			}
 		}
 	}c, sac);

@@ -20,6 +20,7 @@ struct ModuleFunction
 	string name;
 	size_t[2] nameOffsets;
 	string[] calledNames;
+	bool isAggregate;
 }
 
 struct MisplacedCallee
@@ -36,7 +37,8 @@ MisplacedCallee[] misplacedCallees(const ModuleFunction[] functions)
 	foreach (calleeIndex, callee; functions)
 	{
 		const isFirstOverload = functions.countUntil!(function_ => function_.name == callee.name) == calleeIndex;
-		if (!isFirstOverload)
+		const isCalledByAggregate = functions.any!(function_ => function_.isAggregate && function_.calledNames.canFind(callee.name));
+		if (!isFirstOverload || callee.isAggregate || isCalledByAggregate)
 			continue;
 
 		const callerIndex = firstCallerIndex(functions, callee.name);
@@ -292,11 +294,21 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	ModuleFunction[] functions;
 
-	override void visit(AST.StructDeclaration) {}
+	/// A function an aggregate's methods call is shared with that type, so free callers below it do not place it
+	override void visit(AST.StructDeclaration declaration)
+	{
+		collectAggregate(declaration);
+	}
 
-	override void visit(AST.ClassDeclaration) {}
+	override void visit(AST.ClassDeclaration declaration)
+	{
+		collectAggregate(declaration);
+	}
 
-	override void visit(AST.UnionDeclaration) {}
+	override void visit(AST.UnionDeclaration declaration)
+	{
+		collectAggregate(declaration);
+	}
 
 	override void visit(AST.InterfaceDeclaration) {}
 
@@ -304,10 +316,11 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	override void visit(AST.TemplateDeclaration declaration)
 	{
-		const isEponymousFunction = declaration.members.length == 1
-			&& (*declaration.members)[0].isFuncDeclaration() !is null
+		const isEponymous = declaration.members.length == 1
+			&& ((*declaration.members)[0].isFuncDeclaration() !is null
+				|| (*declaration.members)[0].isAggregateDeclaration() !is null)
 			&& (*declaration.members)[0].ident == declaration.ident;
-		if (isEponymousFunction)
+		if (isEponymous)
 			(*declaration.members)[0].accept(this);
 	}
 
@@ -318,6 +331,19 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 		const name = identifierText(func.ident);
 		const start = func.loc.fileOffset;
 		functions ~= ModuleFunction(name, [start, start + name.length], callCollector.calledNames);
+	}
+
+	extern (D) private void collectAggregate(AST.AggregateDeclaration aggregate)
+	{
+		if (aggregate.ident is null)
+			return;
+
+		auto callCollector = new CalledNameCollector!AST;
+		foreach (member; aggregate.members ? (*aggregate.members)[] : null)
+			member.accept(callCollector);
+		const name = identifierText(aggregate.ident);
+		const start = aggregate.loc.fileOffset;
+		functions ~= ModuleFunction(name, [start, start + name.length], callCollector.calledNames, true);
 	}
 }
 
@@ -696,6 +722,41 @@ unittest
 		{
 			helper();
 		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Index
+		{
+			bool ensure() { return keysOf(name) == expected; }
+		}
+
+		string keysOf(string name) { return name; }
+
+		Index[] indexes() { return [Index(keysOf("a"))]; }
+
+		Point make() { return Point(1, 2); }
+
+		struct Point
+		{
+			int x;
+			int y;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		string keysOf(string name) { return name; }
+
+		class Index(T)
+		{
+			bool ensure() { return keysOf(name) == expected; }
+		}
+
+		Index!int[] indexes() { return [new Index!int(keysOf("a"))]; }
+
+		string unshared() { return ""; } /+
+		       ^^^^^^^^ [warn]: Function `unshared` is declared above its first caller `last`; move it below. +/
+
+		void last() { unshared(); }
 	}c, sac);
 
 	assertAnalyzerWarnings(q{

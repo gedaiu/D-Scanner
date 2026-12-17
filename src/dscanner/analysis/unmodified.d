@@ -160,9 +160,23 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 			if (node.e1 is null)
 				return;
 
-			auto identifier = node.e1.isIdentifierExp();
+			auto identifier = indexedBase(node.e1).isIdentifierExp();
 			if (identifier && identifier.ident)
 				markAsUsed(cast(string) identifier.ident.toString());
+		}
+	}
+
+	/// The variable under `value["a"]["b"]`: assigning an element modifies the whole value
+	private static AST.Expression indexedBase(AST.Expression expression)
+	{
+		for (;;)
+		{
+			if (auto array = expression.isArrayExp())
+				expression = array.e1;
+			else if (auto index = expression.isIndexExp())
+				expression = index.e1;
+			else
+				return expression;
 		}
 	}
 
@@ -352,6 +366,24 @@ unittest
 			int i = 1;
 		}
 	}, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		void build()
+		{
+			Json matcher = Json.emptyObject;
+			matcher["operation"] = name;
+			Json nested = Json.emptyObject;
+			nested["a"]["b"] = 1;
+			Json counters = Json.emptyObject;
+			counters["hits"] += 1;
+		}
+		void read()
+		{
+			Json document = load(); /+
+			     ^^^^^^^^ [warn]: Variable document is never modified and could have been declared const or immutable. +/
+			writeln(document["name"]);
+		}
+	}c, sac);
 
 	stderr.writeln("Unittest for UnmodifiedFinder passed.");
 }
