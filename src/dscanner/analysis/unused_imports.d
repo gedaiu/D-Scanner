@@ -26,6 +26,7 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	enum string FIX_NAME = "Remove unused import";
 
 	private ImportedName[] importNames;
+	private SelectiveList[] selectiveLists;
 	private SourceToken[] importTokens;
 	private ImportStatementSpan[] importStatements;
 	private bool isVisibleOutsideModule;
@@ -93,20 +94,47 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start], "", FIX_NAME)]
 				: statementRemoval);
 
+		const isList = imported.aliases.length > 1;
+		if (isList)
+			selectiveLists ~= SelectiveList(null, imported.aliasId ? null : statementRemoval);
+
 		size_t binding = firstBinding;
 		foreach (index, renamed; imported.aliases)
 		{
 			const end = binding + (renamed ? 3 : 1);
-			const isLast = index + 1 == imported.aliases.length;
-			AutoFix[] fixes = imported.aliases.length > 1
-				? [AutoFix.replacement(isLast
-					? [importTokens[binding - 1].start, importTokens[end - 1].end]
-					: [importTokens[binding].start, importTokens[end + 1].start], "", FIX_NAME)]
-				: imported.aliasId
+			if (isList)
+			{
+				selectiveLists[$ - 1].bindings ~= [importTokens[binding].start, importTokens[end - 1].end];
+				importNames ~= ImportedName(importTokens[binding], null, selectiveLists.length - 1, index);
+			}
+			else
+				importNames ~= ImportedName(importTokens[binding], imported.aliasId
 					? [AutoFix.replacement([importTokens[firstBinding - 2].end, importTokens[end - 1].end], "", FIX_NAME)]
-					: statementRemoval;
-			importNames ~= ImportedName(importTokens[binding], fixes);
+					: statementRemoval);
 			binding = end + 1;
+		}
+	}
+
+	/// One removal per run of adjacent unused names in each selective list, so no two fixes overlap.
+	extern (D) private void attachListFixes(const bool[string] usedNames)
+	{
+		import std.algorithm : filter, find, map;
+		import std.array : array;
+
+		foreach (listIndex, list; selectiveLists)
+		{
+			auto names = importNames.filter!(imported => imported.list == listIndex);
+			bool[] isUnused = names.map!(imported => source[imported.name.start .. imported.name.end] !in usedNames).array;
+			foreach (run; unusedRuns(isUnused))
+			{
+				AutoFix[] fixes = run[0] == 0 && run[1] == isUnused.length
+					? list.wholeRemoval
+					: [AutoFix.replacement(run[1] == isUnused.length
+						? [list.bindings[run[0] - 1][1], list.bindings[run[1] - 1][1]]
+						: [list.bindings[run[0]][0], list.bindings[run[1]][0]], "", FIX_NAME)];
+				importNames.find!(imported => imported.list == listIndex && imported.position == run[0])
+					[0].fixes = fixes;
+			}
 		}
 	}
 
@@ -117,7 +145,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		return firstBinding + aliases[].map!(renamed => renamed ? 4 : 2).sum - 1;
 	}
 
-	/// Deletes the statement, with its line when nothing else is on it.
+	/// Deletes the statement, with its line when nothing else is on it. The line break before the
+	/// statement goes, not the one after, so the whitespace cleanup never reaches into the next line.
 	extern (D) private AutoFix[] removalOf(ImportStatementSpan statement)
 	{
 		size_t start = statement.keywordStart;
@@ -129,6 +158,10 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		size_t end = statement.semicolonEnd;
 		while (end < source.length && (source[end] == ' ' || source[end] == '\t'))
 			end++;
+		const isAloneOnLine = end >= source.length || source[end] == '\n' || source[end] == '\r';
+		const lineBreak = start >= 2 && source[start - 2] == '\r' ? 2 : 1;
+		if (isAloneOnLine && start >= lineBreak)
+			return [AutoFix.replacement([start - lineBreak, end], "", FIX_NAME)];
 		if (end < source.length && source[end] == '\n')
 			return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
 		return [AutoFix.replacement([statement.keywordStart, end], "", FIX_NAME)];
@@ -145,6 +178,7 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		importTokens = scan.importTokens;
 		importStatements = scan.importStatements;
 		super.visit(m);
+		attachListFixes(scan.usedNames);
 
 		foreach (imported; importNames)
 		{
@@ -159,6 +193,31 @@ private struct ImportedName
 {
 	SourceToken name;
 	AutoFix[] fixes;
+	ptrdiff_t list = -1;
+	size_t position;
+}
+
+/// The `[start, end)` of each name in a selective import list, and the fix removing the whole import.
+private struct SelectiveList
+{
+	size_t[2][] bindings;
+	AutoFix[] wholeRemoval;
+}
+
+/// The `[first, last)` positions of each run of consecutive `true` values.
+private size_t[2][] unusedRuns(const bool[] isUnused)
+{
+	size_t[2][] runs;
+	foreach (position, unused; isUnused)
+	{
+		if (!unused)
+			continue;
+		if (runs.length && runs[$ - 1][1] == position)
+			runs[$ - 1][1] = position + 1;
+		else
+			runs ~= [position, position + 1];
+	}
+	return runs;
 }
 
 /// An import statement, with its tokens at `importTokens[first .. last]`.
@@ -596,4 +655,70 @@ unittest
 			int x;
 		}
 	}c, unusedImportsConfig());
+}
+
+
+version (unittest)
+{
+	/// Applies every warning's only fix at once, like `dscanner fix --applySingle`
+	private string withSingleFixesApplied(string code)
+	{
+		import dscanner.analysis.autofix : applyReplacements;
+		import dscanner.analysis.config : Check, disabledConfig;
+		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
+		import std.algorithm : filter, map;
+		import std.array : join;
+		import std.file : remove, write;
+
+		auto config = disabledConfig();
+		config.unused_imports_check = Check.enabled;
+		enum fileName = "unused_imports_test.d";
+		write(fileName, code);
+		scope (exit)
+			remove(fileName);
+
+		auto parsed = parseDmdModule(fileName, code);
+		auto changes = analyzeDmd(fileName, parsed, "test", config)[]
+			.filter!(message => message.autofixes.length == 1)
+			.map!(message => message.autofixes[0].expectReplacements)
+			.join;
+		return cast(string) applyReplacements(cast(const(ubyte)[]) code, changes);
+	}
+}
+
+unittest
+{
+	assert(withSingleFixesApplied(q{
+		import std.string : toLower, capitalize;
+		import std.algorithm : map, filter, canFind;
+		import std.conv : to;
+		string f(string s) { return s.toLower; }
+	}c) == q{
+		import std.string : toLower;
+		string f(string s) { return s.toLower; }
+	}c);
+
+	assert(withSingleFixesApplied(q{
+		import std.algorithm : map, filter, canFind;
+		auto f(int[] a) { return a.map!(x => x); }
+	}c) == q{
+		import std.algorithm : map;
+		auto f(int[] a) { return a.map!(x => x); }
+	}c);
+
+	assert(withSingleFixesApplied(q{
+		import std.algorithm : map, filter, canFind;
+		auto f(int[] a) { return a.canFind(1); }
+	}c) == q{
+		import std.algorithm : canFind;
+		auto f(int[] a) { return a.canFind(1); }
+	}c);
+
+	assert(withSingleFixesApplied(q{
+		import std.algorithm : map, filter, sort, canFind;
+		auto f(int[] a) { return a.map!(x => x).canFind(1); }
+	}c) == q{
+		import std.algorithm : map, canFind;
+		auto f(int[] a) { return a.map!(x => x).canFind(1); }
+	}c);
 }

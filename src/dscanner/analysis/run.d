@@ -22,7 +22,7 @@ import std.range;
 import std.stdio;
 import std.typecons : scoped;
 
-import dscanner.analysis.autofix : improveAutoFixWhitespace;
+import dscanner.analysis.autofix : applyReplacements, improveAutoFixWhitespace;
 import dscanner.analysis.config;
 import dscanner.analysis.base;
 import dscanner.analysis.rundmd;
@@ -511,12 +511,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 		}
 		if (changes.length)
 		{
-			changes.sort!"a.range[0] < b.range[0]";
-			improveAutoFixWhitespace(cast(const(char)[]) code, changes);
-			foreach_reverse (change; changes)
-				code = code[0 .. change.range[0]]
-					~ cast(const(ubyte)[])change.newText
-					~ code[change.range[1] .. $];
+			code = applyReplacements(code, changes);
 			writeln("Writing changes to ", fileName);
 			writeFileSafe(fileName, code);
 		}

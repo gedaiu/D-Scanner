@@ -278,6 +278,9 @@ struct StaticAnalysisConfig
 	@INI("Check for exactly one blank line around declarations with a body, and at most one elsewhere")
 	string declaration_spacing_check = Check.disabled;
 
+	@INI("Check for \"should\" in unittest doc comments and trial it/describe names")
+	string test_name_should_check = Check.disabled;
+
 	@INI("Check for if, switch and ?: inside unittests and trial it/describe/describeCredentialsRule calls")
 	string test_conditionals_check = Check.disabled;
 

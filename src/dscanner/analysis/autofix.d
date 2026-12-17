@@ -103,6 +103,19 @@ void listAutofixes(
 	}
 }
 
+/// Applies `changes` to `code` the way `dscanner fix` does: sorted, with whitespace cleaned up around them.
+ubyte[] applyReplacements(const(ubyte)[] code, AutoFix.CodeReplacement[] changes)
+{
+	import std.algorithm : sort;
+
+	changes.sort!"a.range[0] < b.range[0]";
+	improveAutoFixWhitespace(cast(const(char)[]) code, changes);
+	ubyte[] result = code.dup;
+	foreach_reverse (change; changes)
+		result = result[0 .. change.range[0]] ~ cast(const(ubyte)[]) change.newText ~ result[change.range[1] .. $];
+	return result;
+}
+
 void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[] replacements)
 {
 	import std.algorithm : endsWith, startsWith;
