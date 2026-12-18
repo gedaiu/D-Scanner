@@ -173,6 +173,12 @@ struct StaticAnalysisConfig
 	@INI("Check for if statements nested inside other if statements")
 	string nested_if_check = Check.disabled;
 
+	@INI("Check for if/else if chains whose every branch assigns the same target or returns")
+	string else_if_chain_check = Check.disabled;
+
+	@INI("Maximum number of else if branches in a chain that only picks a value")
+	int max_else_if = 1;
+
 	@INI("Check for loops nested inside other loops")
 	string nested_loop_check = Check.disabled;
 
