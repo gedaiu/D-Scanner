@@ -31,6 +31,7 @@ import dscanner.analysis.ifelsesame : IfElseSameCheck;
 import dscanner.analysis.early_return : EarlyReturnCheck;
 import dscanner.analysis.nested_if : NestedIfCheck;
 import dscanner.analysis.else_if_chain : ElseIfChainCheck;
+import dscanner.analysis.statement_spacing : StatementSpacingCheck;
 import dscanner.analysis.nested_loop : NestedLoopCheck;
 import dscanner.analysis.imports_sortedness : ImportSortednessCheck;
 import dscanner.analysis.incorrect_infinite_range : IncorrectInfiniteRangeCheck;
@@ -295,6 +296,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.else_if_chain_check == Check.skipTests && !ut,
 			config.max_else_if
+		);
+
+	if (moduleName.shouldRunDmd!(StatementSpacingCheck!ASTCodegen)(config))
+		visitors ~= new StatementSpacingCheck!ASTCodegen(
+			fileName,
+			config.statement_spacing_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config))

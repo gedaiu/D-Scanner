@@ -35,10 +35,6 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType node)
 		{
-			import dmd.hdrgen : toChars;
-			import std.conv : to;
-			import std.string : indexOf;
-
 			auto oldHasCurlyBraces = hasCurlyBraces;
 			auto oldInCurlyStatement = inCurlyStatement;
 			hasCurlyBraces = false;
@@ -52,18 +48,11 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 			else
 				auto stmtBody = node._body;
 
-			if (!hasCurlyBraces)
+			if (!isBlock(stmtBody))
 			{
 				auto msg = nodeName ~ MESSAGE_POSTFIX;
-				string exprStr = to!string(toChars(stmtBody));
 
-				addErrorMessage(
-					bodyRange(stmtBody), KEY, msg,
-					[
-						AutoFix.insertionAt(stmtBody.loc.fileOffset, "{ ")
-							.concat(AutoFix.insertionAt(stmtBody.loc.fileOffset + indexOf(exprStr, ';'), " }"))
-					]
-				);
+				addErrorMessage(bodyRange(stmtBody), KEY, msg, [braceFix(stmtBody)]);
 			}
 
 			hasCurlyBraces = oldHasCurlyBraces;
@@ -116,6 +105,72 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 		hasCurlyBraces = oldHasCurlyBraces;
 		inCurlyStatement = oldInCurlyStatement;
+	}
+
+	/// True when the statement is a `{ }` block, ignoring braces nested inside it such as lambda bodies
+	extern (D) private static bool isBlock(AST.Statement statement)
+	{
+		return statement.isScopeStatement() !is null || statement.isCompoundStatement() !is null;
+	}
+
+	/// Wraps the statement in braces on their own lines, one indent level deeper than its owner
+	extern (D) private AutoFix braceFix(AST.Statement statement)
+	{
+		import dscanner.analysis.source_range : indentAt, lineEndingOf;
+		import std.ascii : isWhite;
+
+		const start = statement.loc.fileOffset;
+		size_t gapStart = start;
+		while (gapStart > 0 && isWhite(source[gapStart - 1]))
+			gapStart--;
+
+		const indent = indentAt(source, gapStart);
+		const lineEnding = lineEndingOf(source);
+		const opening = (" {" ~ lineEnding ~ indent ~ indentUnit(indent)).idup;
+		const closing = (lineEnding ~ indent ~ "}").idup;
+		return AutoFix.replacement(gapStart, start, opening, "Wrap in braces")
+			.concat(AutoFix.insertionAt(endOf(statement), closing));
+	}
+
+	/// Offset just past the statement, following nested bodies and `else` branches through the AST
+	extern (D) private size_t endOf(AST.Statement statement)
+	{
+		import dscanner.analysis.source_range : balancedEnd, statementEnd;
+
+		if (auto ifStatement = statement.isIfStatement())
+			return endOf(ifStatement.elsebody is null ? ifStatement.ifbody : ifStatement.elsebody);
+		if (auto loop = statement.isForStatement())
+			return endOf(loop._body);
+		if (auto loop = statement.isForeachStatement())
+			return endOf(loop._body);
+		if (auto loop = statement.isForeachRangeStatement())
+			return endOf(loop._body);
+		if (auto loop = statement.isWhileStatement())
+			return endOf(loop._body);
+		if (auto switchStatement = statement.isSwitchStatement())
+			return endOf(switchStatement._body);
+		if (auto tryFinally = statement.isTryFinallyStatement())
+			return endOf(tryFinally.finalbody);
+		if (auto tryCatch = statement.isTryCatchStatement())
+			return endOf((*tryCatch.catches)[$ - 1].handler);
+
+		const start = statement.loc.fileOffset;
+		return isBlock(statement) ? balancedEnd(source, start, start) : statementEnd(source, start);
+	}
+
+	/// One indent level: a tab when the owner line is tab indented, otherwise the file's smallest space indent
+	extern (D) private const(char)[] indentUnit(const(char)[] ownerIndent)
+	{
+		import std.algorithm : filter, map, minElement;
+		import std.string : lineSplitter, stripLeft;
+
+		if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
+			return "\t";
+
+		auto spaceIndents = source.lineSplitter
+			.filter!(line => line.length > 0 && line[0] == ' ' && line.stripLeft.length > 0)
+			.map!(line => line.length - line.stripLeft.length);
+		return spaceIndents.empty ? "\t" : "          "[0 .. spaceIndents.minElement];
 	}
 
 	/// Range of a statement written without braces, up to its `;`.
@@ -255,7 +310,9 @@ unittest
 		}
 	}c, q{
 		void test() {
-			if(true) { return; } // fix:0
+			if(true) {
+				return;
+			} // fix:0
 		}
 	}c, sac);
 
@@ -265,7 +322,9 @@ unittest
 		}
 	}c, q{
 		void test() {
-			foreach(_; 0 .. 10 ) { return; } // fix:0
+			foreach(_; 0 .. 10 ) {
+				return;
+			} // fix:0
 		}
 	}c, sac);
 
@@ -275,7 +334,9 @@ unittest
 		}
 	}c, q{
 		void test() {
-			for(int i = 0; i < 10; ++i) { return; } // fix:0
+			for(int i = 0; i < 10; ++i) {
+				return;
+			} // fix:0
 		}
 	}c, sac);
 
@@ -285,10 +346,55 @@ unittest
 		}
 	}c, q{
 		void test() {
-			do { return; } while(true); // fix:0
+			do {
+				return;
+			} while(true); // fix:0
 		}
 	}c, sac);
 
+	assertAutoFix(q{
+		void test() {
+			if(true)
+				run(() { return; }); // fix:0
+		}
+	}c, q{
+		void test() {
+			if(true) {
+				run(() { return; });
+			} // fix:0
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void test() {
+			foreach (x; xs) if (x > 1) { a(); } // fix:0
+			b();
+		}
+	}c, q{
+		void test() {
+			foreach (x; xs) {
+				if (x > 1) { a(); }
+			} // fix:0
+			b();
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void test() {
+			if (c) if (d) e(); else g(); // fix:0
+		}
+	}c, q{
+		void test() {
+			if (c) {
+				if (d) {
+				e();
+			} else g();
+			} // fix:0
+		}
+	}c, sac);
+
+	assertAutoFix("void test() {\n  if (true) return; // fix:0\n}\n",
+		"void test() {\n  if (true) {\n    return;\n  } // fix:0\n}\n", sac);
 
 	stderr.writeln("Unittest for AutoFix AlwaysCurly passed.");
 }

@@ -1,7 +1,7 @@
 module dscanner.analysis.declaration_spacing;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : balancedEnd, lineStartOf, SourceToken, tokensFrom;
+import dscanner.analysis.source_range : balancedEnd, indentAt, lineEndingOf, SourceToken, tokensFrom;
 import dmd.dsymbol : DSYM;
 import dmd.tokens : TOK;
 
@@ -180,21 +180,10 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		if (isSpacedWell)
 			return;
 
-		const indent = indentOf(next.start);
-		const lineEnding = source.canFind("\r\n") ? "\r\n" : "\n";
+		const indent = indentAt(source, next.start);
+		const lineEnding = lineEndingOf(source);
 		addErrorMessage([next.start, next.end], KEY, MESSAGE,
 			[AutoFix.replacement(gapStart, next.start, (lineEnding ~ lineEnding ~ indent).idup, FIX_NAME)]);
-	}
-
-	/// The whitespace before the first token on the line holding `offset`
-	extern (D) private const(char)[] indentOf(size_t offset)
-	{
-		import std.algorithm.searching : countUntil;
-
-		const lineStart = lineStartOf(source, offset);
-		const line = source[lineStart .. offset];
-		const indentLength = line.countUntil!(character => character != ' ' && character != '\t');
-		return indentLength < 0 ? line : line[0 .. indentLength];
 	}
 }
 

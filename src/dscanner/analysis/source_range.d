@@ -279,6 +279,43 @@ size_t lineStartOf(const(char)[] source, size_t offset)
 	return 0;
 }
 
+/// The whitespace before the first token on the line holding `offset`
+const(char)[] indentAt(const(char)[] source, size_t offset)
+{
+	import std.algorithm.searching : countUntil;
+
+	const lineStart = lineStartOf(source, offset);
+	const line = source[lineStart .. offset];
+	const indentLength = line.countUntil!(character => character != ' ' && character != '\t');
+	return indentLength < 0 ? line : line[0 .. indentLength];
+}
+
+/// The line break the source uses: `\r\n` when it contains one, otherwise `\n`
+string lineEndingOf(const(char)[] source)
+{
+	import std.algorithm.searching : canFind;
+
+	return source.canFind("\r\n") ? "\r\n" : "\n";
+}
+
+/// Offset just past the first `;` after `offset` that is outside any brackets
+size_t statementEnd(const(char)[] source, size_t offset)
+{
+	size_t depth;
+	foreach (token; tokensFrom(source, offset))
+	{
+		if (depth == 0 && token.value == TOK.semicolon)
+			return token.end;
+		if (isOpening(token.value))
+			depth++;
+		if (isClosing(token.value) && depth == 0)
+			return token.start;
+		if (isClosing(token.value))
+			depth--;
+	}
+	return source.length;
+}
+
 private size_t lineBreaksBefore(const(char)[] source, size_t offset)
 {
 	import std.algorithm : count;
