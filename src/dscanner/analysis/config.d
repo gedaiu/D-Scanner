@@ -185,6 +185,9 @@ struct StaticAnalysisConfig
 	@INI("Check for function attributes on their own line after the parameter list")
 	string attribute_line_check = Check.disabled;
 
+	@INI("Check for calls wrapped inside their arguments instead of before their member chain")
+	string call_wrap_check = Check.disabled;
+
 	@INI("Maximum number of else if branches in a chain that only picks a value")
 	int max_else_if = 1;
 
@@ -241,6 +244,9 @@ struct StaticAnalysisConfig
 
 	@INI("Check for bool parameters and bare true or false arguments")
 	string flag_params_check = Check.disabled;
+
+	@INI("Comma separated function names whose bool parameters and arguments are values, not flags, for flag_params_check")
+	string flag_params_ignored_calls = "";
 
 	@INI("Check for assignments to function parameters")
 	string param_mutation_check = Check.disabled;

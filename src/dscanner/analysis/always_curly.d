@@ -116,7 +116,7 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 	/// Wraps the statement in braces on their own lines, one indent level deeper than its owner
 	extern (D) private AutoFix braceFix(AST.Statement statement)
 	{
-		import dscanner.analysis.source_range : indentAt, lineEndingOf;
+		import dscanner.analysis.source_range : indentAt, indentUnit, lineEndingOf;
 		import std.ascii : isWhite;
 
 		const start = statement.loc.fileOffset;
@@ -126,7 +126,7 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 		const indent = indentAt(source, gapStart);
 		const lineEnding = lineEndingOf(source);
-		const opening = (" {" ~ lineEnding ~ indent ~ indentUnit(indent)).idup;
+		const opening = (" {" ~ lineEnding ~ indent ~ indentUnit(source, indent)).idup;
 		const closing = (lineEnding ~ indent ~ "}").idup;
 		return AutoFix.replacement(gapStart, start, opening, "Wrap in braces")
 			.concat(AutoFix.insertionAt(endOf(statement), closing));
@@ -156,21 +156,6 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 		const start = statement.loc.fileOffset;
 		return isBlock(statement) ? balancedEnd(source, start, start) : statementEnd(source, start);
-	}
-
-	/// One indent level: a tab when the owner line is tab indented, otherwise the file's smallest space indent
-	extern (D) private const(char)[] indentUnit(const(char)[] ownerIndent)
-	{
-		import std.algorithm : filter, map, minElement;
-		import std.string : lineSplitter, stripLeft;
-
-		if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
-			return "\t";
-
-		auto spaceIndents = source.lineSplitter
-			.filter!(line => line.length > 0 && line[0] == ' ' && line.stripLeft.length > 0)
-			.map!(line => line.length - line.stripLeft.length);
-		return spaceIndents.empty ? "\t" : "          "[0 .. spaceIndents.minElement];
 	}
 
 	/// Range of a statement written without braces, up to its `;`.

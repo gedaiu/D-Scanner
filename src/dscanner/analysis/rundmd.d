@@ -33,6 +33,7 @@ import dscanner.analysis.nested_if : NestedIfCheck;
 import dscanner.analysis.else_if_chain : ElseIfChainCheck;
 import dscanner.analysis.statement_spacing : StatementSpacingCheck;
 import dscanner.analysis.attribute_line : AttributeLineCheck;
+import dscanner.analysis.call_wrap : CallWrapCheck;
 import dscanner.analysis.nested_loop : NestedLoopCheck;
 import dscanner.analysis.imports_sortedness : ImportSortednessCheck;
 import dscanner.analysis.incorrect_infinite_range : IncorrectInfiniteRangeCheck;
@@ -312,6 +313,13 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			config.max_line_length
 		);
 
+	if (moduleName.shouldRunDmd!(CallWrapCheck!ASTCodegen)(config))
+		visitors ~= new CallWrapCheck!ASTCodegen(
+			fileName,
+			config.call_wrap_check == Check.skipTests && !ut,
+			config.max_line_length
+		);
+
 	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config))
 		visitors ~= new NestedLoopCheck!ASTCodegen(
 			fileName,
@@ -377,7 +385,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config))
 		visitors ~= new FlagParamsCheck!ASTCodegen(
 			fileName,
-			config.flag_params_check == Check.skipTests && !ut
+			config.flag_params_check == Check.skipTests && !ut,
+			config.flag_params_ignored_calls
 		);
 
 	if (moduleName.shouldRunDmd!(ParamMutationCheck!ASTCodegen)(config))

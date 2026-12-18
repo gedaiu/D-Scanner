@@ -290,6 +290,21 @@ const(char)[] indentAt(const(char)[] source, size_t offset)
 	return indentLength < 0 ? line : line[0 .. indentLength];
 }
 
+/// One indent level: a tab when the owner line is tab indented, otherwise the file's smallest space indent
+const(char)[] indentUnit(const(char)[] source, const(char)[] ownerIndent)
+{
+	import std.algorithm : filter, map, minElement;
+	import std.string : lineSplitter, stripLeft;
+
+	if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
+		return "\t";
+
+	auto spaceIndents = source.lineSplitter
+		.filter!(line => line.length > 0 && line[0] == ' ' && line.stripLeft.length > 0)
+		.map!(line => line.length - line.stripLeft.length);
+	return spaceIndents.empty ? "\t" : "          "[0 .. spaceIndents.minElement];
+}
+
 /// The line break the source uses: `\r\n` when it contains one, otherwise `\n`
 string lineEndingOf(const(char)[] source)
 {

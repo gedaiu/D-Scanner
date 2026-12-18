@@ -17,9 +17,16 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	enum string ARGUMENT_MESSAGE = "Bare `%s` argument; use a named enum or a named argument.";
 	enum string PARAMETER_MESSAGE = "Parameter `%s` is a bool flag; split the function or use a named enum.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	private string[] ignoredCalls;
+
+	extern (D) this(string fileName, bool skipTests = false, string ignoredCalls = "")
 	{
+		import std.algorithm : filter, map, splitter;
+		import std.array : array;
+		import std.string : strip;
+
 		super(fileName, skipTests);
+		this.ignoredCalls = ignoredCalls.splitter(',').map!strip.filter!(name => name.length > 0).array;
 	}
 
 	private size_t propertySectionDepth;
@@ -74,8 +81,20 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CallExp call)
 	{
-		checkArguments(call.arguments, call.names);
+		if (!isIgnoredCall(call))
+			checkArguments(call.arguments, call.names);
 		super.visit(call);
+	}
+
+	/// True when the callee is listed in `flag_params_ignored_calls`, matched by its last name
+	extern (D) private bool isIgnoredCall(AST.CallExp call)
+	{
+		import std.algorithm.searching : canFind;
+
+		auto member = call.e1.isDotIdExp();
+		auto identifier = call.e1.isIdentifierExp();
+		auto name = member !is null ? member.ident : identifier !is null ? identifier.ident : null;
+		return name !is null && ignoredCalls.canFind(name.toString());
 	}
 
 	override void visit(AST.NewExp newExp)
@@ -132,7 +151,10 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 		const name = cast(string) func.ident.toString();
 		const isOperatorOverload = name.length > 2 && name[0 .. 2] == "op" && name[2].isUpper;
-		return func.type.isTypeFunction().isProperty || propertySectionDepth > 0 || isOperatorOverload;
+		import std.algorithm.searching : canFind;
+
+		return func.type.isTypeFunction().isProperty || propertySectionDepth > 0 || isOperatorOverload
+			|| ignoredCalls.canFind(name);
 	}
 }
 
@@ -143,6 +165,32 @@ unittest
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.flag_params_check = Check.enabled;
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			isValid.should.equal(true); /+
+			                     ^^^^ [warn]: Bare `true` argument; use a named enum or a named argument. +/
+		}
+	}c, sac);
+
+	StaticAnalysisConfig ignoring = sac;
+	ignoring.flag_params_ignored_calls = "equal, Json";
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			isValid.should.equal(true);
+			auto value = Json(false);
+			run(true); /+
+			    ^^^^ [warn]: Bare `true` argument; use a named enum or a named argument. +/
+		}
+
+		struct Query
+		{
+			Query equal(bool value) { return this; }
+		}
+	}c, ignoring);
 
 	assertAnalyzerWarnings(q{
 		void run(bool verbose) {} /+
