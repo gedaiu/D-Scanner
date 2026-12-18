@@ -179,6 +179,9 @@ struct StaticAnalysisConfig
 	@INI("Check that control statements are separated from the surrounding statements by a blank line")
 	string statement_spacing_check = Check.disabled;
 
+	@INI("Check for function attributes on their own line after the parameter list")
+	string attribute_line_check = Check.disabled;
+
 	@INI("Maximum number of else if branches in a chain that only picks a value")
 	int max_else_if = 1;
 
