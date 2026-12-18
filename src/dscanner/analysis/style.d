@@ -24,11 +24,12 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 	private enum varFunNameRegex = `^([\p{Ll}_][_\w\d]*|[\p{Lu}\d_]+)$`;
 	private enum aggregateNameRegex = `^\p{Lu}[\w\d]*$`;
-	private enum moduleNameRegex = `^[\p{Ll}_\d]+$`;
+	private const Regex!char moduleNameRegex;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, bool skipTests = false, string moduleNamePattern = `^[\p{Ll}_\d]+$`)
 	{
 		super(fileName, skipTests);
+		moduleNameRegex = regex(moduleNamePattern);
 	}
 
 	override void visit(AST.Module moduleNode)
@@ -184,6 +185,23 @@ unittest
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.style_check = Check.enabled;
+
+	assertAnalyzerWarningsDMD(q{
+		module getItem; /+
+		       ^^^^^^^ [warn]: Module/package name 'getItem' does not match style guidelines. +/
+	}c, sac);
+
+	StaticAnalysisConfig camelCase = sac;
+	camelCase.module_name_regex = `^[\p{Ll}_][\w\d]*$`;
+
+	assertAnalyzerWarningsDMD(q{
+		module crate.getItem;
+	}c, camelCase);
+
+	assertAnalyzerWarningsDMD(q{
+		module crate.TimedCache; /+
+		             ^^^^^^^^^^ [warn]: Module/package name 'TimedCache' does not match style guidelines. +/
+	}c, camelCase);
 
 	assertAnalyzerWarningsDMD(q{
 		module AMODULE; /+

@@ -559,7 +559,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 	if (moduleName.shouldRunDmd!(StyleChecker!ASTCodegen)(config))
 		visitors ~= new StyleChecker!ASTCodegen(
 			fileName,
-			config.style_check == Check.skipTests && !ut
+			config.style_check == Check.skipTests && !ut,
+			config.module_name_regex
 		);
 
 	if (moduleName.shouldRunDmd!(AutoFunctionChecker!ASTCodegen)(config))

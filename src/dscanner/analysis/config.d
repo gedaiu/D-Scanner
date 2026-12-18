@@ -59,6 +59,9 @@ struct StaticAnalysisConfig
 	@INI("Check variable, class, struct, interface, union, and function names against the Phobos style guide")
 	string style_check = Check.enabled;
 
+	@INI("Regular expression that every module and package name must match for style_check")
+	string module_name_regex = `^[\p{Ll}_\d]+$`;
+
 	@INI("Check for array literals that cause unnecessary allocation")
 	string enum_array_literal_check = Check.enabled;
 

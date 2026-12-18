@@ -32,9 +32,19 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		super.visit(funcDecl);
 	}
 
+	override void visit(AST.TemplateDeclaration templateDecl)
+	{
+		if (templateDecl.members is null)
+			return;
+
+		foreach (member; *templateDecl.members)
+			member.accept(this);
+	}
+
 	extern (D) private void checkAttributes(size_t nameStart)
 	{
 		import dscanner.analysis.source_range : tokenAt;
+		import dmd.tokens : TOK;
 		import std.algorithm.searching : all;
 		import std.ascii : isWhite;
 
@@ -42,11 +52,13 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		const parametersEnd = parameterListEnd(nameEnd);
 		const first = tokenAt(source, parametersEnd);
 		const gap = source[parametersEnd .. first.start];
-		const isOnOwnLine = parametersEnd != nameEnd && gap.all!isWhite && hasLineBreak(gap);
+		const hasAttributes = first.value != TOK.leftCurly;
+		const isOnOwnLine = parametersEnd != nameEnd && hasAttributes && gap.all!isWhite && hasLineBreak(gap);
 		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength)
 			return;
 
-		addErrorMessage([first.start, first.end], KEY, MESSAGE,
+		const firstEnd = first.value == TOK.at ? tokenAt(source, first.end).end : first.end;
+		addErrorMessage([first.start, firstEnd], KEY, MESSAGE,
 			[AutoFix.replacement(parametersEnd, first.start, " ", FIX_NAME)]);
 	}
 
