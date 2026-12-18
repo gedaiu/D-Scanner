@@ -8,8 +8,8 @@ import dmd.tokens : TOK;
 /**
  * Checks the blank lines between declarations in module, aggregate and template scopes.
  * A declaration with a body (function, unittest, aggregate, template, enum) needs exactly one
- * blank line before and after it; other declarations may be grouped, but never with more than
- * one blank line between them.
+ * blank line before and after it, and so does a declaration with its own doc comment (not `ditto`);
+ * other declarations may be grouped, but never with more than one blank line between them.
  */
 extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 {
@@ -51,7 +51,7 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 				continue;
 			}
 
-			flattened ~= Member(symbol.loc.fileOffset, endOf(symbol), hasBody(symbol));
+			flattened ~= Member(symbol.loc.fileOffset, endOf(symbol), hasBody(symbol), hasOwnDocComment(symbol));
 			if (auto aggregate = symbol.isAggregateDeclaration())
 				checkScope(aggregate.members);
 			if (auto templateDeclaration = symbol.isTemplateDeclaration())
@@ -64,7 +64,7 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		if (attribute.decl is null)
 		{
 			const start = attribute.loc.fileOffset;
-			flattened ~= Member(start, statementEnd(start), false);
+			flattened ~= Member(start, statementEnd(start), false, false);
 			return;
 		}
 
@@ -109,6 +109,14 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		if (auto enumDeclaration = symbol.isEnumDeclaration())
 			return enumDeclaration.members !is null;
 		return symbol.isTemplateDeclaration() !is null;
+	}
+
+	extern (D) private static bool hasOwnDocComment(AST.Dsymbol symbol)
+	{
+		import std.string : fromStringz, strip, toLower;
+
+		auto comment = symbol.comment();
+		return comment !is null && comment.fromStringz.strip.toLower != "ditto";
 	}
 
 	/// End of the declaration starting at `start`: its first top-level `;`.
@@ -167,7 +175,7 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 		const gap = source[gapStart .. next.start];
 		const blankLines = cast(long) gap.count('\n') - 1;
-		const needsOneBlankLine = previous.hasBody || current.hasBody;
+		const needsOneBlankLine = previous.hasBody || current.hasBody || current.isDocumented;
 		const isSpacedWell = needsOneBlankLine ? blankLines == 1 : blankLines <= 1;
 		if (isSpacedWell)
 			return;
@@ -195,6 +203,7 @@ private struct Member
 	size_t start;
 	size_t end;
 	bool hasBody;
+	bool isDocumented;
 }
 
 private bool isOpening(TOK value)
@@ -282,9 +291,34 @@ unittest
 	}c, sac);
 
 	assertAnalyzerWarnings(q{
+		struct Change
+		{
+			/// The item before the change
+			int before;
+
+			/// The item after the change
+			int after;
+			/// ditto
+			int afterCopy;
+			int undocumented;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
 		void a() {}
 		void b() {} /+
 		^^^^ [warn]: Separate this declaration from the previous one with exactly one blank line. +/
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Change
+		{
+			/// The item before the change
+			int before;
+			/** The item after the change */ /+
+			^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Separate this declaration from the previous one with exactly one blank line. +/
+			int after;
+		}
 	}c, sac);
 
 	assertAnalyzerWarnings(q{
@@ -351,6 +385,19 @@ unittest
 		void a() {}
 
 		void b() {} // fix
+	}c, sac);
+
+	assertAutoFix(q{
+		/// The item before the change
+		int before;
+		/** The item after the change */ // fix
+		int after;
+	}c, q{
+		/// The item before the change
+		int before;
+
+		/** The item after the change */ // fix
+		int after;
 	}c, sac);
 
 	assertAutoFix(q{

@@ -8,6 +8,8 @@ module dscanner.analysis.undocumented;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : tokenAt;
 import dmd.astenums : STC;
+import dmd.id : Id;
+import dmd.location : Loc;
 import std.format : format;
 import std.regex : ctRegex, matchAll;
 
@@ -76,7 +78,7 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		if (ctorDecl.comment() !is null)
 			return;
 
-		addErrorMessage([ctorDecl.loc.fileOffset, tokenAt(source, ctorDecl.loc.fileOffset).end], KEY, DEFAULT_MSG);
+		addErrorMessage(keywordRange(ctorDecl.loc), KEY, DEFAULT_MSG);
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
@@ -84,11 +86,22 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		if (templateDecl.comment() !is null || templateDecl.ident is null)
 			return;
 
-		if (!templateDecl.isDeprecated())
+		if (templateDecl.isDeprecated())
+			return;
+
+		if (templateDecl.ident == Id.ctor)
 		{
-			string templateName = cast(string) templateDecl.ident.toString();
-			addErrorMessage(nameRange(templateDecl), KEY, MSG.format(templateName));
+			addErrorMessage(keywordRange(templateDecl.loc), KEY, DEFAULT_MSG);
+			return;
 		}
+
+		string templateName = cast(string) templateDecl.ident.toString();
+		addErrorMessage(nameRange(templateDecl), KEY, MSG.format(templateName));
+	}
+
+	private extern (D) size_t[2] keywordRange(Loc loc)
+	{
+		return [loc.fileOffset, tokenAt(source, loc.fileOffset).end];
 	}
 
 	mixin VisitDeclaration!(AST.ClassDeclaration);
@@ -197,6 +210,15 @@ unittest
 		private:
 			int a;
 			int b;
+		}
+	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		///
+		class C
+		{
+			this(T)(T value) {} /+
+			^^^^ [warn]: Public declaration is undocumented. +/
 		}
 	}c, sac);
 
