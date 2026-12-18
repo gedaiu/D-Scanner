@@ -71,16 +71,23 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 			argument.accept(this);
 	}
 
+	/// A chain broken one step per line reads as a pipeline, so each line is measured on its own
 	extern (D) private void checkChain(AST.DotIdExp chain, int calledLinks)
 	{
-		int dots;
+		import std.algorithm.searching : maxElement;
+
+		int[] lineLinks = [0];
+		foreach (startsLine; linksStartingLine(chain))
+		{
+			if (startsLine)
+				lineLinks ~= 0;
+			lineLinks[$ - 1]++;
+		}
+
 		string[] identifiers;
 		AST.Expression root = chain;
 		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
-		{
-			dots++;
 			identifiers = root.isDotIdExp().ident.toString().idup ~ identifiers;
-		}
 		if (auto rootIdentifier = root.isIdentifierExp())
 			identifiers = rootIdentifier.ident.toString().idup ~ identifiers;
 		// dmd parses a parenthesized `(a.b)` receiver as a type
@@ -89,15 +96,36 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 			string[] typeIdentifiers = [rootType.ident.toString().idup];
 			foreach (member; rootType.idents[])
 				typeIdentifiers ~= member.toString().idup;
-			dots += cast(int) rootType.idents.length;
+			lineLinks[0] += cast(int) rootType.idents.length;
 			identifiers = typeIdentifiers ~ identifiers;
 		}
 
 		const startsWithReceiver = root.isThisExp() !is null || root.isSuperExp() !is null;
-		const links = max(0, dots - calledLinks - (startsWithReceiver ? 1 : 0) - cast(int) importedPrefixLength(importedModules, identifiers));
+		lineLinks[0] -= (startsWithReceiver ? 1 : 0) + cast(int) importedPrefixLength(importedModules, identifiers);
+		lineLinks[$ - 1] -= calledLinks;
+		const links = max(0, lineLinks.maxElement);
 		if (links > maxLinks)
 			addErrorMessage(chainExtent(chain), KEY, format!MESSAGE(links, maxLinks));
 		root.accept(this);
+	}
+
+	/// Whether the dot of each link, from the root outwards, is the first token on its line
+	extern (D) private bool[] linksStartingLine(AST.DotIdExp chain)
+	{
+		AST.Expression[] links;
+		AST.Expression root = chain;
+		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+			links ~= root;
+
+		bool[] startsLine;
+		size_t end = receiverExtent(root)[1];
+		foreach_reverse (link; links)
+		{
+			const dot = findToken(source, end, TOK.dot).start;
+			startsLine ~= isFirstOnLine(source, dot);
+			end = tokenAfter(source, dot).end;
+		}
+		return startsLine;
 	}
 
 	/// Extent of `chain`, found by one walk from its root instead of a recursive walk per link
@@ -153,6 +181,16 @@ extern (C++) private class ScopeImportCollector(AST) : ImportedModuleCollector!A
 	}
 }
 
+/// Whether only spaces and tabs come between the start of the line and `offset`
+private bool isFirstOnLine(const(char)[] source, size_t offset)
+{
+	import std.algorithm.searching : all;
+	import std.string : lastIndexOf;
+
+	const lineStart = source[0 .. offset].lastIndexOf('\n') + 1;
+	return source[lineStart .. offset].all!(character => character == ' ' || character == '\t' || character == '\r');
+}
+
 /// Number of leading identifiers of the longest imported module path that starts `identifiers`
 private size_t importedPrefixLength(const string[][] importedModules, const string[] identifiers)
 {
@@ -193,6 +231,28 @@ unittest
 		void test()
 		{
 			this.a.b.c;
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			query.exec.array.length.should.equal(0); /+
+			^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 4 links; the maximum is 2. +/
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			query
+				.exec
+				.array
+				.length
+				.should.equal(0);
+			items.map!(item => item.name)
+				.filter!(name => name.length)
+				.array;
 		}
 	}c, sac);
 

@@ -14,6 +14,7 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 
 	private string[] vagueNames;
 	private string[] vagueTypeSuffixes;
+	private size_t annotationDepth;
 
 	extern (D) this(string fileName, bool skipTests = false, string vagueNames = "", string vagueTypeSuffixes = "")
 	{
@@ -64,9 +65,19 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 			addErrorMessage(nameRange(aggregate), KEY, TYPE_SUFFIX_MESSAGE.format(name, suffix.front));
 	}
 
+	override void visit(AST.UserAttributeDeclaration userAttribute)
+	{
+		annotationDepth++;
+		scope (exit)
+			annotationDepth--;
+		super.visit(userAttribute);
+	}
+
+	/// Annotated fields are usually serialized, so their name is part of the wire format
 	override void visit(AST.VarDeclaration variable)
 	{
-		reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
+		if (annotationDepth == 0)
+			reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
 		super.visit(variable);
 	}
 
@@ -222,6 +233,24 @@ unittest
 		int TEMP;
 		int Foo;
 		void setInfoText(int fooBar, int _x) {}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Response
+		{
+			@optional Json data;
+			@name("info") string info;
+			@describe("payload") { Json obj; }
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		struct Response
+		{
+			@optional Json payload;
+			Json data; /+
+			     ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
+		}
 	}c, sac);
 
 	assertAnalyzerWarnings(q{
