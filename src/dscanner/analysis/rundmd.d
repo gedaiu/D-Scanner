@@ -340,7 +340,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		visitors ~= new MemberChainCheck!ASTCodegen(
 			fileName,
 			config.member_chain_check == Check.skipTests && !ut,
-			config.max_member_chain
+			config.max_member_chain,
+			config.member_chain_value_steps
 		);
 
 	if (moduleName.shouldRunDmd!(VagueNamesCheck!ASTCodegen)(config))

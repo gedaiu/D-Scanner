@@ -314,6 +314,17 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	override void visit(AST.UnitTestDeclaration) {}
 
+	// `version (unittest)` code is test code, like a unittest block
+	override void visit(AST.ConditionalDeclaration declaration)
+	{
+		auto version_ = declaration.condition ? declaration.condition.isVersionCondition() : null;
+		const isTestOnly = version_ !is null && version_.ident !is null && version_.ident.toString() == "unittest";
+		if (!isTestOnly)
+			return super.visit(declaration);
+		foreach (member; declaration.elsedecl ? (*declaration.elsedecl)[] : null)
+			member.accept(this);
+	}
+
 	override void visit(AST.TemplateDeclaration declaration)
 	{
 		const isEponymous = declaration.members.length == 1
@@ -886,6 +897,23 @@ unittest
 				helper();
 			}
 			check();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void render() {}
+
+		unittest
+		{
+			renderedForTest();
+		}
+
+		version (unittest)
+		{
+			void renderedForTest()
+			{
+				render();
+			}
 		}
 	}c, sac);
 

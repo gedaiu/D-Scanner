@@ -16,14 +16,22 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 
 	enum string KEY = "dscanner.style.member_chain";
 	enum string MESSAGE = "Member chain has %s links; the maximum is %s.";
+	enum string ARGUMENT_MESSAGE = "Member chain broken across lines inside call arguments; extract a named local.";
 
 	immutable int maxLinks;
+	private string[] valueSteps;
 	private string[][] importedModules;
+	private int argumentDepth;
 
-	extern (D) this(string fileName, bool skipTests = false, int maxLinks = 2)
+	extern (D) this(string fileName, bool skipTests = false, int maxLinks = 2, string valueSteps = "")
 	{
+		import std.algorithm.iteration : filter, map, splitter;
+		import std.array : array;
+		import std.string : strip;
+
 		super(fileName, skipTests);
 		this.maxLinks = maxLinks;
+		this.valueSteps = valueSteps.splitter(',').map!strip.filter!"a.length".array;
 	}
 
 	override void visit(AST.Module mod)
@@ -36,7 +44,10 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
+		const outerArgumentDepth = argumentDepth;
+		argumentDepth = 0;
 		withScopeImports(func.fbody, () => super.visitFuncBody(func));
+		argumentDepth = outerArgumentDepth;
 	}
 
 	override void visit(AST.ScopeStatement block)
@@ -64,25 +75,40 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	{
 		auto callee = call.e1.isDotIdExp();
 		if (callee is null)
-			return super.visit(call);
+		{
+			call.e1.accept(this);
+			return visitArguments(call);
+		}
 
 		checkChain(callee, 1);
+		visitArguments(call);
+	}
+
+	extern (D) private void visitArguments(AST.CallExp call)
+	{
+		argumentDepth++;
 		foreach (argument; call.arguments ? (*call.arguments)[] : null)
 			argument.accept(this);
+		argumentDepth--;
 	}
 
 	/// A chain broken one step per line reads as a pipeline, so each line is measured on its own
 	extern (D) private void checkChain(AST.DotIdExp chain, int calledLinks)
 	{
-		import std.algorithm.searching : maxElement;
+		import std.algorithm.searching : any, canFind, maxElement;
 
+		const startsLine = linksStartingLine(chain);
+		const names = linkNames(chain);
 		int[] lineLinks = [0];
-		foreach (startsLine; linksStartingLine(chain))
+		foreach (index, name; names)
 		{
-			if (startsLine)
+			if (startsLine[index])
 				lineLinks ~= 0;
-			lineLinks[$ - 1]++;
+			if (!valueSteps.canFind(name))
+				lineLinks[$ - 1]++;
 		}
+		if (valueSteps.canFind(names[$ - 1]))
+			calledLinks = 0;
 
 		string[] identifiers;
 		AST.Expression root = chain;
@@ -106,7 +132,18 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		const links = max(0, lineLinks.maxElement);
 		if (links > maxLinks)
 			addErrorMessage(chainExtent(chain), KEY, format!MESSAGE(links, maxLinks));
+		if (argumentDepth > 0 && names.length > 1 && startsLine.any)
+			addErrorMessage(receiverExtent(root), KEY, ARGUMENT_MESSAGE);
 		root.accept(this);
+	}
+
+	/// Names of the links of `chain`, from the root outwards
+	extern (D) private static string[] linkNames(AST.DotIdExp chain)
+	{
+		string[] names;
+		for (AST.Expression link = chain; link.isDotIdExp() !is null; link = link.isDotIdExp().e1)
+			names = link.isDotIdExp().ident.toString().idup ~ names;
+		return names;
 	}
 
 	/// Whether the dot of each link, from the root outwards, is the first token on its line
@@ -241,6 +278,31 @@ unittest
 			^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 4 links; the maximum is 2. +/
 		}
 	}c, sac);
+
+	sac.member_chain_value_steps = "exec,array,front,length,empty";
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto storedItem = operationContext.query.exec.front;
+			query.exec.array.length.should.equal(0);
+			auto first = operationContext.query.exec.front();
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
+		void test()
+		{
+			auto value = Lazy!Type(operationContext /+
+			                       ^^^^^^^^^^^^^^^^ [warn]: Member chain broken across lines inside call arguments; extract a named local. +/
+				.query
+				.items, resolver);
+			expect(response.should.equal(`{"a": 1}`
+				.parseJsonString));
+		}
+	}c, sac);
+
+	sac.member_chain_value_steps = "";
 
 	assertAnalyzerWarnings(q{
 		void test()

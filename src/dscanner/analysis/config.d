@@ -212,6 +212,9 @@ struct StaticAnalysisConfig
 	@INI("Maximum number of dots in a member access chain")
 	int max_member_chain = 2;
 
+	@INI("Comma-separated member names that act on the value, such as exec,array,front, and are not counted as links")
+	string member_chain_value_steps = "";
+
 	@INI("Check for vague names such as data, temp or obj")
 	string vague_names_check = Check.disabled;
 
