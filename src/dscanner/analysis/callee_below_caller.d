@@ -314,6 +314,9 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	override void visit(AST.UnitTestDeclaration) {}
 
+	// the functions declared inside a lambda are local ones, which must stay above their callers
+	override void visit(AST.FuncLiteralDeclaration) {}
+
 	// `version (unittest)` code is test code, like a unittest block
 	override void visit(AST.ConditionalDeclaration declaration)
 	{
@@ -452,6 +455,18 @@ unittest
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.callee_below_caller_check = Check.enabled;
+
+	// local functions must be declared before use, also inside a module level lambda
+	assertAnalyzerWarnings(q{
+		alias suite = Spec!({
+			void linkTo(string id) {}
+
+			void linkToArticle(string id)
+			{
+				linkTo(id);
+			}
+		});
+	}c, sac);
 
 	assertAnalyzerWarnings(q{
 		void helper() {} /+

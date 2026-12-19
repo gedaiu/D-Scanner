@@ -31,21 +31,42 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 		if (!vd.type && vd._init.kind == InitKind.array && vd.storage_class & STC.manifest)
 		{
 			auto fileOffset = vd.loc.fileOffset - 5;
+			size_t[2] range = [vd._init.loc.fileOffset, balancedEnd(source, vd._init.loc.fileOffset, vd._init.loc.fileOffset)];
+			AutoFix[] fixes;
 
-			addErrorMessage(
-				[vd._init.loc.fileOffset, balancedEnd(source, vd._init.loc.fileOffset, vd._init.loc.fileOffset)], KEY, message,
-				[AutoFix.replacement(fileOffset, fileOffset + 4, "static immutable", "Replace enum with static immutable")]
-			);
+			if (isStaticallyInitializable(vd._init.isArrayInitializer))
+				fixes = [AutoFix.replacement(fileOffset, fileOffset + 4, "static immutable", "Replace enum with static immutable")];
+
+			addErrorMessage(range, KEY, message, fixes);
 		}
 
 		super.visit(vd);
+	}
+
+	/// An associative literal or an element built by a call can not always be evaluated at
+	/// compile time, which a module level `static immutable` requires
+	extern (D) static bool isStaticallyInitializable(AST.ArrayInitializer initializer)
+	{
+		import dmd.tokens : EXP;
+		import std.algorithm : all;
+
+		if (initializer is null)
+			return false;
+
+		const hasKeys = !initializer.index[].all!(key => key is null);
+		const hasCalls = !initializer.value[].all!((element) {
+			auto expression = element.isExpInitializer;
+			return expression is null || expression.exp.op != EXP.call;
+		});
+
+		return !hasKeys && !hasCalls;
 	}
 }
 
 unittest
 {
 	import dscanner.analysis.config : Check, disabledConfig, StaticAnalysisConfig;
-	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, assertAutoFix;
+	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, assertAutoFix, withSingleFixesApplied;
 	import std.stdio : stderr;
 
 	StaticAnalysisConfig sac = disabledConfig();
@@ -61,6 +82,21 @@ unittest
 	}c, q{
 		static immutable x = [1, 2, 3]; // fix
 	}c, sac);
+
+	assertAnalyzerWarningsDMD(q{
+		enum defaults = ["run": 0, "dirty": 1]; /+
+		                ^^^^^^^^^^^^^^^^^^^^^^ [warn]: This enum may lead to unnecessary allocation at run-time. Use 'static immutable defaults = [ ...' instead. +/
+	}c, sac);
+
+	enum associativeLiteral = q{
+		enum defaults = ["run": 0, "dirty": 1];
+	};
+	assert(withSingleFixesApplied(associativeLiteral, sac) == associativeLiteral);
+
+	enum constructedElements = q{
+		enum values = [Value(0), Value(1)];
+	};
+	assert(withSingleFixesApplied(constructedElements, sac) == constructedElements);
 
 	stderr.writeln("Unittest for EnumArrayLiteralCheck passed.");
 }

@@ -132,6 +132,41 @@ private void setupDmd()
 	global.path.push(ImportPathInfo(druntimeDirPath.ptr));
 	global.errors = 0;
 	initDMD();
+	setupIdentifierTables();
+}
+
+/// The checks that lex a file again share `global.compileEnv`, whose identifier tables only the
+/// dmd driver fills in; without them the first non ASCII identifier calls a null lookup
+private void setupIdentifierTables()
+{
+	import dmd.common.charactertables : IdentifierCharLookup, IdentifierTable;
+	import dmd.globals : global;
+
+	global.compileEnv.cCharLookupTable = IdentifierCharLookup.forTable(IdentifierTable.LR);
+	global.compileEnv.dCharLookupTable = IdentifierCharLookup.forTable(IdentifierTable.LR);
+}
+
+/// a check that lexes the file again reads non ASCII identifiers once a module is parsed
+unittest
+{
+	import dmd.globals : global;
+	import dscanner.analysis.config : Check, disabledConfig, StaticAnalysisConfig;
+	import std.file : remove, write;
+
+	global.compileEnv.cCharLookupTable = typeof(global.compileEnv.cCharLookupTable).init;
+	global.compileEnv.dCharLookupTable = typeof(global.compileEnv.dCharLookupTable).init;
+
+	enum fileName = "unicode_identifier_test.d";
+	enum code = "int \u00e9t\u00e9 = 1;\nint été = 2;\n";
+	write(fileName, code);
+	scope (exit)
+		remove(fileName);
+
+	StaticAnalysisConfig config = disabledConfig();
+	config.long_line_check = Check.enabled;
+
+	auto parsed = parseDmdModule(fileName, code);
+	assert(analyzeDmd(fileName, parsed, "unicode_identifier_test", config)[].empty);
 }
 
 MessageSet analyzeDmd(string fileName, ASTCodegen.Module m, const char[] moduleName, const StaticAnalysisConfig config,
