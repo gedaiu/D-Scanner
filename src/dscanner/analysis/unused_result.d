@@ -21,7 +21,7 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unused_result";
 
-	private enum KEY = "dscanner.performance.enum_array_literal";
+	private enum KEY = "dscanner.suspicious.unused_result";
 	private enum string MSG = "Function return value is discarded";
 
 	private bool[string] nonVoidFuncs;

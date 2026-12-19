@@ -357,7 +357,6 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		lastSeenFun.active = false;
 	}
 
-	private enum KEY = "dscanner.performance.enum_array_literal";
 	int nestedFunc;
 	int withinTemplate;
 	Visibility.Kind blockVisibility = Visibility.Kind.public_;
