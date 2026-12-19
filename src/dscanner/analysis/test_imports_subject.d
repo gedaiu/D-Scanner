@@ -81,8 +81,12 @@ private bool subjectExists(string fileName, const string[] moduleName, const(str
 		roots ~= moduleRoot(testDirectory, moduleName.length - 1);
 
 	const subjectPath = buildPath(subject);
+	const testFile = fileName.absolutePath;
+	// a top level `tests/auth.d` names `auth`, which resolves back to the test file itself
+	const isSubjectFile = (string path) => path != testFile && path.exists;
 	return roots.canFind!(root => ["", "source", "src"].canFind!(layout =>
-		buildPath(root, layout, subjectPath ~ ".d").exists || buildPath(root, layout, subjectPath, "package.d").exists));
+		isSubjectFile(buildPath(root, layout, subjectPath ~ ".d"))
+		|| isSubjectFile(buildPath(root, layout, subjectPath, "package.d"))));
 }
 
 private string moduleRoot(string directory, size_t packageDepth)
@@ -144,6 +148,11 @@ unittest
 	assertAnalyzerWarningsDMDAt("tests/crate/http/package_.d", q{
 		module tests.crate.http.package_;
 	}c, enabledConfig(), false, ["src/crate/http/other.d": "module crate.http.other;"]);
+
+	assertAnalyzerWarningsDMDAt("tests/auth.d", q{
+		module tests.auth;
+		import app.auth;
+	}c, enabledConfig(), false, ["source/app/auth.d": "module app.auth;"]);
 
 	assertAnalyzerWarningsDMDAt("tests/crate/http.d", q{
 		module tests.crate.http; /+

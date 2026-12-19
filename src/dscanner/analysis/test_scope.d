@@ -40,6 +40,16 @@ mixin template TestScope(AST)
 		testDepth--;
 	}
 
+	/// A named function declared inside a test is a helper, like a mock, not a test branch
+	override void visit(AST.FuncDeclaration func)
+	{
+		const isHelper = func.isFuncLiteralDeclaration() is null && func.isUnitTestDeclaration() is null;
+		const outerDepth = testDepth;
+		testDepth = isHelper ? 0 : testDepth;
+		super.visit(func);
+		testDepth = outerDepth;
+	}
+
 	override void visit(AST.CallExp call)
 	{
 		import dscanner.analysis.test_scope : testCallNames;

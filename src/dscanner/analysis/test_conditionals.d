@@ -114,6 +114,19 @@ unittest
 	}c, sac);
 
 	assertAnalyzerWarnings(q{
+		void suite()
+		{
+			describe("a suite", {
+				int mockGetter(int id)
+				{
+					if (id) {}
+					return id ? 1 : 2;
+				}
+			});
+		}
+	}c, sac);
+
+	assertAnalyzerWarnings(q{
 		void suite(bool flag)
 		{
 			it(flag ? "pass" : "pending");
