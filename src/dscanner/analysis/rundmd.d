@@ -70,6 +70,7 @@ import dscanner.analysis.declare_near_use : DeclareNearUseCheck;
 import dscanner.analysis.param_mutation : ParamMutationCheck;
 import dscanner.analysis.callee_below_caller : CalleeBelowCallerCheck;
 import dscanner.analysis.flag_params : FlagParamsCheck;
+import dscanner.analysis.explicit_return_type : ExplicitReturnTypeCheck;
 import dscanner.analysis.negative_names : NegativeNamesCheck;
 import dscanner.analysis.member_chain : MemberChainCheck;
 import dscanner.analysis.vague_names : VagueNamesCheck;
@@ -380,6 +381,12 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.negative_names_check == Check.skipTests && !ut,
 			config.negative_names_allowed
+		);
+
+	if (moduleName.shouldRunDmd!(ExplicitReturnTypeCheck!ASTCodegen)(config))
+		visitors ~= new ExplicitReturnTypeCheck!ASTCodegen(
+			fileName,
+			config.explicit_return_type_check == Check.skipTests && !ut
 		);
 
 	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config))

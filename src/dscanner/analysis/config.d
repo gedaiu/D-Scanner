@@ -242,6 +242,9 @@ struct StaticAnalysisConfig
 	@INI("Comma-separated names the negative_names check accepts")
 	string negative_names_allowed = "";
 
+	@INI("Check for auto return types on functions whose return type can be named")
+	string explicit_return_type_check = Check.disabled;
+
 	@INI("Check for bool parameters and bare true or false arguments")
 	string flag_params_check = Check.disabled;
 
