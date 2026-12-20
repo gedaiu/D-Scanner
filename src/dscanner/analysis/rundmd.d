@@ -376,7 +376,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 	if (moduleName.shouldRunDmd!(NonFinalClassCheck!ASTCodegen)(config))
 		visitors ~= new NonFinalClassCheck!ASTCodegen(
 			fileName,
-			config.non_final_class_check == Check.skipTests && !ut
+			config.non_final_class_check == Check.skipTests && !ut,
+			config.non_final_class_extensible
 		);
 
 	if (moduleName.shouldRunDmd!(MissingNogcCheck!ASTCodegen)(config))

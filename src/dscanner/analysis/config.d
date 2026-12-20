@@ -200,6 +200,9 @@ struct StaticAnalysisConfig
 	@INI("Check for classes that are neither final nor abstract and are not extended in their module")
 	string non_final_class_check = Check.disabled;
 
+	@INI("Comma separated class names that are meant to be extended, for non_final_class_check")
+	string non_final_class_extensible = "";
+
 	@INI("Check for functions not marked @nogc, skipping those whose attributes are inferred")
 	string missing_nogc_check = Check.disabled;
 

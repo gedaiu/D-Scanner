@@ -22,9 +22,15 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 	private Candidate[] candidates;
 	private string[] extendedClasses;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, bool skipTests = false, string extensibleClasses = "")
 	{
+		import std.algorithm.iteration : filter, map, splitter;
+		import std.array : array;
+		import std.string : strip;
+
 		super(fileName, skipTests);
+		extendedClasses = extensibleClasses.splitter(',').map!(name => name.strip.idup)
+			.filter!(name => name.length > 0).array;
 	}
 
 	override void visit(AST.Module module_)
@@ -99,6 +105,7 @@ unittest
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.non_final_class_check = Check.enabled;
+	sac.non_final_class_extensible = "Extensible, Unused";
 
 	assertAnalyzerWarnings(q{
 		class Open {} /+
@@ -114,6 +121,8 @@ unittest
 
 		class Generic(T) {} /+
 		      ^^^^^^^ [warn]: Class `Generic` is not final, so its methods are virtual and cannot be inlined; mark it `final`, or `abstract` if it is meant to be extended. +/
+
+		class Extensible {}
 
 		final class Outer
 		{
