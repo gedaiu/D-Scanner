@@ -41,6 +41,9 @@ void enabled2SkipTests(ref StaticAnalysisConfig config)
 }
 
 /// Returns a config with all the checks disabled.
+/// Range functions reported by raw_loop_check when the configuration does not list its own
+enum RAW_LOOP_FUNCTIONS = "map,filter,each,reduce,fold,any,all,count,countUntil,canFind,find,until,minElement,maxElement,sum";
+
 StaticAnalysisConfig disabledConfig()
 {
 	StaticAnalysisConfig config;
@@ -187,6 +190,24 @@ struct StaticAnalysisConfig
 
 	@INI("Check for calls wrapped inside their arguments instead of before their member chain")
 	string call_wrap_check = Check.disabled;
+
+	@INI("Check for `~=` inside loops on arrays without an earlier `reserve` call")
+	string append_in_loop_check = Check.disabled;
+
+	@INI("Check for `foreach` over `.array`, which copies a range only to iterate it")
+	string array_iteration_check = Check.disabled;
+
+	@INI("Check for classes that are neither final nor abstract and are not extended in their module")
+	string non_final_class_check = Check.disabled;
+
+	@INI("Check for functions not marked @nogc, skipping those whose attributes are inferred")
+	string missing_nogc_check = Check.disabled;
+
+	@INI("Check for range algorithms called with a lambda that a plain loop can replace")
+	string raw_loop_check = Check.disabled;
+
+	@INI("Comma separated range functions reported by raw_loop_check")
+	string raw_loop_functions = RAW_LOOP_FUNCTIONS;
 
 	@INI("Maximum number of else if branches in a chain that only picks a value")
 	int max_else_if = 1;

@@ -34,6 +34,11 @@ import dscanner.analysis.else_if_chain : ElseIfChainCheck;
 import dscanner.analysis.statement_spacing : StatementSpacingCheck;
 import dscanner.analysis.attribute_line : AttributeLineCheck;
 import dscanner.analysis.call_wrap : CallWrapCheck;
+import dscanner.analysis.append_in_loop : AppendInLoopCheck;
+import dscanner.analysis.array_iteration : ArrayIterationCheck;
+import dscanner.analysis.non_final_class : NonFinalClassCheck;
+import dscanner.analysis.missing_nogc : MissingNogcCheck;
+import dscanner.analysis.raw_loop : RawLoopCheck;
 import dscanner.analysis.nested_loop : NestedLoopCheck;
 import dscanner.analysis.imports_sortedness : ImportSortednessCheck;
 import dscanner.analysis.incorrect_infinite_range : IncorrectInfiniteRangeCheck;
@@ -354,6 +359,37 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 			fileName,
 			config.call_wrap_check == Check.skipTests && !ut,
 			config.max_line_length
+		);
+
+	if (moduleName.shouldRunDmd!(AppendInLoopCheck!ASTCodegen)(config))
+		visitors ~= new AppendInLoopCheck!ASTCodegen(
+			fileName,
+			config.append_in_loop_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(ArrayIterationCheck!ASTCodegen)(config))
+		visitors ~= new ArrayIterationCheck!ASTCodegen(
+			fileName,
+			config.array_iteration_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(NonFinalClassCheck!ASTCodegen)(config))
+		visitors ~= new NonFinalClassCheck!ASTCodegen(
+			fileName,
+			config.non_final_class_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(MissingNogcCheck!ASTCodegen)(config))
+		visitors ~= new MissingNogcCheck!ASTCodegen(
+			fileName,
+			config.missing_nogc_check == Check.skipTests && !ut
+		);
+
+	if (moduleName.shouldRunDmd!(RawLoopCheck!ASTCodegen)(config))
+		visitors ~= new RawLoopCheck!ASTCodegen(
+			fileName,
+			config.raw_loop_check == Check.skipTests && !ut,
+			config.raw_loop_functions
 		);
 
 	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config))
