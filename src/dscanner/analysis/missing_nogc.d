@@ -6,6 +6,7 @@ import dmd.astenums : STC;
 /**
  * Checks for functions that are not marked `@nogc`. Templates, nested functions, lambdas and
  * functions with an inferred return type are skipped, because the compiler infers their attributes.
+ * Functions inside `version (unittest)` are test helpers and are skipped too.
  */
 extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
 {
@@ -29,6 +30,22 @@ extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
 		nogcDepth += isNogc;
 		super.visit(section);
 		nogcDepth -= isNogc;
+	}
+
+	override void visit(AST.ConditionalDeclaration conditional)
+	{
+		auto version_ = conditional.condition is null ? null : conditional.condition.isVersionCondition();
+		const isTestOnly = version_ !is null && version_.ident !is null && version_.ident.toString() == "unittest";
+
+		if (!isTestOnly)
+		{
+			super.visit(conditional);
+			return;
+		}
+
+		if (conditional.elsedecl !is null)
+			foreach (declaration; *conditional.elsedecl)
+				declaration.accept(this);
 	}
 
 	override void visit(AST.TemplateDeclaration template_)
@@ -101,5 +118,23 @@ unittest
 		}
 
 		unittest {}
+
+		version (unittest)
+		{
+			int testHelper() { return 1; }
+		}
+		else
+		{
+			int releaseOnly() { return 1; } /+
+			    ^^^^^^^^^^^ [warn]: Function `releaseOnly` is not `@nogc`; mark it so the compiler rejects hidden allocations. +/
+		}
+
+		version (unittest) int inlineTestHelper() { return 1; }
+
+		version (Posix)
+		{
+			int platform() { return 1; } /+
+			    ^^^^^^^^ [warn]: Function `platform` is not `@nogc`; mark it so the compiler rejects hidden allocations. +/
+		}
 	}c, sac);
 }
