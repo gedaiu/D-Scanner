@@ -81,3 +81,26 @@ echo "lint" >> "myargs.rst"
 echo "it/singleissue.d" >> "myargs.rst"
 diff it/singleissue_github.txt <(../bin/dscanner "@myargs.rst")
 rm "myargs.rst"
+
+# check that `dscanner` and `dscanner lint` need a dscanner.ini in the current folder or a parent
+section "Test lint fails without dscanner.ini"
+PROJECT_DIR="$(mktemp -d)"
+mkdir -p "$PROJECT_DIR/project/source/nested" "$PROJECT_DIR/project/.hidden"
+cp it/singleissue.d "$PROJECT_DIR/project/source/nested/singleissue.d"
+cp it/singleissue.d "$PROJECT_DIR/project/.hidden/singleissue.d"
+DSCANNER="$DSCANNER_DIR/bin/dscanner"
+for COMMAND in "" "lint"; do
+	if (cd "$PROJECT_DIR/project/source" && "$DSCANNER" $COMMAND 2> "$PROJECT_DIR/error.txt"); then
+		echo "dscanner $COMMAND succeeded without a dscanner.ini"
+		false
+	fi
+	grep -F "No dscanner.ini found in $PROJECT_DIR/project/source or any of its parent folders." "$PROJECT_DIR/error.txt"
+done
+
+# check that bare `dscanner` lints every subfolder of the current folder with the dscanner.ini of a parent
+section "Test bare dscanner lints the current folder"
+cp dscanner.ini "$PROJECT_DIR/project/dscanner.ini"
+EXPECTED="::warning file=./nested/singleissue.d,line=1,endLine=1,col=5,endColumn=20,title=Warning (style_check)::Variable name 'NonMatchingName' does not match style guidelines."
+diff <(echo "$EXPECTED") <(cd "$PROJECT_DIR/project/source" && "$DSCANNER" -f github)
+grep -F "nested/singleissue.d(1:5)" <(cd "$PROJECT_DIR/project/source" && "$DSCANNER")
+rm -r "$PROJECT_DIR"

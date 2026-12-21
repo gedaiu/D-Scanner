@@ -179,6 +179,8 @@ else
 		return 0;
 	}
 
+	bool needsProjectConfig;
+
 	if (args.length > 1)
 	{
 		switch (args[1])
@@ -186,6 +188,7 @@ else
 		case "lint":
 			args = args[0] ~ args[2 .. $];
 			styleCheck = true;
+			needsProjectConfig = true;
 			if (!errorFormat.length)
 				errorFormat = "pretty";
 			break;
@@ -198,6 +201,40 @@ else
 		default:
 			break;
 		}
+	}
+
+	if (reportFormat.length || reportFile.length)
+		report = true;
+
+	immutable optionCount = count!"a"([sloc, highlight, ctags, tokenCount,
+			syntaxCheck, ast, imports, outline, tokenDump, styleCheck,
+			defaultConfig, report, autofix, resolveMessage.length,
+			symbolName !is null, etags, etagsAll, recursiveImports,
+	]);
+	if (optionCount > 1)
+	{
+		stderr.writeln("Too many options specified");
+		return 1;
+	}
+
+	if (optionCount < 1 && args.length > 1)
+	{
+		printHelp(args[0]);
+		return 1;
+	}
+
+	if (optionCount < 1)
+	{
+		styleCheck = true;
+		needsProjectConfig = true;
+		if (!errorFormat.length)
+			errorFormat = "pretty";
+	}
+
+	if (needsProjectConfig && configLocation is null && tryFindConfigurationLocation() is null)
+	{
+		stderr.writefln("No %s found in %s or any of its parent folders.", CONFIG_FILE_NAME, getcwd());
+		return 1;
 	}
 
 	auto expandedArgs = () {
@@ -235,25 +272,6 @@ else
 
 	if (absImportPaths.length)
 		moduleCache.addImportPaths(absImportPaths);
-
-	if (reportFormat.length || reportFile.length)
-		report = true;
-
-	immutable optionCount = count!"a"([sloc, highlight, ctags, tokenCount,
-			syntaxCheck, ast, imports, outline, tokenDump, styleCheck,
-			defaultConfig, report, autofix, resolveMessage.length,
-			symbolName !is null, etags, etagsAll, recursiveImports,
-	]);
-	if (optionCount > 1)
-	{
-		stderr.writeln("Too many options specified");
-		return 1;
-	}
-	else if (optionCount < 1)
-	{
-		printHelp(args[0]);
-		return 1;
-	}
 
 	// --report implies --styleCheck
 	if (report)
@@ -421,6 +439,10 @@ void printHelp(string programName)
 {
 	stdout.writefln(`
     Usage: %1$s <options>
+
+Lint every D file under the current folder, using the dscanner.ini from the
+current folder or one of its parents:
+    %1$s
 
 Human-readable output:
     %1$s lint <options> <files...>

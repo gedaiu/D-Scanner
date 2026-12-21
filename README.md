@@ -57,13 +57,29 @@ void main(string[] args)
 
 ## Linting
 
-Use
+Run
+
+```sh
+dscanner
+```
+
+inside a project to view a human readable list of issues for every `.d` and
+`.di` file in the current folder and all of its subfolders. Hidden folders such
+as `.dub` and `.git` are skipped.
+
+The checks come from the `dscanner.ini` file in the current folder or the
+nearest parent folder that has one, so the command works from any subfolder of
+a project. If no `dscanner.ini` is found, D-Scanner prints an error and exits
+with status 1.
+
+To lint only some files or folders, pass them to the `lint` command:
 
 ```sh
 dscanner lint source/
 ```
 
-to view a human readable list of issues.
+`dscanner lint` without paths behaves like `dscanner`. Use `--config` to point
+at a configuration file somewhere else.
 
 Diagnostic types can be enabled/disabled using a configuration file, check out
 the `--config` argument / `dscanner.ini` file for more info. Tip: some IDEs that
@@ -365,11 +381,15 @@ outline of the file's declarations to stdout.
 
 ### Configuration
 
-If a `dscanner.ini` file is locate in the working directory or any of it's
+If a `dscanner.ini` file is located in the working directory or any of its
 parents, it overrides any other configuration files.
 
-As final location, D-Scanner uses the configuration file given in
-`$HOME/.config/dscanner/dscanner.ini`. Run `--defaultConfig` to regenerate it.
+`dscanner` and `dscanner lint` require such a file, or the `--config` option,
+and fail when there is none.
+
+The other commands, such as `--styleCheck` and `--report`, fall back to the
+configuration file given in `$HOME/.config/dscanner/dscanner.ini`. Run
+`--defaultConfig` to regenerate it.
 
 The `--config` option allows one to use a custom configuration file path.
 
