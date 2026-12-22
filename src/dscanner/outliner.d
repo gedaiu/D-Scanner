@@ -46,16 +46,17 @@ class Outliner : ASTVisitor
 	{
 		printIndentation();
 
-		if (enumMem.type !is null)
+		output.write("enum ");
+
+		if (auto memberType = enumMem.type)
 		{
 			auto app = appender!(char[])();
-			auto f = new Formatter!(typeof(app))(app);
-			f.format(enumMem.type);
-			output.writeln("enum ", app.data, " ", enumMem.name.text, " : ", enumMem.name.line);
+			auto formatter = new Formatter!(typeof(app))(app);
+			formatter.format(memberType);
+			output.write(app.data, " ");
 		}
-		else
-			output.writeln("enum ", enumMem.name.text, " : ", enumMem.name.line);
 
+		output.writeln(enumMem.name.text, " : ", enumMem.name.line);
 		finish();
 	}
 
@@ -70,31 +71,34 @@ class Outliner : ASTVisitor
 	{
 		printIndentation();
 
-		if (functionDec.hasAuto)
-		{
-			output.write("auto ");
-		}
-
-		if (functionDec.hasRef)
-		{
-			output.write("ref ");
-		}
+		writeFunctionModifiers(functionDec);
 
 		auto app = appender!(char[])();
 		auto f = new Formatter!(typeof(app))(app);
 
-		if (functionDec.returnType !is null)
+		if (auto returnType = functionDec.returnType)
 		{
-			f.format(functionDec.returnType);
+			f.format(returnType);
 		}
 
-		app.put(" ");
-		app.put(functionDec.name.text);
+		const name = functionDec.name;
+		app.put(" " ~ name.text);
 		f.format(functionDec.parameters);
-		app.put(" : ");
-		app.put(to!string(functionDec.name.line));
-		output.writeln(app.data);
+		output.writeln(app.data, " : ", name.line);
 		finish();
+	}
+
+	private void writeFunctionModifiers(const FunctionDeclaration declaration)
+	{
+		if (declaration.hasAuto)
+		{
+			output.write("auto ");
+		}
+
+		if (declaration.hasRef)
+		{
+			output.write("ref ");
+		}
 	}
 
 	override void visit(const InterfaceDeclaration interfaceDec)

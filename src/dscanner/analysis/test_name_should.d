@@ -224,6 +224,10 @@ unittest
 	assert(shouldRewrite("It should return 5").replacement == "Returns");
 	assert(shouldRewrite("It should return 5").shouldStart == 3);
 	assert(shouldRewrite("Should match").replacement == "Matches");
+}
+
+unittest
+{
 	assert(shouldRewrite("should not throw").replacement == "does not throw");
 	assert(shouldRewrite("shouldn't throw").replacement == "does not throw");
 	assert(shouldRewrite("should be empty").replacement == "is");
@@ -232,6 +236,10 @@ unittest
 	assert(shouldRewrite("should not be able to log in").replacement == "cannot");
 	assert(shouldRewrite("should have a name").replacement == "has");
 	assert(shouldRewrite("should correctly return").replacement == "correctly returns");
+}
+
+unittest
+{
 	assert(shouldRewrite("should apply").replacement == "applies");
 	assert(shouldRewrite("should obey").replacement == "obeys");
 	assert(shouldRewrite("should fetch").replacement == "fetches");

@@ -1,5 +1,6 @@
 module dscanner.analysis.duplicate_code;
 
+import std.exception : enforce;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : balancedEnd, endsLineBreak, tokenAfter, tokenAt;
 import dmd.tokens : TOK;
@@ -95,6 +96,26 @@ struct FingerprintBuilder
 		ulong hash;
 		size_t nodeStart, start, lastOffset, namesBegin, literalsBegin, childCount, container;
 		Child[] children;
+
+		Fingerprint fingerprint(ref const FingerprintBuilder builder) const
+		{
+			return Fingerprint(mix(hash, childCount), builder.nodeCounter - nodeStart, nodeStart, [start, start],
+				[namesBegin, builder.names.length], [literalsBegin, builder.literals.length], container);
+		}
+
+		void addChild(Child child)
+		{
+			import std.algorithm : max;
+
+			hash = mix(hash, child.fingerprint.hash);
+			childCount++;
+			lastOffset = max(lastOffset, child.lastOffset);
+
+			if (role == Role.statementList)
+			{
+				children ~= child;
+			}
+		}
 	}
 
 	private Frame[] frames;
@@ -137,17 +158,14 @@ struct FingerprintBuilder
 		auto frame = frames[$ - 1];
 		frames.length--;
 
-		frame.hash = mix(frame.hash, frame.childCount);
-		const nodeCount = nodeCounter - frame.nodeStart;
-		auto finished = Fingerprint(frame.hash, nodeCount, frame.nodeStart, [frame.start, frame.start],
-			[frame.namesBegin, names.length], [frame.literalsBegin, literals.length], frame.container);
+		auto finished = frame.fingerprint(this);
 
 		if (frame.role == Role.statementList)
 		{
 			addWindows(frame.children, frame.nodeStart);
 		}
 
-		if (frame.role != Role.expression && frame.start != size_t.max && nodeCount >= minNodes)
+		if (frame.role != Role.expression && frame.start != size_t.max && finished.nodeCount >= minNodes)
 		{
 			finished.offsets[1] = statementEnd(frame.start, frame.lastOffset, frame.role != Role.expressionBody);
 			fingerprints ~= finished;
@@ -158,19 +176,7 @@ struct FingerprintBuilder
 			return;
 		}
 
-		auto parent = &frames[$ - 1];
-		parent.hash = mix(parent.hash, finished.hash);
-		parent.childCount++;
-
-		if (frame.lastOffset > parent.lastOffset)
-		{
-			parent.lastOffset = frame.lastOffset;
-		}
-
-		if (parent.role == Role.statementList)
-		{
-			parent.children ~= Child(finished, frame.start, frame.lastOffset);
-		}
+		frames[$ - 1].addChild(Child(finished, frame.start, frame.lastOffset));
 	}
 
 	private void addWindows(Child[] statements, size_t container)
@@ -1100,10 +1106,8 @@ version (unittest)
 
 		const actual = warnedTexts(code, minCloneNodes, ignoreLiterals);
 
-		if (actual != expected)
-		{
-			throw new AssertError("expected " ~ expected.to!string ~ " but got " ~ actual.to!string, file, line);
-		}
+		enforce(actual == expected,
+			new AssertError("expected " ~ expected.to!string ~ " but got " ~ actual.to!string, file, line));
 	}
 }
 

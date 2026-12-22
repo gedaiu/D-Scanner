@@ -308,7 +308,9 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static void collectFunction(ref Members members, AST.FuncDeclaration function_, Visibility visibility, bool isAnnotated)
 	{
-		const isSpecial = function_.ident is null || function_.ident.toString().length > 1 && function_.ident.toString()[0 .. 2] == "__";
+		import std.algorithm : startsWith;
+
+		const isSpecial = function_.ident is null || function_.ident.toString().startsWith("__");
 
 		if (!isSpecial)
 		{

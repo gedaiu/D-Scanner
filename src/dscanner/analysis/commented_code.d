@@ -1,5 +1,6 @@
 module dscanner.analysis.commented_code;
 
+import std.exception : enforce;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents;
 import dmd.tokens : TOK;
@@ -220,11 +221,9 @@ version (unittest)
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd(fileName, parsed, "test", config)[].map!(message => message.startLine).array;
 
-		if (warnedLines != expectedLines)
-		{
-			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
-				file, line);
-		}
+		enforce(warnedLines == expectedLines,
+			new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
+				file, line));
 	}
 }
 

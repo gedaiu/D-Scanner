@@ -5,6 +5,7 @@
 
 module dscanner.analysis.helpers;
 
+import std.exception : enforce;
 import core.exception : AssertError;
 import std.file : exists, remove;
 import std.path : dirName;
@@ -129,21 +130,17 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 				auto i = fixComment[2][1 .. $].to!int;
 				assert(i >= 0, "can't use negative autofix indices");
 
-				if (i >= rawWarning.autofixes.length)
-				{
-					throw new AssertError("autofix index out of range, diagnostic only has %s autofixes (%s)."
-						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"),file, rawLine + line);
-				}
+				enforce(i < rawWarning.autofixes.length,
+					new AssertError("autofix index out of range, diagnostic only has %s autofixes (%s)."
+						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line));
 
 				toApply ~= tuple(rawWarning, i);
 			}
 			else
 			{
-				if (rawWarning.autofixes.length != 1)
-				{
-					throw new AssertError("diagnostic has %s autofixes (%s), but expected exactly one."
-						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line);
-				}
+				enforce(rawWarning.autofixes.length == 1,
+					new AssertError("diagnostic has %s autofixes (%s), but expected exactly one."
+						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line));
 
 				toApply ~= tuple(rawWarning, 0);
 			}
@@ -152,11 +149,9 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 
 	foreach (i, codeLine; codeLines)
 	{
-		if (!applyLines.canFind(i) && codeLine.canFind("// fix"))
-		{
-			throw new AssertError("Missing expected warning for autofix on line %s".format(i + line), file, i + line);
+		enforce(applyLines.canFind(i) || !codeLine.canFind("// fix"),
+			new AssertError("Missing expected warning for autofix on line %s".format(i + line), file, i + line));
 	}
-		}
 
 	AutoFix.CodeReplacement[] replacements;
 
@@ -261,10 +256,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	if (analysedFileName.length)
 	{
-		if (buildNormalizedPath(analysedFileName).startsWith(".."))
-		{
-			throw new AssertError("Analysed path must stay inside the scratch directory: " ~ analysedFileName, file, line);
-		}
+		enforce(!buildNormalizedPath(analysedFileName).startsWith(".."),
+			new AssertError("Analysed path must stay inside the scratch directory: " ~ analysedFileName, file, line));
 
 		mkdirRecurse(dirName(analysedFileName));
 		write(analysedFileName, code);
@@ -272,10 +265,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	foreach (companionName, companionCode; companionFiles)
 	{
-		if (buildNormalizedPath(companionName).startsWith("..") || companionName.isAbsolute)
-		{
-			throw new AssertError("Companion path must stay inside the scratch directory: " ~ companionName, file, line);
-		}
+		enforce(!buildNormalizedPath(companionName).startsWith("..") && !companionName.isAbsolute,
+			new AssertError("Companion path must stay inside the scratch directory: " ~ companionName, file, line));
 
 		mkdirRecurse(dirName(companionName));
 		write(companionName, companionCode);
@@ -283,10 +274,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	auto dmdModule = parseDmdModule(file, code);
 
-	if (global.errors > 0)
-	{
-		throw new AssertError("Failed to parse DMD module", file);
-	}
+	enforce(global.errors == 0,
+		new AssertError("Failed to parse DMD module", file));
 
 	if (semantic)
 	{
@@ -531,22 +520,23 @@ unittest
 {
 	import dscanner.analysis.config : Check, disabledConfig;
 	import std.exception : assertThrown;
-	import std.file : exists, remove, tempDir;
+	import std.file : exists, mkdir, rmdirRecurse, tempDir;
+	import std.conv : to;
+	import std.process : thisProcessID;
 	import std.path : buildPath;
-	import std.uuid : randomUUID;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.vague_names_check = Check.enabled;
 	sac.vague_names = "data";
 
-	immutable escapedPath = buildPath(tempDir, "dscanner-escape-" ~ randomUUID().toString() ~ ".d");
+	const directory = "dscanner-escape-" ~ thisProcessID.to!string;
+	const root = buildPath(tempDir, directory);
+	mkdir(root);
 	scope (exit)
-		if (exists(escapedPath))
-		{
-			remove(escapedPath);
-		}
+		rmdirRecurse(root);
 
-	assertThrown!AssertError(assertAnalyzerWarningsDMDAt("../" ~ escapedPath[tempDir.length + 1 .. $],
+	const escapedPath = buildPath(root, "escape.d");
+	assertThrown!AssertError(assertAnalyzerWarningsDMDAt(buildPath("..", directory, "escape.d"),
 		"module escape; int count;", sac));
 	assert(!exists(escapedPath));
 }

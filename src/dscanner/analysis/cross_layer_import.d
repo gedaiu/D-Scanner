@@ -13,7 +13,7 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 	mixin AnalyzerInfo!"cross_layer_import_check";
 
 	enum string KEY = "dscanner.style.cross_layer_import";
-	enum string NOT_ALLOWED_MESSAGE = "`%s` may not import `%s`. Its layers.json entry allows: %s.";
+	enum string FORBIDDEN_IMPORT_MESSAGE = "`%s` may not import `%s`. Its layers.json entry allows: %s.";
 	enum string UNLISTED_MESSAGE = "`%s` has no entry in layers.json, so it may import nothing. Give it one, or move the code into a module that has one.";
 
 	private Layers layers;
@@ -111,7 +111,7 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 			return null;
 		}
 
-		return NOT_ALLOWED_MESSAGE.format(moduleScope.layer, target, allowed.length ? allowed.join(", ") : "nothing");
+		return FORBIDDEN_IMPORT_MESSAGE.format(moduleScope.layer, target, allowed.length ? allowed.join(", ") : "nothing");
 	}
 }
 

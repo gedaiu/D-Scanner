@@ -18,8 +18,6 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 	mixin AnalyzerInfo!"imports_sortedness";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	// alias visit = BaseAnalyzerDmd!AST.visit;
-
 	///
 	extern(D) this(string fileName)
 	{

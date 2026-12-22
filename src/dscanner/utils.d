@@ -14,30 +14,28 @@ import dmd.astcodegen;
 
 unittest
 {
-	ubyte[] data = [0xEF, 0xBB, 0xBF, 'h', 'i', '!'];
-	data.processBOM("unittest data");
-	assert(data[] == cast(ubyte[]) "hi!");
+	ubyte[] encoded = [0xEF, 0xBB, 0xBF, 'h', 'i', '!'];
+	encoded.processBOM("unittest data");
+	assert(encoded[] == cast(ubyte[]) "hi!");
 }
 
 unittest
 {
-	import std.exception : assertThrown, assertNotThrown;
+	import std.algorithm : all, filter;
 	import std.encoding : bomTable;
+	import std.exception : collectException;
 	import std.traits : EnumMembers;
 
-	foreach(m ; EnumMembers!BOM)
+	static bool accepted(BOM encoding)
 	{
-		auto sc = bomTable[m].sequence.dup;
-
-		if (m != BOM.none && m != BOM.utf8)
-		{
-			assertThrown!(EncodingException)(processBOM(sc, ""));
-		}
-		else
-		{
-			assertNotThrown!(EncodingException)(processBOM(sc, ""));
-		}
+		auto bytes = bomTable[encoding].sequence.dup;
+		return collectException!EncodingException(processBOM(bytes, "")) is null;
 	}
+
+	assert(accepted(BOM.none));
+	assert(accepted(BOM.utf8));
+	assert([EnumMembers!BOM].filter!(bom => bom != BOM.none && bom != BOM.utf8)
+		.all!(bom => !accepted(bom)));
 }
 
 ubyte[] readFile(string fileName)
@@ -92,9 +90,9 @@ ubyte[] readStdin()
 		sourceCode.put(b);
 	}
 
-	auto data = sourceCode.data;
-	data.processBOM("stdin");
-	return data;
+	auto bytes = sourceCode.data;
+	bytes.processBOM("stdin");
+	return bytes;
 }
 
 void writeFileSafe(string filename, scope const(ubyte)[] content)
@@ -117,17 +115,12 @@ string[] expandArgs(string[] args)
 	import std.algorithm.searching : endsWith, canFind;
 	import std.path : dirSeparator;
 
-	// isFile can throw if it's a broken symlink.
-	bool isFileSafe(T)(T a)
+	import std.exception : ifThrown;
+
+	// Broken symlinks have no file type.
+	bool isFileSafe(string path)
 	{
-		try
-		{
-			return isFile(a);
-		}
-		catch (FileException)
-		{
-			return false;
-		}
+		return isFile(path).ifThrown!FileException(errorHandler: false);
 	}
 
 	string[] rVal;
@@ -156,26 +149,6 @@ string[] expandArgs(string[] args)
 	}
 
 	return rVal;
-}
-
-package string absoluteNormalizedPath(in string path)
-{
-	import std.path: absolutePath, buildNormalizedPath;
-
-	return path.absolutePath().buildNormalizedPath();
-}
-
-private bool areSamePath(in string path1, in string path2)
-in(path1.isValidPath && path2.isValidPath)
-{
-	return path1.absoluteNormalizedPath() == path2.absoluteNormalizedPath();
-}
-
-unittest
-{
-	assert(areSamePath("/abc/efg", "/abc/efg"));
-	assert(areSamePath("/abc/../abc/efg", "/abc/efg"));
-	assert(!areSamePath("/abc/../abc/../efg", "/abc/efg"));
 }
 
 package bool isSubpathOf(in string potentialSubPath, in string base)
@@ -207,6 +180,26 @@ unittest
 	assert("/abc/efg/hij/../kel".isSubpathOf(base));
 	assert(!"/abc/kel".isSubpathOf(base));
 	assert(!"/abc/efg/../kel".isSubpathOf(base));
+}
+
+private bool areSamePath(in string path1, in string path2)
+in(path1.isValidPath && path2.isValidPath)
+{
+	return path1.absoluteNormalizedPath() == path2.absoluteNormalizedPath();
+}
+
+unittest
+{
+	assert(areSamePath("/abc/efg", "/abc/efg"));
+	assert(areSamePath("/abc/../abc/efg", "/abc/efg"));
+	assert(!areSamePath("/abc/../abc/../efg", "/abc/efg"));
+}
+
+package string absoluteNormalizedPath(in string path)
+{
+	import std.path: absolutePath, buildNormalizedPath;
+
+	return path.absolutePath().buildNormalizedPath();
 }
 
 /**
@@ -312,32 +305,25 @@ if (is(M == class))
 /// General usage
 @safe unittest
 {
-	class LongLineOfIdent3{int foo; void setFoo(int v) @safe{foo = v;}}
+	class LongLineOfIdent3{int value; void setValue(int v) @safe{value = v;}}
 	class LongLineOfIdent2{LongLineOfIdent3 longLineOfIdent3;}
 	class LongLineOfIdent1{LongLineOfIdent2 longLineOfIdent2;}
 	class Root {LongLineOfIdent1 longLineOfIdent1;}
 
 	SafeAccess!Root sar = SafeAccess!Root(new Root);
 	// without the SafeAccess we would receive a SIGSEGV here
-	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setFoo(0xDEADBEEF);
+	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setValue(0xDEADBEEF);
 
-	bool notAccessed = true;
-
-	// the same with `&&` whould be much longer
-	if (LongLineOfIdent3 a = sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3)
-	{
-		notAccessed = false;
-	}
-
-	assert(notAccessed);
+	const LongLineOfIdent3 leaf = sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3;
+	assert(leaf is null);
 
 	// checks that forwarding actually works
 	sar.m.longLineOfIdent1 = new LongLineOfIdent1;
 	sar.m.longLineOfIdent1.longLineOfIdent2 = new LongLineOfIdent2;
 	sar.m.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3 = new LongLineOfIdent3;
 
-	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setFoo(42);
-	assert(sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.unwrap.foo == 42);
+	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setValue(42);
+	assert(sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.unwrap.value == 42);
 }
 
 /**

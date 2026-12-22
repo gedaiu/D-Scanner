@@ -32,7 +32,7 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	private bool shouldIgnoreDecls;
 	private bool inFunction;
 	private bool inAggregate;
-	private bool shouldNotPushScope;
+	private bool shouldPushScope = true;
 
 	extern (D) this(string fileName, bool skipTests = false)
 	{
@@ -73,23 +73,23 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType node)
 		{
-			auto oldShouldNotPushScope = shouldNotPushScope;
-			shouldNotPushScope = true;
+			auto previousScopePolicy = shouldPushScope;
+			shouldPushScope = false;
 			super.visit(node);
-			shouldNotPushScope = oldShouldNotPushScope;
+			shouldPushScope = previousScopePolicy;
 		}
 	}
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
-		if (!shouldNotPushScope)
+		if (shouldPushScope)
 		{
 			pushScope();
 		}
 
 		super.visit(compoundStatement);
 
-		if (!shouldNotPushScope)
+		if (shouldPushScope)
 		{
 			popScope();
 		}

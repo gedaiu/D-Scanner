@@ -314,16 +314,6 @@ unittest
 		unittest {}
 	}, sac);
 
-	// check intermediate private declarations
-	// removed for issue #500
-	/*assertAnalyzerWarningsDMD(q{
-		/// C
-		class C{}
-		private void foo(){}
-		///
-		unittest {}
-	}, sac);*/
-
 	// check intermediate ditto-ed declarations
 	assertAnalyzerWarningsDMD(q{
 		/// I

@@ -993,10 +993,9 @@ private bool shouldRunDmd(check : BaseAnalyzerDmd)(const char[] moduleName, cons
 	return true;
 }
 
-///
-unittest
+version (unittest)
 {
-	bool test(string moduleName, string filters)
+	private bool matchesAsmFilters(string moduleName, string filters)
 	{
 		import std.array : split;
 
@@ -1007,25 +1006,31 @@ unittest
 		config.filters.asm_style_check = filters.split(",");
 		return moduleName.shouldRunDmd!(AsmStyleCheck!ASTCodegen)(config);
 	}
+}
 
+unittest
+{
 	// test inclusion
-	assert(test("std.foo", "+std."));
+	assert(matchesAsmFilters("std.foo", "+std."));
 	// partial matches are ok
-	assert(test("std.foo", "+bar,+foo"));
+	assert(matchesAsmFilters("std.foo", "+bar,+foo"));
 	// full as well
-	assert(test("std.foo", "+bar,+std.foo,+foo"));
+	assert(matchesAsmFilters("std.foo", "+bar,+std.foo,+foo"));
 	// mismatch
-	assert(!test("std.foo", "+bar,+banana"));
+	assert(!matchesAsmFilters("std.foo", "+bar,+banana"));
+}
 
+unittest
+{
 	// test exclusion
-	assert(!test("std.foo", "-std."));
-	assert(!test("std.foo", "-bar,-std.foo"));
-	assert(!test("std.foo", "-bar,-foo"));
+	assert(!matchesAsmFilters("std.foo", "-std."));
+	assert(!matchesAsmFilters("std.foo", "-bar,-std.foo"));
+	assert(!matchesAsmFilters("std.foo", "-bar,-foo"));
 	// mismatch
-	assert(test("std.foo", "-bar,-banana"));
+	assert(matchesAsmFilters("std.foo", "-bar,-banana"));
 
 	// test combination (exclusion has precedence)
-	assert(!test("std.foo", "+foo,-foo"));
-	assert(test("std.foo", "+foo,-bar"));
-	assert(test("std.bar.foo", "-barr,+bar"));
+	assert(!matchesAsmFilters("std.foo", "+foo,-foo"));
+	assert(matchesAsmFilters("std.foo", "+foo,-bar"));
+	assert(matchesAsmFilters("std.bar.foo", "-barr,+bar"));
 }

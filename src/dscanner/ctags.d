@@ -272,29 +272,14 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const Attribute attribute)
 	{
-		if (attribute.attribute != tok!"")
-		{
-			switch (attribute.attribute.type)
-			{
-			case tok!"export":
-				context.access = "\taccess:public";
-				break;
-			case tok!"public":
-				context.access = "\taccess:public";
-				break;
-			case tok!"package":
-				context.access = "\taccess:protected";
-				break;
-			case tok!"protected":
-				context.access = "\taccess:protected";
-				break;
-			case tok!"private":
-				context.access = "\taccess:private";
-				break;
-			default:
-			}
-		}
-
+		static immutable string[IdType] accessByAttribute = [
+			tok!"export": "\taccess:public",
+			tok!"public": "\taccess:public",
+			tok!"package": "\taccess:protected",
+			tok!"protected": "\taccess:protected",
+			tok!"private": "\taccess:private"
+		];
+		context.access = accessByAttribute.get(attribute.attribute.type, context.access);
 		attribute.accept(this);
 	}
 

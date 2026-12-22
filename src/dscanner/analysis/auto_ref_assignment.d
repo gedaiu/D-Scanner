@@ -33,12 +33,12 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 	{
 		auto autoRefParamsOld = autoRefParams;
 		autoRefParams = [];
-		auto temp = inTemplateScope;
+		auto previousTemplateScope = inTemplateScope;
 		inTemplateScope = true;
 
 		super.visit(td);
 		
-		inTemplateScope = temp;
+		inTemplateScope = previousTemplateScope;
 		autoRefParams = autoRefParamsOld;
 	}
 
@@ -69,10 +69,10 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType n)
 		{
-			auto temp = inTemplateScope;
+			auto previousTemplateScope = inTemplateScope;
 			inTemplateScope = false;
 			super.visit(n);
-			inTemplateScope = temp;
+			inTemplateScope = previousTemplateScope;
 		}
 	}
 

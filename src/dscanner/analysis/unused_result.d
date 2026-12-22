@@ -82,9 +82,9 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		else if (typeFunc && typeFunc.next && typeFunc.next.ty != TY.Tnoreturn)
 		{
 			auto typeIdent = typeFunc.next.isTypeIdentifier();
-			bool isNoReturn = typeIdent is null ? false : typeIdent.ident.toString() == "noreturn";
+			bool canReturn = typeIdent is null || typeIdent.ident.toString() != "noreturn";
 
-			if (!isNoReturn)
+			if (canReturn)
 			{
 				string funcName = buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString());
 				nonVoidFuncs[funcName] = true;

@@ -422,6 +422,10 @@ unittest
 	assert(isPackageFile("src/foo/package.d"));
 	assert(isPackageFile("src\\foo\\package.di"));
 	assert(isPackageFile("C:\\foo/bar\\package.d"));
+}
+
+unittest
+{
 	assert(!isPackageFile("test.d"));
 	assert(!isPackageFile("mypackage.d"));
 	assert(!isPackageFile("package.d.txt"));

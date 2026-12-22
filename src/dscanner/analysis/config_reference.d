@@ -368,24 +368,13 @@ string configReference()
 /// Every check is in exactly one group, and every group lists its checks in alphabetical order
 unittest
 {
-	import std.algorithm : isSorted;
+	import std.algorithm : all, equal, isSorted;
+	import std.array : array;
 
-	string[] grouped;
-
-	foreach (category; CATEGORIES)
-	{
-		assert(category.checks.isSorted, category.file ~ " is not in alphabetical order");
-		grouped ~= category.checks;
-	}
-
-	string[] known;
-
-	foreach (check; CHECKS)
-	{
-		known ~= check.name;
-	}
-
-	assert(grouped.sort.array == known.sort.array, "CATEGORIES must list every check exactly once");
+	assert(CATEGORIES.all!(category => category.checks.isSorted));
+	auto grouped = CATEGORIES.map!(category => category.checks).join.dup;
+	auto known = CHECKS.map!(check => check.name).array.dup;
+	assert(grouped.sort.equal(known.sort), "CATEGORIES must list every check exactly once");
 }
 
 /// A marker under `int x;` becomes a warning comment with the indentation of the code
@@ -432,61 +421,60 @@ unittest
 /// Every check has a flagged and a fixed example
 unittest
 {
-	string[] missing;
+	import std.algorithm : filter;
 
-	foreach (check; CHECKS)
-	{
-		const example = exampleOf(check.name);
-
-		if (!example.flagged.length || !example.fixed.length)
-		{
-			missing ~= check.name;
-		}
-	}
-
+	const missing = CHECKS.map!(check => check.name).filter!(name => !hasBothExamples(exampleOf(name))).array;
 	assert(!missing.length, "Checks without docs/examples files: " ~ missing.join(", "));
 }
 
-/// Every flagged example is reported exactly where it says, and every fixed example is accepted
+/// Every flagged example is reported at its markers and every fixed example is accepted
 unittest
 {
-	import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
-	import core.exception : AssertError;
+	import std.algorithm : filter;
 
-	string[] failures;
+	auto examples = CHECKS.filter!(check => hasBothExamples(exampleOf(check.name)));
+	const failures = examples.map!exampleFailures.array.join;
+	assert(!failures.length, failures.join("\n\n"));
+}
 
-	foreach (check; CHECKS)
+version (unittest)
+{
+	private bool hasBothExamples(const CheckExample example)
 	{
+		return example.flagged.length && example.fixed.length;
+	}
+
+	private string[] exampleFailures(const CheckInfo check)
+	{
+		import core.exception : AssertError;
+		import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+		import std.exception : collectException;
+
 		const example = exampleOf(check.name);
-
-		if (!example.flagged.length || !example.fixed.length)
-		{
-			continue;
-		}
-
 		const config = exampleConfig(check, example);
+		auto files = exampleFiles(check.name, example.files);
+		string[] failures;
+
+		void checkCode(string kind, string code)
+		{
+			auto error = collectException!AssertError(
+				assertAnalyzerWarningsDMDAt(files.analysed, code, config, false, files.companions));
+
+			if (error !is null)
+			{
+				failures ~= "%s.%s.d: %s".format(check.name, kind, error.msg);
+			}
+		}
 
 		if (!example.flagged.canFind("[warn]: "))
 		{
 			failures ~= "%s.flagged.d has no [warn] marker".format(check.name);
 		}
 
-		auto files = exampleFiles(check.name, example.files);
-
-		foreach (kind, code; ["flagged": example.flagged, "fixed": example.fixed])
-		{
-			try
-			{
-				assertAnalyzerWarningsDMDAt(files.analysed, code, config, false, files.companions);
-			}
-			catch (AssertError error)
-			{
-				failures ~= "%s.%s.d: %s".format(check.name, kind, error.msg);
-		}
-			}
+		checkCode("flagged", example.flagged);
+		checkCode("fixed", example.fixed);
+		return failures;
 	}
-
-	assert(!failures.length, failures.join("\n\n"));
 }
 
 /// README.md holds the reference that the configuration generates
@@ -501,10 +489,14 @@ unittest
 
 	assert(readme == withReference(readme), "README.md" ~ hint);
 
-	foreach (category; CATEGORIES)
+	import std.algorithm : filter;
+
+	static bool pageMatches(const CheckCategory category)
 	{
 		const path = buildPath(CHECKS_FOLDER, category.file ~ ".md");
-
-		assert(readText(path) == categoryPage(category), path ~ hint);
+		return readText(path) == categoryPage(category);
 	}
+
+	const outdated = CATEGORIES.filter!(category => !pageMatches(category)).map!(category => category.file).array;
+	assert(!outdated.length, outdated.join(", ") ~ hint);
 }

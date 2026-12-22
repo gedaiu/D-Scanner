@@ -379,24 +379,33 @@ unittest
 	}c, sac);
 }
 
+version (unittest)
+{
+	private string fixed(string code)
+	{
+		import dscanner.analysis.config : Check, disabledConfig;
+		import dscanner.analysis.helpers : withSingleFixesApplied;
+
+		auto config = disabledConfig();
+		config.enforce_check = Check.enabled;
+		return withSingleFixesApplied(code, config);
+	}
+
+	private enum imported = "import std.exception;\n";
+}
+
 unittest
 {
-	import dscanner.analysis.config : Check, disabledConfig;
-	import dscanner.analysis.helpers : withSingleFixesApplied;
-
-	auto config = disabledConfig();
-	config.enforce_check = Check.enabled;
-	string fixed(string code) => withSingleFixesApplied(code, config);
-
-	enum imported = "import std.exception;\n";
-
 	assert(fixed(imported ~ "void f() { if (ready) throw new MyException(\"m\", 42); }")
 		== imported ~ "void f() { if (ready) throw new MyException(\"m\", 42); }");
 	assert(fixed(imported ~ "void f() { if (ready) throw new Exception(); }")
 		== imported ~ "void f() { if (ready) throw new Exception(); }");
 	assert(fixed(imported ~ "void f() { if (ready) { // why\n throw new Exception(\"m\"); } }")
 		== imported ~ "void f() { if (ready) { // why\n throw new Exception(\"m\"); } }");
+}
 
+unittest
+{
 	assert(fixed(imported ~ "void f() { if (!ready) throw new Exception(\"m\"); }")
 		== imported ~ "void f() { enforce(ready, \"m\"); }");
 	assert(fixed(imported ~ "void f() {\n\tif (a == b)\n\t{\n\t\tthrow new MyError(\"m\");\n\t}\n}")

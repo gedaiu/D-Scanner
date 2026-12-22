@@ -354,10 +354,7 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<enumDeclaration line=\"", enumDec.name.line, "\">");
 		writeDdoc(enumDec.comment);
 
-		if (enumDec.name.type == tok!"identifier")
-		{
-			writeName(enumDec.name.text);
-		}
+		writeNameIfIdentifier(enumDec.name);
 
 		enumDec.accept(this);
 		output.writeln("</enumDeclaration>");
@@ -365,19 +362,20 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const AnonymousEnumMember enumMember)
 	{
-		output.writeln("<anonymousEnumMember line=\"", enumMember.name.line, "\">");
+		const name = enumMember.name;
+		output.writeln("<anonymousEnumMember line=\"", name.line, "\">");
 		writeDdoc(enumMember.comment);
 
-		if (enumMember.type !is null)
+		if (auto type = enumMember.type)
 		{
-			visit(enumMember.type);
+			visit(type);
 		}
 
-		output.write("<name>", enumMember.name.text, "</name>");
+		writeName(name.text);
 
-		if (enumMember.assignExpression !is null)
+		if (auto assignExpression = enumMember.assignExpression)
 		{
-			dynamicDispatch(enumMember.assignExpression);
+			dynamicDispatch(assignExpression);
 		}
 
 		output.writeln("</anonymousEnumMember>");
@@ -831,10 +829,7 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<parameter>");
 
-		if (param.name.type == tok!"identifier")
-		{
-			writeName(param.name.text);
-		}
+		writeNameIfIdentifier(param.name);
 
 		param.accept(this);
 
@@ -967,95 +962,55 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const TemplateDeclaration templateDeclaration)
 	{
-		writeDdoc(templateDeclaration.comment);
-		output.writeln("<templateDeclaration line=\"", templateDeclaration.name.line, "\">");
-		writeName(templateDeclaration.name.text);
+		import std.algorithm : filter;
+
+		writeTemplateHeader(templateDeclaration);
 		visit(templateDeclaration.templateParameters);
 
-		if (templateDeclaration.constraint !is null)
+		if (auto constraint = templateDeclaration.constraint)
 		{
-			visit(templateDeclaration.constraint);
+			visit(constraint);
 		}
 
-		foreach (dec; templateDeclaration.declarations)
+		foreach (dec; templateDeclaration.declarations.filter!(dec => dec !is null))
 		{
-			if (dec !is null)
-			{
-				visit(dec);
-			}
+			visit(dec);
 		}
 
 		output.writeln("</templateDeclaration>");
 	}
 
+	private void writeTemplateHeader(const TemplateDeclaration templateDeclaration)
+	{
+		const name = templateDeclaration.name;
+		writeDdoc(templateDeclaration.comment);
+		output.writeln("<templateDeclaration line=\"", name.line, "\">");
+		writeName(name.text);
+	}
+
 	override void visit(const Token token)
 	{
-		string tagName;
+		import std.algorithm : canFind;
 
-		switch (token.type)
+		const kind = token.type;
+
+		if (kind == tok!"")
 		{
-		case tok!"":
-			return;
-		case tok!"identifier":
-			tagName = "identifier";
-			break;
-		case tok!"doubleLiteral":
-			tagName = "doubleLiteral";
-			break;
-		case tok!"idoubleLiteral":
-			tagName = "idoubleLiteral";
-			break;
-		case tok!"floatLiteral":
-			tagName = "floatLiteral";
-			break;
-		case tok!"ifloatLiteral":
-			tagName = "ifloatLiteral";
-			break;
-		case tok!"intLiteral":
-			tagName = "intLiteral";
-			break;
-		case tok!"uintLiteral":
-			tagName = "uintLiteral";
-			break;
-		case tok!"longLiteral":
-			tagName = "longLiteral";
-			break;
-		case tok!"ulongLiteral":
-			tagName = "ulongLiteral";
-			break;
-		case tok!"realLiteral":
-			tagName = "realLiteral";
-			break;
-		case tok!"irealLiteral":
-			tagName = "irealLiteral";
-			break;
-		case tok!"characterLiteral":
-			tagName = "characterLiteral";
-			break;
-		case tok!"stringLiteral":
-			tagName = "stringLiteral";
-			break;
-		case tok!"dstringLiteral":
-			tagName = "dstringLiteral";
-			break;
-		case tok!"wstringLiteral":
-			tagName = "wstringLiteral";
-			break;
-		case tok!"scriptLine":
-			tagName = "scriptLine";
-			break;
-		case tok!"$":
-			output.writeln("<dollar/>");
-			return;
-		case tok!".":
-			output.writeln("<dot/>");
-			return;
-		default:
-			output.writeln("<", str(token.type), "/>");
 			return;
 		}
 
-		output.writeln("<", tagName, ">", xmlEscape(token.text), "</", tagName, ">");
+		const tagName = str(kind);
+
+		static immutable textTokens = [tok!"characterLiteral", tok!"identifier", tok!"scriptLine"];
+
+		if (isNumberLiteral(kind) || isStringLiteral(kind) || textTokens.canFind(kind))
+		{
+			output.writeln("<", tagName, ">", xmlEscape(token.text), "</", tagName, ">");
+			return;
+		}
+
+		static immutable string[IdType] punctuation = [tok!"$": "dollar", tok!".": "dot"];
+		output.writeln("<", punctuation.get(kind, tagName), "/>");
 	}
 
 	override void visit(const Type type)
@@ -1168,26 +1123,27 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const UnionDeclaration unionDeclaration)
 	{
-		output.writeln("<unionDeclaration line=\"", unionDeclaration.name.line, "\">");
+		const name = unionDeclaration.name;
+		output.writeln("<unionDeclaration line=\"", name.line, "\">");
 
-		if (unionDeclaration.name != tok!"")
+		if (name != tok!"")
 		{
-			writeName(unionDeclaration.name.text);
+			writeName(name.text);
 		}
 
-		if (unionDeclaration.templateParameters !is null)
+		if (auto templateParameters = unionDeclaration.templateParameters)
 		{
-			visit(unionDeclaration.templateParameters);
+			visit(templateParameters);
 		}
 
-		if (unionDeclaration.constraint !is null)
+		if (auto constraint = unionDeclaration.constraint)
 		{
-			visit(unionDeclaration.constraint);
+			visit(constraint);
 		}
 
-		if (unionDeclaration.structBody !is null)
+		if (auto structBody = unionDeclaration.structBody)
 		{
-			visit(unionDeclaration.structBody);
+			visit(structBody);
 		}
 
 		output.writeln("</unionDeclaration>");
@@ -1536,6 +1492,16 @@ class XMLPrinter : ASTVisitor
 	{
 		return s.translate(['<' : "&lt;", '>' : "&gt;", '&' : "&amp;", '\"'
 				: "&quot;", '\'' : "&apos;"]);
+	}
+
+	private void writeNameIfIdentifier(const Token name)
+	{
+		if (name.type != tok!"identifier")
+		{
+			return;
+		}
+
+		writeName(name.text);
 	}
 
 	private void writeName(string name)

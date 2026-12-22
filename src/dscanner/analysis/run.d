@@ -912,7 +912,7 @@ version (unittest) version (Posix)
 
 		string[] locations;
 
-		foreach (issue; parseJSON(reportContent)["issues"].array)
+		foreach (issue; parseJSON(reportContent)["issues"].arrayNoRef)
 		{
 			JSONValue stripped = issue;
 			stripped.object.remove("fileName");

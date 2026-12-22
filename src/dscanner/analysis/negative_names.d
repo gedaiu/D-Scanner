@@ -12,7 +12,7 @@ private bool isNegativeName(string name)
 		return false;
 	}
 
-	return isNegation(words[0]) || words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]);
+	return isNegation(words[0]) || (words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]));
 }
 
 private bool isBooleanPrefix(string word)

@@ -498,6 +498,11 @@ unittest
 	assert(findToken(source, 0, TOK.semicolon) == SourceToken(TOK.semicolon, 22, 23));
 	assert(findToken(source, 30, TOK.assign).value == TOK.endOfFile);
 	assert(findIdentifier(source, 0, "foo") == SourceToken(TOK.identifier, 24, 27));
+}
+
+unittest
+{
+	enum source = "int[] a = [1, (2 + 3)];\nfoo(a);";
 	assert(balancedEnd(source, 10, 11) == 22);
 	assert(typeBeforeName("{ public static @nogc @attr(1) const(int)[] foo(); }", 44) == [31, 43]);
 	assert(declarationStart("struct S { /// doc\n\t@safe bool empty(); }", 30) == 20);
@@ -509,6 +514,8 @@ unittest
 {
 	import dmd.errorsink : ErrorSinkNull;
 	import dmd.lexer : Lexer;
+	import std.algorithm : all, map;
+	import std.range : iota;
 
 	static size_t nextLocationIndex()
 	{
@@ -518,22 +525,20 @@ unittest
 	enum source = "void f(bool a) { if (a) {} if (a) {} }";
 	const before = nextLocationIndex();
 
-	foreach (offset; 0 .. 50)
-	{
-		tokenAt(source, offset % source.length);
-	}
+	auto tokens = iota(50).map!(offset => tokenAt(source, offset % source.length));
+	assert(tokens.all!(token => token.end <= source.length));
 
 	assert(nextLocationIndex() - before <= 2 * (source.length + 1) + 1);
 }
 
 unittest
 {
+	import std.algorithm : all;
+	import std.range : iota;
+
 	enum source = "int\nvalue;";
 
-	foreach (i; 0 .. 1000)
-	{
-		tokenAfter(source, 0);
-	}
+	assert(iota(1000).all!(i => tokenAfter(source, 0).value == TOK.identifier));
 
 	assert(lexerFor(source, false).baseLoc.lines.length <= 2);
 }

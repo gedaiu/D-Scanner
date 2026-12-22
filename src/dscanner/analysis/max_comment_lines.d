@@ -1,5 +1,6 @@
 module dscanner.analysis.max_comment_lines;
 
+import std.exception : enforce;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : isWithin, lineStartOf, positionsOf, tokensFrom, unittestExtents;
 import dmd.tokens : TOK;
@@ -190,11 +191,9 @@ version (unittest)
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd("test.d", parsed, "test", config)[].map!(message => message.startLine).array;
 
-		if (warnedLines != expectedLines)
-		{
-			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
-				file, line);
-		}
+		enforce(warnedLines == expectedLines,
+			new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
+				file, line));
 	}
 }
 
@@ -474,14 +473,14 @@ unittest
 
 	StaticAnalysisConfig twoLines = skipping;
 	limitPlainComments(twoLines, 2);
-	StaticAnalysisConfig noLines = skipping;
-	limitPlainComments(noLines, 0);
+	StaticAnalysisConfig zeroLineLimit = skipping;
+	limitPlainComments(zeroLineLimit, 0);
 
 	assertAnalyzerWarnings("module m;\r/* a /+\r^^^^^^^ [warn]: Comment has 4 lines; the maximum is 2. +/\rb\rc */\r",
 		twoLines);
 
 	assertAnalyzerWarnings("void f() {}\n\t// [warn]: Comment has 1 lines; the maximum is 0.\xE2\x80\xA8int n;\n",
-		noLines);
+		zeroLineLimit);
 
 	StaticAnalysisConfig docs = disabledConfig();
 	docs.max_comment_lines_check = Check.enabled;

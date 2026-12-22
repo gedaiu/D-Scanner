@@ -54,8 +54,8 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 		if (!(vd.storage_class & STC.scope_) && !isManifest && !isInLocalFunction)
 		{
-			auto thing = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum, false, vd.loc.fileOffset);
-			duplicateCheck(thing, false, conditionalDepth > 0);
+			auto declarationSite = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum, false, vd.loc.fileOffset);
+			duplicateCheck(declarationSite, false, conditionalDepth > 0);
 		}
 
 		super.visit(vd);
@@ -63,8 +63,8 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.LabelStatement ls)
 	{
-		auto thing = Thing(to!string(ls.ident.toChars()), ls.loc.linnum, ls.loc.charnum, false, ls.loc.fileOffset);
-		duplicateCheck(thing, true, conditionalDepth > 0);
+		auto declarationSite = Thing(to!string(ls.ident.toChars()), ls.loc.linnum, ls.loc.charnum, false, ls.loc.fileOffset);
+		duplicateCheck(declarationSite, true, conditionalDepth > 0);
 		super.visit(ls);
 	}
 
@@ -242,18 +242,18 @@ private:
 		foreach (s; retro(stack))
 		{
 			string fqn = parentAggregateText ~ id.name;
-			const(Thing)* thing = fqn in s;
+			const(Thing)* declarationSite = fqn in s;
 
-			if (thing is null)
+			if (declarationSite is null)
 			{
 				currentScope[fqn] = Thing(fqn, id.line, id.column, !fromLabel);
 			}
 			else if (i != 0 || !isConditional)
 			{
 				immutable thisKind = fromLabel ? "Label" : "Variable";
-				immutable otherKind = thing.isVar ? "variable" : "label";
+				immutable otherKind = declarationSite.isVar ? "variable" : "label";
 				auto msg = thisKind ~ " \"" ~ fqn ~ "\" has the same name as a "
-					~ otherKind ~ " defined on line " ~ to!string(thing.line) ~ ".";
+					~ otherKind ~ " defined on line " ~ to!string(declarationSite.line) ~ ".";
 				addErrorMessage([id.offset, id.offset + id.name.length], KEY, msg);
 			}
 

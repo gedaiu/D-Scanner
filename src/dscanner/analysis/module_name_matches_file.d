@@ -212,19 +212,22 @@ unittest
 
 unittest
 {
-	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir;
+	import std.file : chdir, getcwd, mkdir, mkdirRecurse, rmdirRecurse, tempDir;
 	import std.path : buildPath;
-	import std.uuid : randomUUID;
+	import std.conv : to;
+	import std.process : thisProcessID;
 
 	const previousDir = getcwd();
-	const root = buildPath(tempDir, "dscanner-module-name-test-" ~ randomUUID().toString());
+	const root = buildPath(tempDir, "dscanner-module-name-test-" ~ thisProcessID.to!string);
 	const nestedDir = buildPath(root, "src", "dscanner", "analysis");
-	mkdirRecurse(nestedDir);
+	mkdir(root);
 	scope (exit)
 	{
 		chdir(previousDir);
 		rmdirRecurse(root);
 	}
+
+	mkdirRecurse(nestedDir);
 	chdir(nestedDir);
 
 	assert(modulePathMatches("dscanner.analysis.nested_if", "nested_if.d"));

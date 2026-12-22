@@ -17,7 +17,7 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration d)
 	{
-		AST.CtorDeclaration noArgConstructor, defaultArgConstructor;
+		AST.CtorDeclaration zeroArgConstructor, defaultArgConstructor;
 
 		if (d.members)
 		{
@@ -33,7 +33,7 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 
 						if (tf.parameterList.parameters.length == 0)
 						{
-							noArgConstructor = cd;
+							zeroArgConstructor = cd;
 						}
 						else if ((*tf.parameterList.parameters)[].all!(param => param.defaultArg !is null))
 						{
@@ -46,10 +46,10 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 			}
 		}
 
-		if (noArgConstructor && defaultArgConstructor)
+		if (zeroArgConstructor && defaultArgConstructor)
 		{
 			addErrorMessage(nameRange(d), KEY, MESSAGE, [
-				diagnosticAt(constructorRange(noArgConstructor), "zero-argument constructor defined here"),
+				diagnosticAt(constructorRange(zeroArgConstructor), "zero-argument constructor defined here"),
 				diagnosticAt(constructorRange(defaultArgConstructor), "default argument constructor defined here"),
 			]);
 		}
