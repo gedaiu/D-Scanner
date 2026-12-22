@@ -28,15 +28,18 @@ extern (C++) class RedundantStorageClassCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (varDecl.storage_class & STC.immutable_ && varDecl.storage_class & STC.shared_) {
+		if (varDecl.storage_class & STC.immutable_ && varDecl.storage_class & STC.shared_)
+		{
 			addErrorFor(varDecl, "immutable", "shared");
 		}
 
-		if (varDecl.storage_class & STC.immutable_ && varDecl.storage_class & STC.gshared) {
+		if (varDecl.storage_class & STC.immutable_ && varDecl.storage_class & STC.gshared)
+		{
 			addErrorFor(varDecl, "immutable", "__gshared");
 		}
 
-		if (varDecl.storage_class & STC.static_ && varDecl.storage_class & STC.gshared) {
+		if (varDecl.storage_class & STC.static_ && varDecl.storage_class & STC.gshared)
+		{
 			addErrorFor(varDecl, "static", "__gshared");
 		}
 	}

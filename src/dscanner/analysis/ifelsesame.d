@@ -48,14 +48,16 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(ifStatement);
 
-		if (ifStatement.ifbody is null || ifStatement.elsebody is null) {
+		if (ifStatement.ifbody is null || ifStatement.elsebody is null)
+		{
 			return;
 		}
 
 		auto thenBody = to!string(toChars(ifStatement.ifbody));
 		auto elseBody = to!string(toChars(ifStatement.elsebody));
 
-		if (thenBody == elseBody) {
+		if (thenBody == elseBody)
+		{
 			addErrorMessage([ifStatement.loc.fileOffset, statementEnd(ifStatement.elsebody)], IF_KEY, IF_MESSAGE);
 		}
 	}
@@ -72,7 +74,8 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(condExp);
 
-		if (inAssignment) {
+		if (inAssignment)
+		{
 			handleBinaryExpression(condExp);
 		}
 	}
@@ -86,7 +89,8 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 	/// End offset of a statement: its closing brace, or its `;`.
 	extern (D) private size_t statementEnd(AST.Statement statement)
 	{
-		if (auto scopeStatement = statement.isScopeStatement()) {
+		if (auto scopeStatement = statement.isScopeStatement())
+		{
 			return scopeStatement.endloc.fileOffset + 1;
 		}
 

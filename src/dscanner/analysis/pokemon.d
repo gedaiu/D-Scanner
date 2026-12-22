@@ -41,13 +41,15 @@ extern(C++) class PokemonExceptionCheck(AST) : BaseAnalyzerDmd
 
 		auto typeIdentifier = c.type.isTypeIdentifier();
 
-		if (typeIdentifier is null) {
+		if (typeIdentifier is null)
+		{
 			return;
 		}
 
 		const typeName = typeIdentifier.ident.toString();
 
-		if (typeName == "Error" || typeName == "Throwable") {
+		if (typeName == "Error" || typeName == "Throwable")
+		{
 			addErrorMessage(identifierRange(c.loc.fileOffset, typeName), KEY, MESSAGE);
 		}
 	}

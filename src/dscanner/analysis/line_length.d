@@ -46,7 +46,8 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
@@ -80,14 +81,16 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 					checkCurrentLineLength();
 					break;
 				default:
-					for (auto p = token.ptr; *p == ' '; p++) {
+					for (auto p = token.ptr; *p == ' '; p++)
+					{
 						currentLineLen++;
 					}
 				}
 
 				break;
 			case TOK.comment:
-				if (i == cast(ptrdiff_t) tokens.length - 1) {
+				if (i == cast(ptrdiff_t) tokens.length - 1)
+				{
 					skipComment(to!string(token.ptr));
 				}
 				else
@@ -95,7 +98,8 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 
 				break;
 			case TOK.string_:
-				if (i == cast(ptrdiff_t) tokens.length - 1) {
+				if (i == cast(ptrdiff_t) tokens.length - 1)
+				{
 					checkStringLiteral(to!string(token.ptr));
 				}
 				else
@@ -112,8 +116,10 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 	{
 		import std.utf : byDchar;
 
-		foreach (dchar c; commentStr.byDchar) {
-			if (c == '\n' || c == '\v') {
+		foreach (dchar c; commentStr.byDchar)
+		{
+			if (c == '\n' || c == '\v')
+			{
 				checkCurrentLineLength();
 		}
 			}
@@ -125,13 +131,16 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 
 		foreach (dchar c; str.byDchar)
 		{
-			if (c == '\t') {
+			if (c == '\t')
+			{
 				currentLineLen += 4;
 			}
-			else if (c == '\n' || c == '\v') {
+			else if (c == '\n' || c == '\v')
+			{
 				checkCurrentLineLength();
 			}
-			else if (c != '\r') {
+			else if (c != '\r')
+			{
 				currentLineLen++;
 			}
 		}
@@ -139,7 +148,8 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 
 	void checkCurrentLineLength()
 	{
-		if (currentLineLen > maxLineLength) {
+		if (currentLineLen > maxLineLength)
+		{
 			addErrorMessage(cast(ulong) currentLine, 0uL, KEY, msg);
 		}
 

@@ -34,7 +34,8 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.AssertExp ae)
 	{
-		if (!ae.msg) {
+		if (!ae.msg)
+		{
 			addErrorMessage(extentOf(source, ae), KEY, MESSAGE);
 		}
 	}
@@ -56,7 +57,8 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 		auto callee = call.e1.isIdentifierExp();
 		const argumentCount = call.arguments ? call.arguments.length : 0;
 
-		if (isStdExceptionImported && callee && callee.ident.toString() == "enforce" && argumentCount < 2) {
+		if (isStdExceptionImported && callee && callee.ident.toString() == "enforce" && argumentCount < 2)
+		{
 			addErrorMessage(extentOf(source, call), KEY, MESSAGE);
 		}
 	}
@@ -66,7 +68,8 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 		const isStdException = i.packages.length == 1 && i.packages[0].toString() == "std"
 			&& i.id.toString() == "exception";
 
-		if (isStdException) {
+		if (isStdException)
+		{
 			isStdExceptionImported = true;
 		}
 	}

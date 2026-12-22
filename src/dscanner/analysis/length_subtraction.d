@@ -31,15 +31,16 @@ extern (C++) class LengthSubtractionCheck(AST) : BaseAnalyzerDmd
 
 		auto left = minExpr.e1.isDotIdExp();
 
-		if (left is null || left.ident is null) {
+		if (left is null || left.ident is null)
+		{
 			return;
 		}
 
-		if (left.ident.toString() == "length") {
-			addErrorMessage(
-				extentOf(source, minExpr), KEY, MSG,
-				[AutoFix.insertionAt(left.e1.loc.fileOffset, "cast(ptrdiff_t) ")]
-			);
+		if (left.ident.toString() == "length")
+		{
+			const subtraction = extentOf(source, minExpr);
+
+			addErrorMessage(subtraction, KEY, MSG, [AutoFix.insertionAt(subtraction[0], "cast(ptrdiff_t) ")]);
 		}
 	}
 }
@@ -72,6 +73,30 @@ unittest
 		{
 			if (i < cast(ptrdiff_t) a.length - 1) // fix
 				writeln("something");
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		size_t testChain(string source, size_t end)
+		{
+			return source[0 .. end].stripRight.length - 1; // fix
+		}
+	}c, q{
+		size_t testChain(string source, size_t end)
+		{
+			return cast(ptrdiff_t) source[0 .. end].stripRight.length - 1; // fix
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		size_t testCall(string[] names)
+		{
+			return names.front().dup.length - 1; // fix
+		}
+	}c, q{
+		size_t testCall(string[] names)
+		{
+			return cast(ptrdiff_t) names.front().dup.length - 1; // fix
 		}
 	}c, sac);
 

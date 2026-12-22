@@ -65,13 +65,15 @@ private CheckInfo[] checkInfos()
 {
 	CheckInfo[] checks;
 
-	static foreach (field; FieldNameTuple!StaticAnalysisConfig) {
+	static foreach (field; FieldNameTuple!StaticAnalysisConfig)
+	{
 		static if (isCheckField!field)
 			checks ~= CheckInfo(field.endsWith("_check") ? field[0 .. $ - "_check".length] : field, field,
 				getUDAs!(__traits(getMember, StaticAnalysisConfig, field), INI)[0].msg);
 	}
 
-	static foreach (field; FieldNameTuple!StaticAnalysisConfig) {
+	static foreach (field; FieldNameTuple!StaticAnalysisConfig)
+	{
 		static if (hasUDA!(__traits(getMember, StaticAnalysisConfig, field), YamlOption))
 		{{
 			alias member = __traits(getMember, StaticAnalysisConfig, field);
@@ -81,9 +83,9 @@ private CheckInfo[] checkInfos()
 			owner[0].options ~= OptionInfo(option.name, field, yamlType!(typeof(member))(option.isList),
 				getUDAs!(member, INI)[0].msg);
 		}}
+	}
 
 	return checks;
-	}
 }
 
 private string yamlType(T)(bool isList)
@@ -100,16 +102,17 @@ private OptionInfo[] formatInfos()
 {
 	OptionInfo[] options;
 
-	static foreach (field; FieldNameTuple!StaticAnalysisConfig) {
+	static foreach (field; FieldNameTuple!StaticAnalysisConfig)
+	{
 		static if (hasUDA!(__traits(getMember, StaticAnalysisConfig, field), YamlFormat))
 		{{
 			alias member = __traits(getMember, StaticAnalysisConfig, field);
 			options ~= OptionInfo(getUDAs!(member, YamlFormat)[0].name, field, yamlType!(typeof(member))(false),
 				getUDAs!(member, INI)[0].msg);
 		}}
+	}
 
 	return options;
-	}
 }
 
 private struct YamlFile
@@ -124,7 +127,8 @@ private struct YamlFile
 
 	void expect(const Node node, NodeType type, string what) const
 	{
-		if (node.type != type) {
+		if (node.type != type)
+		{
 			fail(node, "%s must be a %s".format(what, typeName(type)));
 		}
 	}
@@ -156,11 +160,13 @@ private struct YamlFile
 
 		foreach (const Node item; node)
 		{
-			if (item.type != NodeType.string && item.type != NodeType.integer) {
+			if (item.type != NodeType.string && item.type != NodeType.integer)
+			{
 				fail(item, "every item of %s must be a string".format(what));
 			}
 
-			if (item.as!string.canFind(",")) {
+			if (item.as!string.canFind(","))
+			{
 				fail(item, "an item of %s must not contain a comma".format(what));
 			}
 
@@ -204,23 +210,27 @@ StaticAnalysisConfig parseYamlConfig(string text, string fileName = "dscanner.ya
 	{
 		auto loader = Loader.fromString(text, fileName);
 
-		if (loader.empty) {
+		if (loader.empty)
+		{
 			return config;
 		}
 
 		root = loader.load();
 	}
-	catch (YAMLException error) {
+	catch (YAMLException error)
+	{
 		throw new Exception("%s: %s".format(fileName, error.msg.strip));
 	}
 
-	if (root.type == NodeType.null_) {
+	if (root.type == NodeType.null_)
+	{
 		return config;
 	}
 
 	file.expect(root, NodeType.mapping, "the configuration");
 
-	foreach (const Node key, const Node value; root) {
+	foreach (const Node key, const Node value; root)
+	{
 		switch (key.as!string)
 		{
 		case "format":
@@ -256,7 +266,8 @@ private void readFormat(const YamlFile file, const Node block, ref StaticAnalysi
 		const name = key.as!string;
 		auto option = FORMAT_OPTIONS.find!(candidate => candidate.name == name);
 
-		if (!option.length) {
+		if (!option.length)
+		{
 			file.fail(key, "unknown format setting `%s`; expected one of %s".format(name,
 				FORMAT_OPTIONS.map!(candidate => candidate.name).join(", ")));
 		}
@@ -265,11 +276,13 @@ private void readFormat(const YamlFile file, const Node block, ref StaticAnalysi
 		const allowed = name == "brace_style" ? BRACE_STYLES : name == "indentation" ? INDENTATIONS
 			: name == "eol" ? LINE_ENDINGS : null;
 
-		if (allowed.length && !allowed.canFind(text)) {
+		if (allowed.length && !allowed.canFind(text))
+		{
 			file.fail(value, "`format.%s` must be one of %s".format(name, allowed.join(", ")));
 		}
 
-		if (option[0].type == "int" && text.to!int < 0) {
+		if (option[0].type == "int" && text.to!int < 0)
+		{
 			file.fail(value, "`format.%s` must not be negative".format(name));
 		}
 
@@ -281,17 +294,18 @@ package void setField(ref StaticAnalysisConfig config, string field, string valu
 {
 	switch (field)
 	{
-		static foreach (name; FieldNameTuple!StaticAnalysisConfig) {
+		static foreach (name; FieldNameTuple!StaticAnalysisConfig)
+		{
 			static if (!is(typeof(__traits(getMember, StaticAnalysisConfig, name)) == ModuleFilters))
 			{
 	case name:
 				__traits(getMember, config, name) = value.to!(typeof(__traits(getMember, config, name)));
 				return;
 			}
+		}
 
 	default:
 		assert(false, field);
-		}
 	}
 }
 
@@ -304,7 +318,8 @@ private void readChecks(const YamlFile file, const Node block, ref StaticAnalysi
 		const name = key.as!string;
 		auto check = CHECKS.find!(candidate => candidate.name == name);
 
-		if (!check.length) {
+		if (!check.length)
+		{
 			file.fail(key, "unknown check `%s`".format(name));
 		}
 
@@ -344,7 +359,8 @@ private void readCheck(const YamlFile file, const CheckInfo check, const Node na
 		default:
 			auto option = check.options.find!(candidate => candidate.name == setting);
 
-			if (!option.length) {
+			if (!option.length)
+			{
 				file.fail(key, "unknown setting `%s` for the check `%s`; expected one of %s".format(setting,
 					check.name, (COMMON_CHECK_KEYS ~ check.options.map!(candidate => candidate.name).array).join(", ")));
 			}
@@ -353,7 +369,8 @@ private void readCheck(const YamlFile file, const CheckInfo check, const Node na
 		}
 	}
 
-	if (!hasEnabled) {
+	if (!hasEnabled)
+	{
 		file.fail(name, "the check `%s` needs an `enabled` setting".format(check.name));
 	}
 
@@ -384,8 +401,10 @@ string iniConfigToYaml(StaticAnalysisConfig config)
 {
 	const iniDefaults = defaultStaticAnalysisConfig();
 
-	foreach (option; FORMAT_OPTIONS) {
-		if (!getField(config, option.field).length) {
+	foreach (option; FORMAT_OPTIONS)
+	{
+		if (!getField(config, option.field).length)
+		{
 			setField(config, option.field, getField(iniDefaults, option.field));
 	}
 		}
@@ -397,16 +416,17 @@ package string getField(const ref StaticAnalysisConfig config, string field)
 {
 	switch (field)
 	{
-		static foreach (name; FieldNameTuple!StaticAnalysisConfig) {
+		static foreach (name; FieldNameTuple!StaticAnalysisConfig)
+		{
 			static if (!is(typeof(__traits(getMember, StaticAnalysisConfig, name)) == ModuleFilters))
 			{
 	case name:
 				return __traits(getMember, config, name).to!string;
 			}
+		}
 
 	default:
 		assert(false, field);
-		}
 	}
 }
 
@@ -426,7 +446,8 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 	{
 		const value = getField(config, option.field);
 
-		if (onlyChanges && value == getField(defaults, option.field)) {
+		if (onlyChanges && value == getField(defaults, option.field))
+		{
 			continue;
 		}
 
@@ -443,7 +464,8 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 		{
 			const value = getField(config, option.field);
 
-			if (onlyChanges && value == getField(defaults, option.field)) {
+			if (onlyChanges && value == getField(defaults, option.field))
+			{
 				continue;
 			}
 
@@ -451,14 +473,16 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 				yamlValue(value, option.type));
 		}
 
-		if (onlyChanges && level == getField(defaults, check.field) && !settings.length && !filters.length) {
+		if (onlyChanges && level == getField(defaults, check.field) && !settings.length && !filters.length)
+		{
 			continue;
 		}
 
 		auto checkBlock = "  # %s\n  %s:\n    enabled: %s\n".format(check.description, check.name,
 			level != Check.disabled);
 
-		if (level == Check.skipTests || !onlyChanges) {
+		if (level == Check.skipTests || !onlyChanges)
+		{
 			checkBlock ~= "    skip_tests: %s\n".format(level == Check.skipTests);
 		}
 
@@ -469,7 +493,8 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 			const prefix = key == "include" ? '+' : '-';
 			const modules = filters.filter!(item => item[0] == prefix).map!(item => item[1 .. $]).join(",");
 
-			if (modules.length) {
+			if (modules.length)
+			{
 				checkBlock ~= "    %s: %s\n".format(key, yamlValue(modules, "list"));
 			}
 		}
@@ -483,7 +508,8 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 
 package string yamlValue(string value, string type)
 {
-	if (type != "list") {
+	if (type != "list")
+	{
 		return yamlScalar(value, type);
 	}
 
@@ -495,13 +521,15 @@ private string yamlScalar(string value, string type)
 {
 	import std.regex : ctRegex, matchFirst;
 
-	if (type == "bool" || type == "int") {
+	if (type == "bool" || type == "int")
+	{
 		return value;
 	}
 
 	static immutable reserved = ["true", "false", "null", "yes", "no", "on", "off"];
 
-	if (!value.matchFirst(ctRegex!`^[A-Za-z_][A-Za-z0-9_.!-]*$`).empty && !reserved.canFind(value)) {
+	if (!value.matchFirst(ctRegex!`^[A-Za-z_][A-Za-z0-9_.!-]*$`).empty && !reserved.canFind(value))
+	{
 		return value;
 	}
 
@@ -516,8 +544,10 @@ version (unittest)
 	{
 		string[] fields;
 
-		static foreach (name; FieldNameTuple!StaticAnalysisConfig) {
-			if (__traits(getMember, first, name) != __traits(getMember, second, name)) {
+		static foreach (name; FieldNameTuple!StaticAnalysisConfig)
+		{
+			if (__traits(getMember, first, name) != __traits(getMember, second, name))
+			{
 				fields ~= "%s: %s / %s".format(name, __traits(getMember, first, name),
 					__traits(getMember, second, name));
 		}

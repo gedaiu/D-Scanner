@@ -58,7 +58,8 @@ void enabled2SkipTests(ref StaticAnalysisConfig config)
 		static if (is(typeof(__traits(getMember, StaticAnalysisConfig, mem))))
 			static if (is(typeof(__traits(getMember, config, mem)) == string))
 		{
-			if (__traits(getMember, config, mem) == Check.enabled) {
+			if (__traits(getMember, config, mem) == Check.enabled)
+			{
 				__traits(getMember, config, mem) = Check.skipTests;
 			}
 		}
@@ -544,8 +545,7 @@ struct StaticAnalysisConfig
 		import std.conv : to;
 		import std.range : repeat;
 
-		enforce(!(indentation_width < 0), "invalid negative indentation_width"););
-		}
+		enforce(indentation_width >= 0, "invalid negative indentation_width");
 
 		AutoFixFormatting ret;
 		ret.braceStyle = brace_style.to!(AutoFixFormatting.BraceStyle);
@@ -559,7 +559,8 @@ struct StaticAnalysisConfig
 		case "space":
 			static immutable string someSpaces = "                ";
 
-			if (indentation_width < someSpaces.length) {
+			if (indentation_width < someSpaces.length)
+			{
 				ret.indentation = someSpaces[0 .. indentation_width];
 			}
 			else
@@ -597,7 +598,8 @@ private template ModuleFiltersMixin(A)
 	const string ModuleFiltersMixin = () {
 		string s;
 
-		foreach (mem; __traits(allMembers, StaticAnalysisConfig)) {
+		foreach (mem; __traits(allMembers, StaticAnalysisConfig))
+		{
 			static if (is(typeof(__traits(getMember, StaticAnalysisConfig, mem)) == string))
 				s ~= `@INI("Exclude/Import modules") string[] ` ~ mem ~ ";\n";
 		}

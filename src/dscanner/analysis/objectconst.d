@@ -23,7 +23,8 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : MODFlags, STC;
 
-		if (!ad.members) {
+		if (!ad.members)
+		{
 			return;
 		}
 
@@ -32,7 +33,8 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 			if (auto fd = member.isFuncDeclaration())
 			{
 				if (isInteresting(fd.ident.toString()) && !isConstFunc(fd) &&
-					!(fd.storage_class & STC.disable)) {
+					!(fd.storage_class & STC.disable))
+					{
 						addErrorMessage(nameRange(fd), KEY,
 							"Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.");
 					}
@@ -46,7 +48,8 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 					if (auto fd2 = smember.isFuncDeclaration())
 					{
 						if (isInteresting(fd2.ident.toString()) && !isConstFunc(fd2, scd) &&
-							!(fd2.storage_class & STC.disable)) {
+							!(fd2.storage_class & STC.disable))
+							{
 								addErrorMessage(nameRange(fd2), KEY,
 									"Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.");
 							}
@@ -96,12 +99,14 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 		import dmd.astenums : MODFlags, STC;
 		import std.stdio : writeln;
 
-		if (scd && (scd.stc & STC.const_ || scd.stc & STC.immutable_ || scd.stc & STC.wild)) {
+		if (scd && (scd.stc & STC.const_ || scd.stc & STC.immutable_ || scd.stc & STC.wild))
+		{
 			return true;
 		}
 
 		if(fd.type && (fd.type.mod == MODFlags.const_ ||
-			fd.type.mod == MODFlags.immutable_ || fd.type.mod == MODFlags.wild)) {
+			fd.type.mod == MODFlags.immutable_ || fd.type.mod == MODFlags.wild))
+			{
 				return true;
 			}
 

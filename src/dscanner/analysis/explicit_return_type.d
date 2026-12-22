@@ -56,7 +56,8 @@ extern (C++) class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(func);
 
-		if (isReported(func)) {
+		if (isReported(func))
+		{
 			reportAuto(func);
 		}
 
@@ -80,7 +81,8 @@ extern (C++) class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VarDeclaration declaration)
 	{
-		if (usesTemplateInstance(declaration)) {
+		if (usesTemplateInstance(declaration))
+		{
 			templatedLocals ~= declaration.ident.toString().idup;
 		}
 	}

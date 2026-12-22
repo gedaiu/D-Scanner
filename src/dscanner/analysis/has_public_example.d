@@ -46,11 +46,13 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests) {
+		if (skipTests)
+		{
 			return;
 		}
 
-		if (unitTestDecl.comment() !is null) {
+		if (unitTestDecl.comment() !is null)
+		{
 			isDocumented = true;
 		}
 	}
@@ -62,7 +64,8 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
 	{
-		if (!hasIgnorableStorageClass(storageClassDecl.stc)) {
+		if (!hasIgnorableStorageClass(storageClassDecl.stc))
+		{
 			super.visit(storageClassDecl);
 		}
 		else
@@ -85,7 +88,8 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 			|| visibilityKind == Visibility.Kind.package_
 			|| visibilityKind == Visibility.Kind.protected_;
 
-		if (isPrivate) {
+		if (isPrivate)
+		{
 			checkLastDecl();
 		}
 		else
@@ -108,7 +112,8 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 			static if (is(NodeType == AST.TemplateDeclaration))
 			{
-				if (shouldTemplateBeSkipped(node)) {
+				if (shouldTemplateBeSkipped(node))
+				{
 					return;
 				}
 			}
@@ -119,7 +124,8 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 			{
 				string comment = to!string(node.comment());
 
-				if (comment.strip().toLower() == "ditto") {
+				if (comment.strip().toLower() == "ditto")
+				{
 					return;
 				}
 			}
@@ -142,13 +148,17 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	private bool shouldTemplateBeSkipped(AST.TemplateDeclaration templateDecl)
 	{
-		if (templateDecl.members is null) {
+		if (templateDecl.members is null)
+		{
 			return false;
 		}
 
-		foreach (member; *(templateDecl.members)) {
-			if (auto var = member.isVarDeclaration()) {
-				if (hasIgnorableStorageClass(var.storage_class)) {
+		foreach (member; *(templateDecl.members))
+		{
+			if (auto var = member.isVarDeclaration())
+			{
+				if (hasIgnorableStorageClass(var.storage_class))
+				{
 					return true;
 		}
 			}

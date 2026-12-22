@@ -21,13 +21,15 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 		super.visitFuncBody(func);
 		auto body_ = func.fbody ? func.fbody.isCompoundStatement() : null;
 
-		if (body_ is null || body_.statements.length != 1 || func.isUnitTestDeclaration() !is null) {
+		if (body_ is null || body_.statements.length != 1 || func.isUnitTestDeclaration() !is null)
+		{
 			return;
 		}
 
 		auto soleIf = body_.statements.opIndex(0).isIfStatement();
 
-		if (soleIf is null || soleIf.elsebody !is null || isEmptyBlock(soleIf.ifbody) || isGuardClause(soleIf.ifbody)) {
+		if (soleIf is null || soleIf.elsebody !is null || isEmptyBlock(soleIf.ifbody) || isGuardClause(soleIf.ifbody))
+		{
 			return;
 		}
 
@@ -48,11 +50,13 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static bool isGuardClause(AST.Statement stmt)
 	{
-		if (auto scoped = stmt.isScopeStatement()) {
+		if (auto scoped = stmt.isScopeStatement())
+		{
 			return isGuardClause(scoped.statement);
 		}
 
-		if (auto block = stmt.isCompoundStatement()) {
+		if (auto block = stmt.isCompoundStatement())
+		{
 			return block.statements.length == 1 && isGuardClause(block.statements.opIndex(0));
 		}
 

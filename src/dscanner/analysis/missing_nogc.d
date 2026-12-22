@@ -43,8 +43,10 @@ extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		if (conditional.elsedecl !is null) {
-			foreach (declaration; *conditional.elsedecl) {
+		if (conditional.elsedecl !is null)
+		{
+			foreach (declaration; *conditional.elsedecl)
+			{
 				declaration.accept(this);
 		}
 			}
@@ -61,7 +63,8 @@ extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		if (isReported(func)) {
+		if (isReported(func))
+		{
 			addErrorMessage([func.loc.fileOffset, func.loc.fileOffset + func.ident.toString().length], KEY,
 				MESSAGE.format(func.ident.toString()));
 		}

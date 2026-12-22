@@ -25,7 +25,8 @@ mixin template TestScope(AST)
 
 	extern (D) private static const(char)[] calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp()) {
+		if (auto identifier = callee.isIdentifierExp())
+		{
 			return identifier.ident.toString();
 		}
 
@@ -57,13 +58,15 @@ mixin template TestScope(AST)
 		import std.algorithm.iteration : filter;
 		import std.algorithm.searching : canFind;
 
-		if (!testCallNames.canFind(calleeName(call.e1))) {
+		if (!testCallNames.canFind(calleeName(call.e1)))
+		{
 			return super.visit(call);
 		}
 
 		call.e1.accept(this);
 
-		if (call.arguments is null) {
+		if (call.arguments is null)
+		{
 			return;
 		}
 

@@ -37,11 +37,13 @@ extern(C++) class OpEqualsWithoutToHashCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "opEquals") {
+		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "opEquals")
+		{
 			hasOpEquals = true;
 		}
 
-		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "toHash") {
+		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "toHash")
+		{
 			hasToHash = true;
 		}
 	}
@@ -50,7 +52,8 @@ extern(C++) class OpEqualsWithoutToHashCheck(AST) : BaseAnalyzerDmd
 	{
 		bool hasOpEquals, hasToHash;
 
-		if (!ad.members) {
+		if (!ad.members)
+		{
 			return;
 		}
 	

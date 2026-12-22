@@ -32,7 +32,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 		super.visit(moduleDeclaration);
 		auto freeSignatures = signatures.filter!(signature => !callbackShapes.canFind(signature.typeShape)).array;
 
-		foreach (signature; freeSignatures) {
+		foreach (signature; freeSignatures)
+		{
 			reportClump(signature, freeSignatures);
 		}
 	}
@@ -42,7 +43,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	{
 		auto callbackType = aliasDeclaration.type ? callbackFunctionType(aliasDeclaration.type) : null;
 
-		if (callbackType !is null) {
+		if (callbackType !is null)
+		{
 			callbackShapes ~= parametersOf(callbackType).map!(parameter => parameter.type).array.sort.array;
 		}
 
@@ -53,7 +55,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	{
 		auto functionType = function_.type ? function_.type.isTypeFunction() : null;
 
-		if (function_.ident !is null && functionType !is null) {
+		if (function_.ident !is null && functionType !is null)
+		{
 			record(function_, functionType);
 		}
 
@@ -74,8 +77,10 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 
 		Parameter[] parameters;
 
-		foreach (parameter; functionType.parameterList.parameters ? (*functionType.parameterList.parameters)[] : null) {
-			if (parameter.type !is null) {
+		foreach (parameter; functionType.parameterList.parameters ? (*functionType.parameterList.parameters)[] : null)
+		{
+			if (parameter.type !is null)
+			{
 				parameters ~= Parameter(parameter.ident ? parameter.ident.toString().idup : "",
 					parameter.type.toChars().fromStringz.idup);
 		}
@@ -88,7 +93,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	{
 		auto pointer = type.isTypePointer();
 
-		if (pointer !is null && pointer.next !is null) {
+		if (pointer !is null && pointer.next !is null)
+		{
 			return pointer.next.isTypeFunction();
 		}
 
@@ -104,7 +110,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 		{
 			const sameTyped = signature.parameters.count!(parameter => parameter.type == type);
 
-			if (sameTyped >= minSamePrimitive) {
+			if (sameTyped >= minSamePrimitive)
+			{
 				addErrorMessage(signature.range, KEY, PRIMITIVE_MESSAGE.format(signature.name, sameTyped, type));
 			}
 		}
@@ -119,7 +126,8 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 			.filter!(common => common.length >= minClumpSize)
 			.array;
 
-		if (shared_.length == 0) {
+		if (shared_.length == 0)
+		{
 			return;
 		}
 

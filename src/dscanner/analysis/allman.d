@@ -49,7 +49,8 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
@@ -73,17 +74,20 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 			if (tokens[i].value == TOK.leftCurly && curLine == prevTokenLine)
 			{
 				// ignore struct initialization
-				if (tokens[i - 1].value == TOK.assign) {
+				if (tokens[i - 1].value == TOK.assign)
+				{
 					continue;
 				}
 
 				// ignore duplicate braces
-				if (tokens[i - 1].value == TOK.leftCurly && tokens[i - 2].loc.linnum != curLine) {
+				if (tokens[i - 1].value == TOK.leftCurly && tokens[i - 2].loc.linnum != curLine)
+				{
 					continue;
 				}
 
 				// ignore inline { } braces
-				if (curLine != tokens[i + 1].loc.linnum) {
+				if (curLine != tokens[i + 1].loc.linnum)
+				{
 					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
 				}
 			}
@@ -91,12 +95,14 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 			if (tokens[i].value == TOK.rightCurly && curLine == prevTokenLine)
 			{
 				// ignore duplicate braces
-				if (tokens[i-1].value == TOK.rightCurly && tokens[i - 2].loc.linnum != curLine) {
+				if (tokens[i-1].value == TOK.rightCurly && tokens[i - 2].loc.linnum != curLine)
+				{
 					continue;
 				}
 
 				// ignore inline { } braces
-				if (!tokens[0 .. i].retro.until!(t => t.loc.linnum != curLine).canFind!(t => t.value == TOK.leftCurly)) {
+				if (!tokens[0 .. i].retro.until!(t => t.loc.linnum != curLine).canFind!(t => t.value == TOK.leftCurly))
+				{
 					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
 				}
 			}

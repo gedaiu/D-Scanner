@@ -21,8 +21,10 @@ extern (C++) class ClosingBraceCommentCheck(AST) : BaseAnalyzerDmd
 	{
 		const skipped = skipTests ? unittestExtents(source) : null;
 
-		foreach (comment; commentsAfterClosingBrace(source)) {
-			if (!skipped.isWithin(comment[0])) {
+		foreach (comment; commentsAfterClosingBrace(source))
+		{
+			if (!skipped.isWithin(comment[0]))
+			{
 				addErrorMessage(comment, KEY, MESSAGE);
 		}
 			}
@@ -45,14 +47,16 @@ private size_t[2][] commentsAfterClosingBrace(const(char)[] source)
 		const isCommentOnBraceLine = token.value == TOK.comment && (followsLineStartBrace || followsBraceSemicolon)
 			&& lineStartOf(source, token.start) <= braceOffset;
 
-		if (isCommentOnBraceLine) {
+		if (isCommentOnBraceLine)
+		{
 			comments ~= [token.start, token.start + source[token.start .. token.end].lineSplitter.front.length];
 		}
 
 		followsBraceSemicolon = token.value == TOK.semicolon && followsLineStartBrace;
 		followsLineStartBrace = token.value == TOK.rightCurly && startsLine(source, token.start);
 
-		if (followsLineStartBrace) {
+		if (followsLineStartBrace)
+		{
 			braceOffset = token.start;
 		}
 	}

@@ -118,7 +118,8 @@ Module parseDmdModule(string fileName, string sourceCode)
 
 	auto code = sourceCode;
 
-	if (code[$ - 1] != '\0') {
+	if (code[$ - 1] != '\0')
+	{
 		code ~= '\0';
 	}
 
@@ -186,7 +187,8 @@ MessageSet analyzeDmd(string fileName, ASTCodegen.Module m, const char[] moduleN
 	{
 		m.accept(visitor);
 
-		foreach (message; visitor.messages) {
+		foreach (message; visitor.messages)
+		{
 			set.insert(message);
 		}
 	}
@@ -199,175 +201,206 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 {
 	BaseAnalyzerDmd[] visitors;
 
-	if (moduleName.shouldRunDmd!(ObjectConstCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ObjectConstCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ObjectConstCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(EnumArrayVisitor!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(EnumArrayVisitor!ASTCodegen)(config))
+	{
 		visitors ~= new EnumArrayVisitor!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(DeleteCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(DeleteCheck!ASTCodegen)(config))
+	{
 		visitors ~= new DeleteCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(FinalAttributeChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(FinalAttributeChecker!ASTCodegen)(config))
+	{
 		visitors ~= new FinalAttributeChecker!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(ImportSortednessCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ImportSortednessCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ImportSortednessCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(IncorrectInfiniteRangeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(IncorrectInfiniteRangeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new IncorrectInfiniteRangeCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(RedundantAttributesCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(RedundantAttributesCheck!ASTCodegen)(config))
+	{
 		visitors ~= new RedundantAttributesCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(LengthSubtractionCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(LengthSubtractionCheck!ASTCodegen)(config))
+	{
 		visitors ~= new LengthSubtractionCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(AliasSyntaxCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AliasSyntaxCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AliasSyntaxCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(ExplicitlyAnnotatedUnittestCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ExplicitlyAnnotatedUnittestCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ExplicitlyAnnotatedUnittestCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(ConstructorCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ConstructorCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ConstructorCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(AssertWithoutMessageCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AssertWithoutMessageCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AssertWithoutMessageCheck!ASTCodegen(
 			fileName,
 			config.assert_without_msg == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(LocalImportCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(LocalImportCheck!ASTCodegen)(config))
+	{
 		visitors ~= new LocalImportCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(OpEqualsWithoutToHashCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(OpEqualsWithoutToHashCheck!ASTCodegen)(config))
+	{
 		visitors ~= new OpEqualsWithoutToHashCheck!ASTCodegen(
 			fileName,
 			config.opequals_tohash_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(TrustTooMuchCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(TrustTooMuchCheck!ASTCodegen)(config))
+	{
 		visitors ~= new TrustTooMuchCheck!ASTCodegen(
 			fileName,
 			config.trust_too_much == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AutoRefAssignmentCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AutoRefAssignmentCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AutoRefAssignmentCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(LogicPrecedenceCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(LogicPrecedenceCheck!ASTCodegen)(config))
+	{
 		visitors ~= new LogicPrecedenceCheck!ASTCodegen(
 			fileName,
 			config.logical_precedence_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnusedLabelCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnusedLabelCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UnusedLabelCheck!ASTCodegen(
 			fileName,
 			config.unused_label_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(BuiltinPropertyNameCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(BuiltinPropertyNameCheck!ASTCodegen)(config))
+	{
 		visitors ~= new BuiltinPropertyNameCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(PokemonExceptionCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(PokemonExceptionCheck!ASTCodegen)(config))
+	{
 		visitors ~= new PokemonExceptionCheck!ASTCodegen(
 			fileName,
 			config.exception_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(BackwardsRangeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(BackwardsRangeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new BackwardsRangeCheck!ASTCodegen(
 			fileName,
 			config.backwards_range_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ProperlyDocumentedPublicFunctions!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ProperlyDocumentedPublicFunctions!ASTCodegen)(config))
+	{
 		visitors ~= new ProperlyDocumentedPublicFunctions!ASTCodegen(
 			fileName,
 			config.properly_documented_public_functions == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(RedundantParenCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(RedundantParenCheck!ASTCodegen)(config))
+	{
 		visitors ~= new RedundantParenCheck!ASTCodegen(
 			fileName,
 			config.redundant_parens_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(StaticIfElse!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(StaticIfElse!ASTCodegen)(config))
+	{
 		visitors ~= new StaticIfElse!ASTCodegen(
 			fileName,
 			config.static_if_else_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UselessAssertCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UselessAssertCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UselessAssertCheck!ASTCodegen(
 			fileName,
 			config.useless_assert_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AsmStyleCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AsmStyleCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AsmStyleCheck!ASTCodegen(
 			fileName,
 			config.asm_style_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(RedundantStorageClassCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(RedundantStorageClassCheck!ASTCodegen)(config))
+	{
 		visitors ~= new RedundantStorageClassCheck!ASTCodegen(
 			fileName,
 			config.redundant_storage_classes == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(NumberStyleCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NumberStyleCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NumberStyleCheck!ASTCodegen(
 			fileName,
 			config.number_style_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(IfElseSameCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(IfElseSameCheck!ASTCodegen)(config))
+	{
 		visitors ~= new IfElseSameCheck!ASTCodegen(
 			fileName,
 			config.if_else_same_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(NestedIfCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NestedIfCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NestedIfCheck!ASTCodegen(
 			fileName,
 			config.nested_if_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ElseIfChainCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ElseIfChainCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ElseIfChainCheck!ASTCodegen(
 			fileName,
 			config.else_if_chain_check == Check.skipTests && !ut,
@@ -375,14 +408,16 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(StatementSpacingCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(StatementSpacingCheck!ASTCodegen)(config))
+	{
 		visitors ~= new StatementSpacingCheck!ASTCodegen(
 			fileName,
 			config.statement_spacing_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AttributeLineCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AttributeLineCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AttributeLineCheck!ASTCodegen(
 			fileName,
 			config.attribute_line_check == Check.skipTests && !ut,
@@ -390,7 +425,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CallWrapCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CallWrapCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CallWrapCheck!ASTCodegen(
 			fileName,
 			config.call_wrap_check == Check.skipTests && !ut,
@@ -398,21 +434,24 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AppendInLoopCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AppendInLoopCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AppendInLoopCheck!ASTCodegen(
 			fileName,
 			config.append_in_loop_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ArrayIterationCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ArrayIterationCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ArrayIterationCheck!ASTCodegen(
 			fileName,
 			config.array_iteration_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(NonFinalClassCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NonFinalClassCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NonFinalClassCheck!ASTCodegen(
 			fileName,
 			config.non_final_class_check == Check.skipTests && !ut,
@@ -420,14 +459,16 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MissingNogcCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MissingNogcCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MissingNogcCheck!ASTCodegen(
 			fileName,
 			config.missing_nogc_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(RawLoopCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(RawLoopCheck!ASTCodegen)(config))
+	{
 		visitors ~= new RawLoopCheck!ASTCodegen(
 			fileName,
 			config.raw_loop_check == Check.skipTests && !ut,
@@ -435,21 +476,24 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NestedLoopCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NestedLoopCheck!ASTCodegen(
 			fileName,
 			config.nested_loop_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(EarlyReturnCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(EarlyReturnCheck!ASTCodegen)(config))
+	{
 		visitors ~= new EarlyReturnCheck!ASTCodegen(
 			fileName,
 			config.early_return_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MaxBooleanOperatorsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MaxBooleanOperatorsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MaxBooleanOperatorsCheck!ASTCodegen(
 			fileName,
 			config.max_boolean_operators_check == Check.skipTests && !ut,
@@ -457,21 +501,24 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(EnforceCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(EnforceCheck!ASTCodegen)(config))
+	{
 		visitors ~= new EnforceCheck!ASTCodegen(
 			fileName,
 			config.enforce_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CatchControlFlowCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CatchControlFlowCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CatchControlFlowCheck!ASTCodegen(
 			fileName,
 			config.catch_control_flow_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(PolymorphismCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(PolymorphismCheck!ASTCodegen)(config))
+	{
 		visitors ~= new PolymorphismCheck!ASTCodegen(
 			fileName,
 			config.polymorphism_check == Check.skipTests && !ut,
@@ -480,7 +527,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MemberChainCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MemberChainCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MemberChainCheck!ASTCodegen(
 			fileName,
 			config.member_chain_check == Check.skipTests && !ut,
@@ -489,7 +537,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(VagueNamesCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(VagueNamesCheck!ASTCodegen)(config))
+	{
 		visitors ~= new VagueNamesCheck!ASTCodegen(
 			fileName,
 			config.vague_names_check == Check.skipTests && !ut,
@@ -498,7 +547,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(NegativeNamesCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NegativeNamesCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NegativeNamesCheck!ASTCodegen(
 			fileName,
 			config.negative_names_check == Check.skipTests && !ut,
@@ -506,14 +556,16 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ExplicitReturnTypeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ExplicitReturnTypeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ExplicitReturnTypeCheck!ASTCodegen(
 			fileName,
 			config.explicit_return_type_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(FlagParamsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new FlagParamsCheck!ASTCodegen(
 			fileName,
 			config.flag_params_check == Check.skipTests && !ut,
@@ -521,21 +573,24 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ParamMutationCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ParamMutationCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ParamMutationCheck!ASTCodegen(
 			fileName,
 			config.param_mutation_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CalleeBelowCallerCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CalleeBelowCallerCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CalleeBelowCallerCheck!ASTCodegen(
 			fileName,
 			config.callee_below_caller_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(DeclareNearUseCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(DeclareNearUseCheck!ASTCodegen)(config))
+	{
 		visitors ~= new DeclareNearUseCheck!ASTCodegen(
 			fileName,
 			config.declare_near_use_check == Check.skipTests && !ut,
@@ -543,7 +598,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MaxCommentLinesCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MaxCommentLinesCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MaxCommentLinesCheck!ASTCodegen(
 			fileName,
 			config.max_comment_lines_check == Check.skipTests,
@@ -558,35 +614,40 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CommentedCodeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CommentedCodeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CommentedCodeCheck!ASTCodegen(
 			fileName,
 			config.commented_code_check == Check.skipTests
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ClosingBraceCommentCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ClosingBraceCommentCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ClosingBraceCommentCheck!ASTCodegen(
 			fileName,
 			config.closing_brace_comment_check == Check.skipTests
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(HybridClassCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(HybridClassCheck!ASTCodegen)(config))
+	{
 		visitors ~= new HybridClassCheck!ASTCodegen(
 			fileName,
 			config.hybrid_class_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(HiddenConceptCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(HiddenConceptCheck!ASTCodegen)(config))
+	{
 		visitors ~= new HiddenConceptCheck!ASTCodegen(
 			fileName,
 			config.hidden_concept_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ForbiddenImportsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ForbiddenImportsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ForbiddenImportsCheck!ASTCodegen(
 			fileName,
 			config.forbidden_imports_check == Check.skipTests && !ut,
@@ -594,7 +655,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CrossLayerImportCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CrossLayerImportCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CrossLayerImportCheck!ASTCodegen(
 			fileName,
 			config.cross_layer_import_check == Check.skipTests && !ut,
@@ -602,7 +664,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(ParameterClumpCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ParameterClumpCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ParameterClumpCheck!ASTCodegen(
 			fileName,
 			config.parameter_clump_check == Check.skipTests && !ut,
@@ -611,7 +674,8 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(FeatureEnvyCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(FeatureEnvyCheck!ASTCodegen)(config))
+	{
 		visitors ~= new FeatureEnvyCheck!ASTCodegen(
 			fileName,
 			config.feature_envy_check == Check.skipTests && !ut,
@@ -621,14 +685,16 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnusedImportsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnusedImportsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UnusedImportsCheck!ASTCodegen(
 			fileName,
 			config.unused_imports_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(DuplicateCodeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(DuplicateCodeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new DuplicateCodeCheck!ASTCodegen(
 			fileName,
 			config.duplicate_code_check == Check.skipTests && !ut,
@@ -638,67 +704,80 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnittestStringNameCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnittestStringNameCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UnittestStringNameCheck!ASTCodegen(
 			fileName,
 			config.unittest_string_name_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MaxAssertsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MaxAssertsCheck!ASTCodegen(fileName, config.max_asserts);
 	}
 
-	if (moduleName.shouldRunDmd!(TestConditionalsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(TestConditionalsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new TestConditionalsCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(TestLoopsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(TestLoopsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new TestLoopsCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(TestNameShouldCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(TestNameShouldCheck!ASTCodegen)(config))
+	{
 		visitors ~= new TestNameShouldCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(DeclarationSpacingCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(DeclarationSpacingCheck!ASTCodegen)(config))
+	{
 		visitors ~= new DeclarationSpacingCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(NondeterministicTestsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(NondeterministicTestsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new NondeterministicTestsCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(ModuleNameMatchesFileCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ModuleNameMatchesFileCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ModuleNameMatchesFileCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(PublicImportOnlyModuleCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(PublicImportOnlyModuleCheck!ASTCodegen)(config))
+	{
 		visitors ~= new PublicImportOnlyModuleCheck!ASTCodegen(
 			fileName,
 			config.public_import_only_module_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(TestImportsSubjectCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(TestImportsSubjectCheck!ASTCodegen)(config))
+	{
 		visitors ~= new TestImportsSubjectCheck!ASTCodegen(fileName);
 	}
 
-	if (moduleName.shouldRunDmd!(ForwardingClassCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(ForwardingClassCheck!ASTCodegen)(config))
+	{
 		visitors ~= new ForwardingClassCheck!ASTCodegen(
 			fileName,
 			config.forwarding_class_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(HttpTimeoutCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(HttpTimeoutCheck!ASTCodegen)(config))
+	{
 		visitors ~= new HttpTimeoutCheck!ASTCodegen(
 			fileName,
 			config.http_timeout_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(CyclomaticComplexityCheck!ASTCodegen)(config))
+	{
 		visitors ~= new CyclomaticComplexityCheck!ASTCodegen(
 			fileName,
 			config.cyclomatic_complexity == Check.skipTests && !ut,
@@ -706,28 +785,33 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(LabelVarNameCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(LabelVarNameCheck!ASTCodegen)(config))
+	{
 		visitors ~= new LabelVarNameCheck!ASTCodegen(
 			fileName,
 			config.label_var_same_name_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(LambdaReturnCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(LambdaReturnCheck!ASTCodegen)(config))
+	{
 		visitors ~= new LambdaReturnCheck!ASTCodegen(
 			fileName,
 			config.lambda_return_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AlwaysCurlyCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AlwaysCurlyCheck!ASTCodegen)(config))
+	{
 		visitors ~= new AlwaysCurlyCheck!ASTCodegen(
 			fileName,
-			config.always_curly_check == Check.skipTests && !ut
+			config.always_curly_check == Check.skipTests && !ut,
+			config.brace_style == "allman"
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(StyleChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(StyleChecker!ASTCodegen)(config))
+	{
 		visitors ~= new StyleChecker!ASTCodegen(
 			fileName,
 			config.style_check == Check.skipTests && !ut,
@@ -735,56 +819,64 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(AutoFunctionChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(AutoFunctionChecker!ASTCodegen)(config))
+	{
 		visitors ~= new AutoFunctionChecker!ASTCodegen(
 			fileName,
 			config.auto_function_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnusedParameterCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnusedParameterCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UnusedParameterCheck!ASTCodegen(
 			fileName,
 			config.unused_parameter_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnusedVariableCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnusedVariableCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UnusedVariableCheck!ASTCodegen(
 			fileName,
 			config.unused_variable_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnmodifiedFinder!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnmodifiedFinder!ASTCodegen)(config))
+	{
 		visitors ~= new UnmodifiedFinder!ASTCodegen(
 			fileName,
 			config.could_be_immutable_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(BodyOnDisabledFuncsCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(BodyOnDisabledFuncsCheck!ASTCodegen)(config))
+	{
 		visitors ~= new BodyOnDisabledFuncsCheck!ASTCodegen(
 			fileName,
 			config.body_on_disabled_func_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UselessInitializerChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UselessInitializerChecker!ASTCodegen)(config))
+	{
 		visitors ~= new UselessInitializerChecker!ASTCodegen(
 			fileName,
 			config.useless_initializer == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(HasPublicExampleCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(HasPublicExampleCheck!ASTCodegen)(config))
+	{
 		visitors ~= new HasPublicExampleCheck!ASTCodegen(
 			fileName,
 			config.has_public_example == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!LineLengthCheck(config)) {
+	if (moduleName.shouldRunDmd!LineLengthCheck(config))
+	{
 		visitors ~= new LineLengthCheck(
 			fileName,
 			config.long_line_check == Check.skipTests && !ut,
@@ -792,49 +884,56 @@ BaseAnalyzerDmd[] getDmdAnalyzersForModuleAndConfig(string fileName, const Stati
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UnusedResultChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UnusedResultChecker!ASTCodegen)(config))
+	{
 		visitors ~= new UnusedResultChecker!ASTCodegen(
 			fileName,
 			config.unused_result == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(VcallCtorChecker!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(VcallCtorChecker!ASTCodegen)(config))
+	{
 		visitors ~= new VcallCtorChecker!ASTCodegen(
 			fileName,
 			config.vcall_in_ctor == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!AllManCheck(config)) {
+	if (moduleName.shouldRunDmd!AllManCheck(config))
+	{
 		visitors ~= new AllManCheck(
 			fileName,
 			config.allman_braces_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(MismatchedArgumentCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(MismatchedArgumentCheck!ASTCodegen)(config))
+	{
 		visitors ~= new MismatchedArgumentCheck!ASTCodegen(
 			fileName,
 			config.mismatched_args_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(IfConstraintsIndentCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(IfConstraintsIndentCheck!ASTCodegen)(config))
+	{
 		visitors ~= new IfConstraintsIndentCheck!ASTCodegen(
 			fileName,
 			config.if_constraints_indent == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(UndocumentedDeclarationCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(UndocumentedDeclarationCheck!ASTCodegen)(config))
+	{
 		visitors ~= new UndocumentedDeclarationCheck!ASTCodegen(
 			fileName,
 			config.undocumented_declaration_check == Check.skipTests && !ut
 		);
 	}
 
-	if (moduleName.shouldRunDmd!(FunctionAttributeCheck!ASTCodegen)(config)) {
+	if (moduleName.shouldRunDmd!(FunctionAttributeCheck!ASTCodegen)(config))
+	{
 		visitors ~= new FunctionAttributeCheck!ASTCodegen(
 			fileName,
 			config.function_attribute_check == Check.skipTests && !ut
@@ -856,12 +955,14 @@ private bool shouldRunDmd(check : BaseAnalyzerDmd)(const char[] moduleName, cons
 {
 	enum string a = check.name;
 
-	if (mixin("config." ~ a) == Check.disabled) {
+	if (mixin("config." ~ a) == Check.disabled)
+	{
 		return false;
 	}
 
 	// By default, run the check
-	if (!moduleName.length) {
+	if (!moduleName.length)
+	{
 		return true;
 	}
 
@@ -869,7 +970,8 @@ private bool shouldRunDmd(check : BaseAnalyzerDmd)(const char[] moduleName, cons
 
 	// Check if there are filters are defined
 	// filters starting with a comma are invalid
-	if (filters.length == 0 || filters[0].length == 0) {
+	if (filters.length == 0 || filters[0].length == 0)
+	{
 		return true;
 	}
 
@@ -877,11 +979,13 @@ private bool shouldRunDmd(check : BaseAnalyzerDmd)(const char[] moduleName, cons
 	auto excluders = filters.filter!(f => f[0] == '-').map!(f => f[1..$]);
 
 	// exclusion has preference over inclusion
-	if (!excluders.empty && excluders.any!(s => moduleName.canFind(s))) {
+	if (!excluders.empty && excluders.any!(s => moduleName.canFind(s)))
+	{
 		return false;
 	}
 
-	if (!includers.empty) {
+	if (!includers.empty)
+	{
 		return includers.any!(s => moduleName.canFind(s));
 	}
 

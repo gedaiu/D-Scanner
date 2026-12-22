@@ -26,13 +26,15 @@ extern(C++) class AliasSyntaxCheck(AST) : BaseAnalyzerDmd
 		import dscanner.analysis.source_range : findToken;
 
 		// `alias a, b;` declares one AliasDeclaration per identifier, all at the `alias` token
-		if (ad.loc.fileOffset == lastReportedOffset) {
+		if (ad.loc.fileOffset == lastReportedOffset)
+		{
 			return;
 		}
 
 		auto tokens = lexAliasBody(source, ad.loc.fileOffset);
 
-		if (tokens.length == 0 || hasTopLevelAssign(tokens)) {
+		if (tokens.length == 0 || hasTopLevelAssign(tokens))
+		{
 			return;
 		}
 
@@ -40,7 +42,8 @@ extern(C++) class AliasSyntaxCheck(AST) : BaseAnalyzerDmd
 		const replacement = newSyntax(source, tokens);
 		AutoFix[] autofixes;
 
-		if (replacement.length) {
+		if (replacement.length)
+		{
 			autofixes ~= AutoFix.replacement(tokens[0].start, tokens[$ - 1].end, replacement,
 				"Rewrite alias to use assignment syntax");
 		}
@@ -75,17 +78,20 @@ private AliasToken[] lexAliasBody(const(char)[] source, size_t offset)
 
 	foreach (token; tokensFrom(source, offset).drop(1))
 	{
-		if (token.value == TOK.semicolon && depth == 0) {
+		if (token.value == TOK.semicolon && depth == 0)
+		{
 			break;
 		}
 
-		if (token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly) {
+		if (token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly)
+		{
 			depth--;
 		}
 
 		tokens ~= AliasToken(token.value, depth, token.start, token.end);
 
-		if (token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly) {
+		if (token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly)
+		{
 			depth++;
 		}
 	}
@@ -133,7 +139,8 @@ private string newSyntax(const(char)[] source, const AliasToken[] tokens)
 	{
 		const paramsIndex = findParameterList(tokens);
 
-		if (paramsIndex == 0) {
+		if (paramsIndex == 0)
+		{
 			return null;
 		}
 
@@ -152,7 +159,8 @@ private size_t findParameterList(const AliasToken[] tokens)
 	{
 		const isOpenParen = tokens[i].value == TOK.leftParenthesis && tokens[i].depth == 0;
 
-		if (isOpenParen && tokens[i - 1].value == TOK.identifier) {
+		if (isOpenParen && tokens[i - 1].value == TOK.identifier)
+		{
 			return i;
 		}
 	}

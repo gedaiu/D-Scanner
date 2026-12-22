@@ -50,7 +50,8 @@ extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
 			.filter!(block => limits[block.kind] >= 0 && block.lineCount > limits[block.kind])
 			.filter!(block => !skipped.isWithin(block.firstLine[0]));
 
-		foreach (block; tooLong) {
+		foreach (block; tooLong)
+		{
 			addErrorMessage(block.firstLine, KEY, format!MESSAGE(block.lineCount, limits[block.kind]));
 		}
 	}
@@ -74,11 +75,13 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 
 	foreach (token; tokensFrom(source, 0, true))
 	{
-		if (token.value != TOK.comment) {
+		if (token.value != TOK.comment)
+		{
 			isBeforeFirstToken = false;
 		}
 
-		if (token.value != TOK.comment || isBeforeFirstToken) {
+		if (token.value != TOK.comment || isBeforeFirstToken)
+		{
 			continue;
 		}
 
@@ -89,7 +92,8 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 		const isOwnLine = startsLine(source, token.start);
 		const isLineComment = kind == CommentKind.line || kind == CommentKind.docLine;
 
-		if (!isLineComment) {
+		if (!isLineComment)
+		{
 			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false, kind);
 		}
 		else if (isOwnLine && blocks.length && blocks[$ - 1].isOwnLine && blocks[$ - 1].kind == kind
@@ -109,19 +113,23 @@ private CommentKind kindOf(const(char)[] text)
 {
 	import std.algorithm.searching : startsWith;
 
-	if (text.startsWith("///")) {
+	if (text.startsWith("///"))
+	{
 		return CommentKind.docLine;
 	}
 
-	if (text.startsWith("//")) {
+	if (text.startsWith("//"))
+	{
 		return CommentKind.line;
 	}
 
-	if (text.startsWith("/**") && text != "/**/") {
+	if (text.startsWith("/**") && text != "/**/")
+	{
 		return CommentKind.docBlock;
 	}
 
-	if (text.startsWith("/++") && text != "/++/") {
+	if (text.startsWith("/++") && text != "/++/")
+	{
 		return CommentKind.docNesting;
 	}
 
@@ -182,7 +190,8 @@ version (unittest)
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd("test.d", parsed, "test", config)[].map!(message => message.startLine).array;
 
-		if (warnedLines != expectedLines) {
+		if (warnedLines != expectedLines)
+		{
 			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
 				file, line);
 		}

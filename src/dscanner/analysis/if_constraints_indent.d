@@ -37,7 +37,8 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
@@ -59,7 +60,8 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(templateDecl);
 
-		if (templateDecl.constraint is null || templateDecl.members is null) {
+		if (templateDecl.constraint is null || templateDecl.members is null)
+		{
 			return;
 		}
 

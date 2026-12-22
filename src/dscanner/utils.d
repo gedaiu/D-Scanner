@@ -12,22 +12,6 @@ import dmd.astbase : ASTBase;
 import dmd.parse : Parser;
 import dmd.astcodegen;
 
-private void processBOM(ref ubyte[] sourceCode, string fname)
-{
-	enum spec = "D-Scanner does not support %s-encoded files (%s)";
-	const BOMSeq bs = sourceCode.getBOM;
-
-	with(BOM) switch (bs.schema)
-	{
-	case none, utf8:
-		break;
-	default:
-		throw new EncodingException(spec.format(bs.schema, fname));
-	}
-
-	sourceCode = sourceCode[bs.sequence.length .. $];
-}
-
 unittest
 {
 	ubyte[] data = [0xEF, 0xBB, 0xBF, 'h', 'i', '!'];
@@ -56,12 +40,10 @@ unittest
 	}
 }
 
- data;
-}
-
 ubyte[] readFile(string fileName)
 {
-	if (fileName == "stdin") {
+	if (fileName == "stdin")
+	{
 		return readStdin();
 	}
 
@@ -77,17 +59,39 @@ ubyte[] readFile(string fileName)
 	return sourceCode;
 }
 
+private void processBOM(ref ubyte[] sourceCode, string fname)
+{
+	enum spec = "D-Scanner does not support %s-encoded files (%s)";
+	const BOMSeq bs = sourceCode.getBOM;
+
+	with(BOM) switch (bs.schema)
+	{
+	case none, utf8:
+		break;
+	default:
+		throw new EncodingException(spec.format(bs.schema, fname));
+	}
+
+	sourceCode = sourceCode[bs.sequence.length .. $];
+}
+
 ubyte[] readStdin()
 {
 	auto sourceCode = appender!(ubyte[])();
 	ubyte[4096] buf;
+
 	while (true)
 	{
 		auto b = stdin.rawRead(buf);
+
 		if (b.length == 0)
+		{
 			break;
+		}
+
 		sourceCode.put(b);
 	}
+
 	auto data = sourceCode.data;
 	data.processBOM("stdin");
 	return data;
@@ -117,27 +121,33 @@ string[] expandArgs(string[] args)
 	bool isFileSafe(T)(T a)
 	{
 		try
+		{
 			return isFile(a);
-		catch (FileException) {
+		}
+		catch (FileException)
+		{
 			return false;
 		}
 	}
 
 	string[] rVal;
 
-	if (args.length == 1) {
+	if (args.length == 1)
+	{
 		args ~= ".";
 	}
 
 	foreach (arg; args[1 .. $])
 	{
-		if (arg == "stdin" || isFileSafe(arg)) {
+		if (arg == "stdin" || isFileSafe(arg))
+		{
 			rVal ~= arg;
 		}
 		else
 			foreach (item; dirEntries(arg, SpanMode.breadth).map!(a => a.name))
 			{
-				if (isFileSafe(item) && (item.endsWith(`.d`) || item.endsWith(`.di`)) && !item.canFind(dirSeparator ~ '.')) {
+				if (isFileSafe(item) && (item.endsWith(`.d`) || item.endsWith(`.di`)) && !item.canFind(dirSeparator ~ '.'))
+				{
 					rVal ~= item;
 				}
 				else
@@ -174,7 +184,8 @@ in(base.isValidPath && potentialSubPath.isValidPath)
 	import std.path: isValidPath, relativePath;
 	import std.algorithm: canFind;
 
-	if(areSamePath(base, potentialSubPath)) {
+	if(areSamePath(base, potentialSubPath))
+	{
 		return true;
 	}
 
@@ -281,14 +292,16 @@ if (is(M == class))
 				}
 				else
 				{
-					if (m) {
+					if (m)
+					{
 						__traits(getMember, m, member)(a);
 					}
 				}
 			}
 			else
 			{
-				if (m) {
+				if (m)
+				{
 					__traits(getMember, m, member) = a;
 				}
 			}
@@ -351,7 +364,8 @@ const(char[]) getModuleName(ASTCodegen.ModuleDeclaration *mdptr)
 		import std.algorithm : map;
 		ASTCodegen.ModuleDeclaration md = *mdptr;
 		
-		if (md.packages.length != 0) {
+		if (md.packages.length != 0)
+		{
 			return join(md.packages.map!(e => e.toString()).array ~ md.id.toString().dup, ".");
 		}
 		else

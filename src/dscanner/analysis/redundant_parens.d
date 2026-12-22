@@ -23,7 +23,8 @@ extern (C++) class RedundantParenCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IfStatement s)
 	{
-		if (s.condition.parens) {
+		if (s.condition.parens)
+		{
 			addErrorMessage(cast(ulong) s.loc.linnum, cast(ulong) s.loc.charnum, KEY, MESSAGE);
 		}
 	}

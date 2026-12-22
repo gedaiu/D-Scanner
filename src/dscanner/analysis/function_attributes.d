@@ -50,13 +50,15 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
 
-		while (lexer.nextToken() != TOK.endOfFile) {
+		while (lexer.nextToken() != TOK.endOfFile)
+		{
 			tokens ~= lexer.token;
 		}
 	}
@@ -99,7 +101,8 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(fd);
 
-		if (fd.type is null) {
+		if (fd.type is null)
+		{
 			return;
 		}
 
@@ -140,7 +143,8 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 			string storageTok = getConstLikeStorage(tf.mod);
 			auto bodyStartToken = TOK.leftCurly;
 
-			if (fd.fbody is null) {
+			if (fd.fbody is null)
+			{
 				bodyStartToken = TOK.semicolon;
 			}
 
@@ -193,10 +197,12 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 					string modifier;
 
-					if (constLikeToken.value == TOK.const_) {
+					if (constLikeToken.value == TOK.const_)
+					{
 						modifier = " const";
 					}
-					else if (constLikeToken.value == TOK.inout_) {
+					else if (constLikeToken.value == TOK.inout_)
+					{
 						modifier = " inout";
 					}
 					else
@@ -220,15 +226,18 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 	private extern (D) string getConstLikeStorage(MOD mod)
 	{
-		if (mod & MODFlags.const_) {
+		if (mod & MODFlags.const_)
+		{
 			return "const";
 		}
 
-		if (mod & MODFlags.immutable_) {
+		if (mod & MODFlags.immutable_)
+		{
 			return "immutable";
 		}
 
-		if (mod & MODFlags.wild) {
+		if (mod & MODFlags.wild)
+		{
 			return "inout";
 		}
 

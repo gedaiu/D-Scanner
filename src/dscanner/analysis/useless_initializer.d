@@ -46,7 +46,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
 	{
-		if (shouldIgnoreDecl(userAttribute, KEY)) {
+		if (shouldIgnoreDecl(userAttribute, KEY))
+		{
 			return;
 		}
 
@@ -55,7 +56,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY)) {
+		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY))
+		{
 			return;
 		}
 
@@ -64,7 +66,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests) {
+		if (skipTests)
+		{
 			return;
 		}
 
@@ -75,13 +78,15 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StructDeclaration structDecl)
 	{
-		if (inTest || structDecl.ident is null) {
+		if (inTest || structDecl.ident is null)
+		{
 			return;
 		}
 
 		string structName = cast(string) structDecl.ident.toString();
 
-		if (isNestedStruct()) {
+		if (isNestedStruct())
+		{
 			structName = structStack[$ - 1] ~ "." ~ structName;
 		}
 
@@ -96,7 +101,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	private bool isNestedStruct()
 	{
-		if (structStack.length >= 1) {
+		if (structStack.length >= 1)
+		{
 			return visitedStructs[structStack[$ - 1]].isBeingVisited;
 		}
 
@@ -109,13 +115,15 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 		bool isDefaultCtor = ctorDeclaration.getParameterList().length() == 0;
 
-		if (structStack.length == 0 || !isDefaultCtor) {
+		if (structStack.length == 0 || !isDefaultCtor)
+		{
 			return;
 		}
 
 		auto structName = structStack[$ - 1];
 
-		if (!visitedStructs[structName].isBeingVisited || !visitedStructs[structName].shouldErrorOnInit) {
+		if (!visitedStructs[structName].isBeingVisited || !visitedStructs[structName].shouldErrorOnInit)
+		{
 			return;
 		}
 
@@ -131,7 +139,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 		// issue 474, manifest constants HAVE to be initialized initializer has to appear clearly in generated ddoc
 		// https://github.com/dlang-community/d-Scanner/issues/474
-		if (varDecl._init is null || varDecl.storage_class & STC.manifest || varDecl.comment()) {
+		if (varDecl._init is null || varDecl.storage_class & STC.manifest || varDecl.comment())
+		{
 			return;
 		}
 
@@ -141,17 +150,20 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 		{
 			bool isBasicType;
 
-			if (varDecl.type) {
+			if (varDecl.type)
+			{
 				isBasicType = isBasicTypeConstant(varDecl.type.ty);
 			}
 
-			if (isRedundantExpInit(expInit.exp, isBasicType)) {
+			if (isRedundantExpInit(expInit.exp, isBasicType))
+			{
 				addErrorMessage(extentOf(source, expInit.exp), KEY, msg);
 			}
 		}
 		else if (auto arrInit = varDecl._init.isArrayInitializer())
 		{
-			if (arrInit.dim == 0 && arrInit.index.length == 0 && arrInit.value.length == 0) {
+			if (arrInit.dim == 0 && arrInit.index.length == 0 && arrInit.value.length == 0)
+			{
 				addErrorMessage([arrInit.loc.fileOffset, balancedEnd(source, arrInit.loc.fileOffset, arrInit.loc.fileOffset)], KEY, msg);
 			}
 		}
@@ -164,13 +176,15 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	private bool isRedundantExpInit(AST.Expression exp, bool isBasicType)
 	{
-		if (auto intExp = exp.isIntegerExp()) {
+		if (auto intExp = exp.isIntegerExp())
+		{
 			return intExp.getInteger() == 0;
 		}
 
 		if (auto dotIdExp = exp.isDotIdExp())
 		{
-			if (dotIdExp.ident is null) {
+			if (dotIdExp.ident is null)
+			{
 				return false;
 			}
 
@@ -184,12 +198,14 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 			{
 				string structName = computeStructNameFromDotChain(dotIdExp);
 
-				if (structName in visitedStructs) {
+				if (structName in visitedStructs)
+				{
 					shouldLookForInit = visitedStructs[structName].shouldErrorOnInit;
 				}
 			}
 
-			if (shouldLookForInit) {
+			if (shouldLookForInit)
+			{
 				return cast(string) dotIdExp.ident.toString() == "init";
 			}
 
@@ -201,7 +217,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	private extern (D) string computeStructNameFromDotChain(AST.DotIdExp dotIdExp)
 	{
-		if (dotIdExp.ident is null) {
+		if (dotIdExp.ident is null)
+		{
 			return "";
 		}
 
@@ -212,7 +229,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 		{
 			auto dotIdParent = parent.isDotIdExp();
 
-			if (dotIdParent.ident is null) {
+			if (dotIdParent.ident is null)
+			{
 				return "";
 			}
 
@@ -226,7 +244,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 		{
 			string structName = cast(string) idExp.ident.toString();
 
-			if (name.length > 0) {
+			if (name.length > 0)
+			{
 				return structName = structName ~ "." ~ name[0 .. $ - 1];
 			}
 
@@ -246,7 +265,8 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 	// https://github.com/dlang-community/d-Scanner/issues/473
 	override void visit(AST.TraitsExp traitsExp)
 	{
-		if (traitsExp.ident.toString() != "compiles") {
+		if (traitsExp.ident.toString() != "compiles")
+		{
 			super.visit(traitsExp);
 		}
 	}

@@ -59,7 +59,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	{
 		auto collector = new ScopeImportCollector!AST;
 
-		if (scopeBody !is null) {
+		if (scopeBody !is null)
+		{
 			scopeBody.accept(collector);
 		}
 
@@ -92,7 +93,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	{
 		argumentDepth++;
 
-		foreach (argument; call.arguments ? (*call.arguments)[] : null) {
+		foreach (argument; call.arguments ? (*call.arguments)[] : null)
+		{
 			argument.accept(this);
 		}
 
@@ -110,27 +112,32 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 
 		foreach (index, name; names)
 		{
-			if (startsLine[index]) {
+			if (startsLine[index])
+			{
 				lineLinks ~= 0;
 			}
 
-			if (!valueSteps.canFind(name)) {
+			if (!valueSteps.canFind(name))
+			{
 				lineLinks[$ - 1]++;
 			}
 		}
 
-		if (valueSteps.canFind(names[$ - 1])) {
+		if (valueSteps.canFind(names[$ - 1]))
+		{
 			calledLinks = 0;
 		}
 
 		string[] identifiers;
 		AST.Expression root = chain;
 
-		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1) {
+		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+		{
 			identifiers = root.isDotIdExp().ident.toString().idup ~ identifiers;
 		}
 
-		if (auto rootIdentifier = root.isIdentifierExp()) {
+		if (auto rootIdentifier = root.isIdentifierExp())
+		{
 			identifiers = rootIdentifier.ident.toString().idup ~ identifiers;
 		}
 
@@ -139,7 +146,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		{
 			string[] typeIdentifiers = [rootType.ident.toString().idup];
 
-			foreach (member; rootType.idents[]) {
+			foreach (member; rootType.idents[])
+			{
 				typeIdentifiers ~= member.toString().idup;
 			}
 
@@ -152,11 +160,13 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		lineLinks[$ - 1] -= calledLinks;
 		const links = max(0, lineLinks.maxElement);
 
-		if (links > maxLinks) {
+		if (links > maxLinks)
+		{
 			addErrorMessage(chainExtent(chain), KEY, format!MESSAGE(links, maxLinks));
 		}
 
-		if (argumentDepth > 0 && names.length > 1 && startsLine.any) {
+		if (argumentDepth > 0 && names.length > 1 && startsLine.any)
+		{
 			addErrorMessage(receiverExtent(root), KEY, ARGUMENT_MESSAGE);
 		}
 
@@ -168,7 +178,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	{
 		string[] names;
 
-		for (AST.Expression link = chain; link.isDotIdExp() !is null; link = link.isDotIdExp().e1) {
+		for (AST.Expression link = chain; link.isDotIdExp() !is null; link = link.isDotIdExp().e1)
+		{
 			names = link.isDotIdExp().ident.toString().idup ~ names;
 		}
 
@@ -181,7 +192,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		AST.Expression[] links;
 		AST.Expression root = chain;
 
-		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1) {
+		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+		{
 			links ~= root;
 		}
 
@@ -204,14 +216,16 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		AST.Expression[] links;
 		AST.Expression root = chain;
 
-		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1) {
+		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+		{
 			links ~= root;
 		}
 
 		const rootExtent = receiverExtent(root);
 		size_t end = rootExtent[1];
 
-		foreach_reverse (link; links) {
+		foreach_reverse (link; links)
+		{
 			end = tokenAfter(source, findToken(source, end, TOK.dot).start).end;
 		}
 
@@ -224,7 +238,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		auto call = receiver.isCallExp();
 		auto callee = call is null ? null : call.e1.isDotIdExp();
 
-		if (callee is null) {
+		if (callee is null)
+		{
 			return extentOf(source, receiver);
 		}
 
@@ -245,14 +260,16 @@ extern (C++) private class ScopeImportCollector(AST) : ImportedModuleCollector!A
 
 	override void visit(AST.TemplateDeclaration declaration)
 	{
-		if (!isEponymousFunction(declaration)) {
+		if (!isEponymousFunction(declaration))
+		{
 			super.visit(declaration);
 		}
 	}
 
 	private static bool isEponymousFunction(AST.TemplateDeclaration declaration)
 	{
-		if (declaration.members is null || declaration.members.length != 1) {
+		if (declaration.members is null || declaration.members.length != 1)
+		{
 			return false;
 		}
 
@@ -278,8 +295,10 @@ private size_t importedPrefixLength(const string[][] importedModules, const stri
 
 	size_t longest;
 
-	foreach (importedModule; importedModules) {
-		if (importedModule.length > longest && identifiers.startsWith(importedModule)) {
+	foreach (importedModule; importedModules)
+	{
+		if (importedModule.length > longest && identifiers.startsWith(importedModule))
+		{
 			longest = importedModule.length;
 	}
 		}

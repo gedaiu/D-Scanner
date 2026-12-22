@@ -30,7 +30,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 			&& thrown !is null
 			&& (thrown.exp.isNewExp() !is null || thrown.exp.isNewAnonClassExp() !is null);
 
-		if (throwsNewException) {
+		if (throwsNewException)
+		{
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE,
 				enforceFix(stmt, thrown.exp.isNewExp()));
 		}
@@ -46,7 +47,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 		const hasOneArgument = created !is null && created.thisexp is null && created.arguments !is null
 			&& created.arguments.length == 1 && (created.names is null || (*created.names)[0].name is null);
 
-		if (!hasOneArgument) {
+		if (!hasOneArgument)
+		{
 			return null;
 		}
 
@@ -55,7 +57,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 		const statementEnd = endOfBody(conditionEnd);
 		const argumentsOpen = findToken(source, created.loc.fileOffset, TOK.leftParenthesis);
 
-		if (hasComment(stmt.loc.fileOffset, statementEnd) || argumentsOpen.start >= statementEnd) {
+		if (hasComment(stmt.loc.fileOffset, statementEnd) || argumentsOpen.start >= statementEnd)
+		{
 			return null;
 		}
 
@@ -75,7 +78,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 	{
 		auto next = tokensFrom(source, conditionEnd).front;
 
-		if (next.value == TOK.leftCurly) {
+		if (next.value == TOK.leftCurly)
+		{
 			return balancedEnd(source, next.start, next.start);
 		}
 
@@ -97,7 +101,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.regex : matchAll, matchFirst, regex;
 
-		if (isImportScheduled || matchFirst(source, regex(`std\.exception\s*[;,]|std\.exception\s*:[^;]*\benforce\b`))) {
+		if (isImportScheduled || matchFirst(source, regex(`std\.exception\s*[;,]|std\.exception\s*:[^;]*\benforce\b`)))
+		{
 			return null;
 		}
 
@@ -105,7 +110,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 
 		size_t insertAt;
 
-		foreach (topLevelImport; matchAll(source, regex(`(?m)^(?:public\s+|static\s+)?import\b[^;]*;[^\n]*\n`))) {
+		foreach (topLevelImport; matchAll(source, regex(`(?m)^(?:public\s+|static\s+)?import\b[^;]*;[^\n]*\n`)))
+		{
 			insertAt = topLevelImport.pre.length + topLevelImport.hit.length;
 		}
 
@@ -127,7 +133,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 		const operatorStart = condition.loc.fileOffset - (text.ptr - source.ptr);
 		const isInside = operatorStart < text.length;
 
-		if (condition.isNotExp() && text.startsWith("!")) {
+		if (condition.isNotExp() && text.startsWith("!"))
+		{
 			return text[1 .. $].strip;
 		}
 
@@ -136,19 +143,23 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 			const operator = text[operatorStart .. $];
 			const before = text[0 .. operatorStart];
 
-			if (operator.startsWith("==")) {
+			if (operator.startsWith("=="))
+			{
 				return before ~ "!=" ~ operator[2 .. $];
 			}
 
-			if (operator.startsWith("!=")) {
+			if (operator.startsWith("!="))
+			{
 				return before ~ "==" ~ operator[2 .. $];
 			}
 
-			if (operator.startsWith("!is")) {
+			if (operator.startsWith("!is"))
+			{
 				return before ~ "is" ~ operator[3 .. $];
 			}
 
-			if (operator.startsWith("is")) {
+			if (operator.startsWith("is"))
+			{
 				return before ~ "!is" ~ operator[2 .. $];
 			}
 		}
@@ -163,7 +174,8 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : all;
 		import std.ascii : isAlphaNum;
 
-		if (exceptionType == "Exception") {
+		if (exceptionType == "Exception")
+		{
 			return "enforce";
 		}
 
@@ -173,11 +185,13 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 
 	private AST.ThrowStatement soleThrow(AST.Statement body)
 	{
-		if (auto scoped = body.isScopeStatement()) {
+		if (auto scoped = body.isScopeStatement())
+		{
 			return soleThrow(scoped.statement);
 		}
 
-		if (auto compound = body.isCompoundStatement()) {
+		if (auto compound = body.isCompoundStatement())
+		{
 			return compound.statements.length == 1 ? soleThrow(compound.statements[0]) : null;
 		}
 

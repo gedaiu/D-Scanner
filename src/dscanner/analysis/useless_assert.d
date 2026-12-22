@@ -29,17 +29,20 @@ extern(C++) class UselessAssertCheck(AST) : BaseAnalyzerDmd
 	{
 		auto ie = ae.e1.isIntegerExp();
 
-		if (ie && ie.getInteger() != 0) {
+		if (ie && ie.getInteger() != 0)
+		{
 			addErrorMessage(extentOf(source, ae.e1), KEY, MESSAGE);
 		}
 
 		auto re = ae.e1.isRealExp();
 
-		if (re && re.value != 0) {
+		if (re && re.value != 0)
+		{
 			addErrorMessage(extentOf(source, ae.e1), KEY, MESSAGE);
 		}
 		
-		if (ae.e1.isStringExp() || ae.e1.isArrayLiteralExp() || ae.e1.isAssocArrayLiteralExp()) {
+		if (ae.e1.isStringExp() || ae.e1.isArrayLiteralExp() || ae.e1.isAssocArrayLiteralExp())
+		{
 			addErrorMessage(extentOf(source, ae.e1), KEY, MESSAGE);
 		}
 	}

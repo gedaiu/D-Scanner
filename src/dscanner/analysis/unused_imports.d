@@ -71,13 +71,15 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : countUntil, find;
 
-		if (isVisibleOutsideModule) {
+		if (isVisibleOutsideModule)
+		{
 			return;
 		}
 
 		const moduleName = importTokens.countUntil!(token => token.start == imported.loc.fileOffset);
 
-		if (moduleName < 0) {
+		if (moduleName < 0)
+		{
 			return;
 		}
 
@@ -92,7 +94,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		const isWholeStatement = statement.first == ownStart && statement.last == ownEnd;
 		auto statementRemoval = isWholeStatement ? removalOf(statement) : null;
 
-		if (imported.aliasId) {
+		if (imported.aliasId)
+		{
 			importNames ~= ImportedName(importTokens[moduleName - 2], imported.aliases.length
 				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start], "", FIX_NAME)]
 				: statementRemoval);
@@ -100,7 +103,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 
 		const isList = imported.aliases.length > 1;
 
-		if (isList) {
+		if (isList)
+		{
 			selectiveLists ~= SelectiveList(null, imported.aliasId ? null : statementRemoval);
 		}
 
@@ -161,28 +165,33 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	{
 		size_t start = statement.keywordStart;
 
-		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t')) {
+		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t'))
+		{
 			start--;
 		}
 
-		if (start > 0 && source[start - 1] != '\n') {
+		if (start > 0 && source[start - 1] != '\n')
+		{
 			return null;
 		}
 
 		size_t end = statement.semicolonEnd;
 
-		while (end < source.length && (source[end] == ' ' || source[end] == '\t')) {
+		while (end < source.length && (source[end] == ' ' || source[end] == '\t'))
+		{
 			end++;
 		}
 
 		const isAloneOnLine = end >= source.length || source[end] == '\n' || source[end] == '\r';
 		const lineBreak = start >= 2 && source[start - 2] == '\r' ? 2 : 1;
 
-		if (isAloneOnLine && start >= lineBreak) {
+		if (isAloneOnLine && start >= lineBreak)
+		{
 			return [AutoFix.replacement([start - lineBreak, end], "", FIX_NAME)];
 		}
 
-		if (end < source.length && source[end] == '\n') {
+		if (end < source.length && source[end] == '\n')
+		{
 			return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
 		}
 
@@ -195,7 +204,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 
 		auto scan = scanTokens(source);
 
-		if (scan.hidesNames) {
+		if (scan.hidesNames)
+		{
 			return;
 		}
 
@@ -208,7 +218,8 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		{
 			const text = source[imported.name.start .. imported.name.end];
 
-			if (text !in scan.usedNames) {
+			if (text !in scan.usedNames)
+			{
 				addErrorMessage([imported.name.start, imported.name.end], KEY, MESSAGE.format(text), imported.fixes);
 			}
 		}
@@ -237,11 +248,13 @@ private size_t[2][] unusedRuns(const bool[] isUnused)
 
 	foreach (position, unused; isUnused)
 	{
-		if (!unused) {
+		if (!unused)
+		{
 			continue;
 		}
 
-		if (runs.length && runs[$ - 1][1] == position) {
+		if (runs.length && runs[$ - 1][1] == position)
+		{
 			runs[$ - 1][1] = position + 1;
 		}
 		else
@@ -287,7 +300,8 @@ private TokenScan scanTokens(const(char)[] source)
 
 	foreach (token; tokensFrom(source, 0))
 	{
-		if (hidesNames(source, beforePrevious, previous, token)) {
+		if (hidesNames(source, beforePrevious, previous, token))
+		{
 			return TokenScan(true);
 		}
 
@@ -303,14 +317,18 @@ private TokenScan scanTokens(const(char)[] source)
 			scan.importStatements[$ - 1].last = scan.importTokens.length;
 		}
 
-		if (isInsideImport) {
+		if (isInsideImport)
+		{
 			scan.importTokens ~= token;
 		}
-		else if (token.value == TOK.identifier) {
+		else if (token.value == TOK.identifier)
+		{
 			scan.usedNames[source[token.start .. token.end].idup] = true;
 		}
-		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_) {
-			foreach (primitive; rangePrimitives) {
+		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_)
+		{
+			foreach (primitive; rangePrimitives)
+			{
 				scan.usedNames[primitive] = true;
 		}
 			}

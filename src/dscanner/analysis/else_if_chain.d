@@ -30,7 +30,8 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 		auto branches = isElseBranch ? null : chainBranches(stmt);
 		const elseIfCount = cast(int) branches.length - (lastElse(stmt) is null ? 1 : 2);
 
-		if (elseIfCount > maxElseIf && picksOneValue(branches)) {
+		if (elseIfCount > maxElseIf && picksOneValue(branches))
+		{
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY,
 				format!MESSAGE(branches.length));
 		}
@@ -45,7 +46,8 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 	{
 		AST.Statement[] branches;
 
-		for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null) {
+		for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null)
+		{
 			branches ~= link.ifbody;
 		}
 
@@ -57,7 +59,8 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 	{
 		auto link = stmt;
 
-		while (link.elsebody !is null && link.elsebody.isIfStatement() !is null) {
+		while (link.elsebody !is null && link.elsebody.isIfStatement() !is null)
+		{
 			link = link.elsebody.isIfStatement();
 		}
 
@@ -71,11 +74,13 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 
 		auto statements = new AST.Statement[branches.length];
 
-		foreach (index, branch; branches) {
+		foreach (index, branch; branches)
+		{
 			statements[index] = loneStatement(branch);
 		}
 
-		if (statements.all!(statement => statement !is null && statement.isReturnStatement() !is null)) {
+		if (statements.all!(statement => statement !is null && statement.isReturnStatement() !is null))
+		{
 			return true;
 		}
 
@@ -95,11 +100,13 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 
 			auto compound = statement.isCompoundStatement();
 
-			if (compound is null) {
+			if (compound is null)
+			{
 				return statement;
 			}
 
-			if (compound.statements.length != 1) {
+			if (compound.statements.length != 1)
+			{
 				return null;
 			}
 

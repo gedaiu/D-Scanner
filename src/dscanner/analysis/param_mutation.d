@@ -92,7 +92,8 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 
 		auto identifier = target.isIdentifierExp();
 
-		if (identifier is null || !parameterNames.canFind!"a is b"(identifier.ident)) {
+		if (identifier is null || !parameterNames.canFind!"a is b"(identifier.ident))
+		{
 			return;
 		}
 
@@ -112,7 +113,8 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 
 		auto functionType = func.type.isTypeFunction();
 
-		if (functionType is null || functionType.parameterList.parameters is null) {
+		if (functionType is null || functionType.parameterList.parameters is null)
+		{
 			return [];
 		}
 

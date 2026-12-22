@@ -48,20 +48,23 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, 1, errorSinkNull, &global.compileEnv);
 
-		while (lexer.nextToken() != TOK.endOfFile) {
+		while (lexer.nextToken() != TOK.endOfFile)
+		{
 			tokens ~= lexer.token;
 		}
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
 	{
-		if (shouldIgnoreDecl(userAttribute, KEY)) {
+		if (shouldIgnoreDecl(userAttribute, KEY))
+		{
 			return;
 		}
 
@@ -70,7 +73,8 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY)) {
+		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY))
+		{
 			return;
 		}
 
@@ -89,7 +93,8 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 		s.condition.accept(this);
 
-		if (s.ifbody) {
+		if (s.ifbody)
+		{
 			s.ifbody.accept(this);
 		}
         
@@ -128,7 +133,8 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 				AutoFix autofix2 =
 					AutoFix.insertionAt(ifStmt.endloc.fileOffset, braceEnd, "Wrap '{}' block around 'if'");
 
-				foreach (fileOffset; fileOffsets) {
+				foreach (fileOffset; fileOffsets)
+				{
 					autofix2 = autofix2.concat(AutoFix.insertionAt(fileOffset, "\t"));
 				}
 
@@ -141,7 +147,8 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 				{
 					int idx = 1;
 
-					while (ifRange[idx].value == TOK.whitespace) {
+					while (ifRange[idx].value == TOK.whitespace)
+					{
 						idx++;
 					}
 
@@ -154,7 +161,7 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 				import std.string : stripRight;
 
-				const elseOffset = source[0 .. ifStmt.loc.fileOffset]cast(ptrdiff_t) .stripRight.length - "else".length;
+				const elseOffset = cast(ptrdiff_t) source[0 .. ifStmt.loc.fileOffset].stripRight.length - "else".length;
 				addErrorMessage(
 					[elseOffset, ifStmt.loc.fileOffset + "if".length], KEY, MESSAGE,
 					[AutoFix.insertionAt(ifStmt.loc.fileOffset, "static "), autofix2]

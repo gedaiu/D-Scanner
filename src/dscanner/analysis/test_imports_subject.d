@@ -23,13 +23,15 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		if (mod.md is null) {
+		if (mod.md is null)
+		{
 			return;
 		}
 
 		string[] moduleName;
 
-		foreach (package_; mod.md.packages) {
+		foreach (package_; mod.md.packages)
+		{
 			moduleName ~= package_.toString().idup;
 		}
 
@@ -37,14 +39,16 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 
 		const subject = subjectOf(moduleName);
 
-		if (subject.length == 0 || !subjectExists(fileName, moduleName, subject)) {
+		if (subject.length == 0 || !subjectExists(fileName, moduleName, subject))
+		{
 			return;
 		}
 
 		auto collector = new ImportedModuleCollector!AST;
 		mod.accept(collector);
 
-		if (collector.modules.any!(imported => subject.startsWith(imported))) {
+		if (collector.modules.any!(imported => subject.startsWith(imported)))
+		{
 			return;
 		}
 
@@ -69,7 +73,8 @@ private const(string)[] subjectOf(const string[] moduleName)
 	const lastSegment = remainder[$ - 1];
 	const suffixLength = testSuffixLength(lastSegment);
 
-	if (!isInTestPackage && suffixLength == 0) {
+	if (!isInTestPackage && suffixLength == 0)
+	{
 		return null;
 	}
 
@@ -88,7 +93,8 @@ private bool subjectExists(string fileName, const string[] moduleName, const(str
 	auto roots = [testDirectory, getcwd()];
 	const packagePath = buildPath(moduleName[0 .. $ - 1]);
 
-	if (packagePath.length == 0 || testDirectory.endsWith(packagePath)) {
+	if (packagePath.length == 0 || testDirectory.endsWith(packagePath))
+	{
 		roots ~= moduleRoot(testDirectory, cast(ptrdiff_t) moduleName.length - 1);
 	}
 
@@ -105,7 +111,8 @@ private string moduleRoot(string directory, size_t packageDepth)
 {
 	import std.path : dirName;
 
-	foreach (_; 0 .. packageDepth) {
+	foreach (_; 0 .. packageDepth)
+	{
 		directory = directory.dirName;
 	}
 

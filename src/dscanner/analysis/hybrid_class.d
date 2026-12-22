@@ -26,7 +26,8 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 		const readOnlyStorage = (members.storageClass | classDeclaration.storage_class) & (STC.const_ | STC.immutable_);
 		const collected = visitMembers(classDeclaration, readOnlyStorage);
 
-		if (!classDeclaration.isAnonymous() && collected.isHybrid) {
+		if (!classDeclaration.isAnonymous() && collected.isHybrid)
+		{
 			addErrorMessage(nameRange(classDeclaration), KEY, MESSAGE.format(classDeclaration.ident.toString()));
 		}
 	}
@@ -58,7 +59,8 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	{
 		auto member = eponymousClassOrFunction(templateDeclaration);
 
-		if (member is null) {
+		if (member is null)
+		{
 			return super.visit(templateDeclaration);
 		}
 
@@ -77,7 +79,8 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	{
 		const isPublicField = members.isPublic && isMutableInstanceField(variable, members.storageClass);
 
-		if (isPublicField) {
+		if (isPublicField)
+		{
 			members.add(Members.field);
 		}
 
@@ -106,8 +109,10 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void visitDeclarations(AST.Dsymbols* declarations)
 	{
-		if (declarations) {
-			foreach (declaration; (*declarations)[]) {
+		if (declarations)
+		{
+			foreach (declaration; (*declarations)[])
+			{
 				declaration.accept(this);
 		}
 			}
@@ -115,11 +120,13 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string conditionKey(AST.Condition condition)
 	{
-		if (auto versionCondition = condition.isVersionCondition()) {
+		if (auto versionCondition = condition.isVersionCondition())
+		{
 			return "version " ~ versionCondition.ident.toString().idup;
 		}
 
-		if (auto debugCondition = condition.isDebugCondition()) {
+		if (auto debugCondition = condition.isDebugCondition())
+		{
 			return debugCondition.ident ? "debug " ~ debugCondition.ident.toString().idup : null;
 		}
 
@@ -138,7 +145,8 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 	{
 		const isPublicMethod = members.isPublic && !((func.storage_class | members.storageClass) & STC.static_);
 
-		if (isPublicMethod) {
+		if (isPublicMethod)
+		{
 			members.add(Members.method);
 		}
 
@@ -197,7 +205,8 @@ private struct Members
 	{
 		worlds = worlds.dup;
 
-		foreach (ref world; worlds) {
+		foreach (ref world; worlds)
+		{
 			world.kinds |= kind;
 		}
 	}
@@ -217,13 +226,16 @@ private World[] assuming(World[] worlds, string condition, bool taken)
 	{
 		const previous = world.choices.find!(choice => choice.condition == condition);
 
-		if (condition is null) {
+		if (condition is null)
+		{
 			result ~= World(world.kinds, world.choices.dup);
 		}
-		else if (previous.empty) {
+		else if (previous.empty)
+		{
 			result ~= World(world.kinds, world.choices ~ Choice(condition, taken));
 		}
-		else if (previous.front.taken == taken) {
+		else if (previous.front.taken == taken)
+		{
 			result ~= World(world.kinds, world.choices.dup);
 		}
 	}

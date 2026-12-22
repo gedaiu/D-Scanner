@@ -69,11 +69,13 @@ extern (C++) class NestedLoopCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType stmt)
 		{
-			if (isCompileTimeLoop(stmt)) {
+			if (isCompileTimeLoop(stmt))
+			{
 				return super.visit(stmt);
 			}
 
-			if (loopDepth > 0) {
+			if (loopDepth > 0)
+			{
 				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + keywordOf(stmt).length], KEY, MESSAGE);
 			}
 

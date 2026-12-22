@@ -15,9 +15,21 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 
 	private enum KEY = "dscanner.performance.enum_array_literal";
 
+	private bool hasForeignLinkage;
+
 	extern (D) this(string fileName)
 	{
 		super(fileName);
+	}
+
+	override void visit(AST.LinkDeclaration linkDeclaration)
+	{
+		import dmd.astenums : LINK;
+
+		const wasForeign = hasForeignLinkage;
+		hasForeignLinkage = linkDeclaration.linkage != LINK.d;
+		super.visit(linkDeclaration);
+		hasForeignLinkage = wasForeign;
 	}
 
 	override void visit(AST.VarDeclaration vd)
@@ -33,8 +45,13 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 			size_t[2] range = [vd._init.loc.fileOffset, balancedEnd(source, vd._init.loc.fileOffset, vd._init.loc.fileOffset)];
 			AutoFix[] fixes;
 
-			if (isStaticallyInitializable(vd._init.isArrayInitializer)) {
-				fixes = [AutoFix.replacement(fileOffset, fileOffset + 4, "static immutable", "Replace enum with static immutable")];
+			const isEnumKeyword = source[fileOffset .. fileOffset + 4] == "enum";
+
+			if (isEnumKeyword && isStaticallyInitializable(vd._init.isArrayInitializer))
+			{
+				// a D array can not be a static member with C++ linkage
+				const storage = hasForeignLinkage ? "extern (D) static immutable" : "static immutable";
+				fixes = [AutoFix.replacement(fileOffset, fileOffset + 4, storage, "Replace enum with static immutable")];
 			}
 
 			addErrorMessage(range, KEY, message, fixes);
@@ -50,7 +67,8 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 		import dmd.tokens : EXP;
 		import std.algorithm : all;
 
-		if (initializer is null) {
+		if (initializer is null)
+		{
 			return false;
 		}
 
@@ -98,6 +116,31 @@ unittest
 		enum values = [Value(0), Value(1)];
 	};
 	assert(withSingleFixesApplied(constructedElements, sac) == constructedElements);
+
+	enum wideSpacing = "enum  values = [1, 2];\n";
+	assert(withSingleFixesApplied(wideSpacing, sac) == wideSpacing);
+
+	assertAutoFix(q{
+		extern (C++) class Visitor
+		{
+			enum names = ["first", "second"]; // fix
+
+			extern (D) struct Options
+			{
+				enum sizes = [1, 2]; // fix
+			}
+		}
+	}c, q{
+		extern (C++) class Visitor
+		{
+			extern (D) static immutable names = ["first", "second"]; // fix
+
+			extern (D) struct Options
+			{
+				static immutable sizes = [1, 2]; // fix
+			}
+		}
+	}c, sac);
 
 	stderr.writeln("Unittest for EnumArrayLiteralCheck passed.");
 }

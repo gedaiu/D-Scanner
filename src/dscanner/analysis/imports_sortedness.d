@@ -53,7 +53,8 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 
 		string importModuleName = i.packages.map!(a => a.toString().dup).join(".");
 
-		if (importModuleName != "") {
+		if (importModuleName != "")
+		{
 			importModuleName ~= "." ~ i.id.toString();
 		}
 		else
@@ -117,7 +118,8 @@ private:
 		// one warning per import declaration, which dmd splits into one Import per module
 		const declarationEnd = findToken(source, i.loc.fileOffset, TOK.semicolon).start;
 
-		if (declarationEnd == reportedDeclarationEnd) {
+		if (declarationEnd == reportedDeclarationEnd)
+		{
 			return;
 		}
 

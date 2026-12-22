@@ -43,7 +43,8 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 
 		string[] path;
 
-		foreach (package_; imported.packages) {
+		foreach (package_; imported.packages)
+		{
 			path ~= package_.toString().idup;
 		}
 

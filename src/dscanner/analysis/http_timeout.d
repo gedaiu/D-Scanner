@@ -102,7 +102,8 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 		moduleAliases = outerAliases ~ aliasCollector.moduleAliases;
 		renamedImports = outerRenames.dup;
 
-		foreach (written, original; aliasCollector.renamedImports) {
+		foreach (written, original; aliasCollector.renamedImports)
+		{
 			renamedImports[written] = original;
 		}
 
@@ -137,15 +138,18 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp()) {
+		if (auto identifier = callee.isIdentifierExp())
+		{
 			return identifier.ident.toString().idup;
 		}
 
-		if (auto access = callee.isDotIdExp()) {
+		if (auto access = callee.isDotIdExp())
+		{
 			return access.ident.toString().idup;
 		}
 
-		if (auto templated = callee.isDotTemplateInstanceExp()) {
+		if (auto templated = callee.isDotTemplateInstanceExp())
+		{
 			return templated.ti.name.toString().idup;
 		}
 
@@ -169,7 +173,8 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 
 		auto root = receiver.isIdentifierExp();
 
-		if (root is null) {
+		if (root is null)
+		{
 			return false;
 		}
 

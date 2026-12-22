@@ -70,18 +70,21 @@ class Outliner : ASTVisitor
 	{
 		printIndentation();
 
-		if (functionDec.hasAuto) {
+		if (functionDec.hasAuto)
+		{
 			output.write("auto ");
 		}
 
-		if (functionDec.hasRef) {
+		if (functionDec.hasRef)
+		{
 			output.write("ref ");
 		}
 
 		auto app = appender!(char[])();
 		auto f = new Formatter!(typeof(app))(app);
 
-		if (functionDec.returnType !is null) {
+		if (functionDec.returnType !is null)
+		{
 			f.format(functionDec.returnType);
 		}
 
@@ -173,14 +176,16 @@ private:
 
 	void finish()
 	{
-		if (indentLevel == 0) {
+		if (indentLevel == 0)
+		{
 			output.writeln();
 		}
 	}
 
 	void printIndentation()
 	{
-		foreach (i; 0 .. indentLevel) {
+		foreach (i; 0 .. indentLevel)
+		{
 			output.write("    ");
 		}
 	}

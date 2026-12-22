@@ -22,7 +22,8 @@ extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement compound)
 	{
-		if (compound.isCompoundDeclarationStatement() is null) {
+		if (compound.isCompoundDeclarationStatement() is null)
+		{
 			checkSiblings(compound.statements);
 		}
 
@@ -35,11 +36,13 @@ extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 
 		foreach (statement; statements)
 		{
-			if (statement is null) {
+			if (statement is null)
+			{
 				continue;
 			}
 
-			if (previous !is null && (isControl(previous) || isControl(statement))) {
+			if (previous !is null && (isControl(previous) || isControl(statement)))
+			{
 				checkGap(statement);
 			}
 
@@ -70,17 +73,20 @@ extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 		const start = statement.loc.fileOffset;
 		const lineStart = lineStartOf(source, start);
 
-		if (source[lineStart .. start].strip.length > 0 && !startsStatementLine(lineStart, start)) {
+		if (source[lineStart .. start].strip.length > 0 && !startsStatementLine(lineStart, start))
+		{
 			return;
 		}
 
 		size_t topLine = lineStart;
 
-		while (topLine > 0 && isCommentLine(lineAbove(topLine))) {
+		while (topLine > 0 && isCommentLine(lineAbove(topLine)))
+		{
 			topLine = lineStartOf(source, topLine - 1);
 		}
 
-		if (topLine == 0 || lineAbove(topLine).strip.length == 0) {
+		if (topLine == 0 || lineAbove(topLine).strip.length == 0)
+		{
 			return;
 		}
 
@@ -96,11 +102,13 @@ extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokensFrom(source, lineStart))
 		{
-			if (token.start >= start) {
+			if (token.start >= start)
+			{
 				return true;
 			}
 
-			if (token.value == TOK.semicolon || token.value == TOK.rightCurly || token.value == TOK.leftCurly) {
+			if (token.value == TOK.semicolon || token.value == TOK.rightCurly || token.value == TOK.leftCurly)
+			{
 				return false;
 			}
 		}

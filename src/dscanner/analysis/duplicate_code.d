@@ -118,7 +118,8 @@ struct FingerprintBuilder
 	/// Folds a literal value into the hash of the current node and keeps it for verification, unless literals are ignored.
 	void literal(string text)
 	{
-		if (ignoreLiterals) {
+		if (ignoreLiterals)
+		{
 			return;
 		}
 
@@ -141,7 +142,8 @@ struct FingerprintBuilder
 		auto finished = Fingerprint(frame.hash, nodeCount, frame.nodeStart, [frame.start, frame.start],
 			[frame.namesBegin, names.length], [frame.literalsBegin, literals.length], frame.container);
 
-		if (frame.role == Role.statementList) {
+		if (frame.role == Role.statementList)
+		{
 			addWindows(frame.children, frame.nodeStart);
 		}
 
@@ -151,7 +153,8 @@ struct FingerprintBuilder
 			fingerprints ~= finished;
 		}
 
-		if (frames.length == 0) {
+		if (frames.length == 0)
+		{
 			return;
 		}
 
@@ -159,11 +162,13 @@ struct FingerprintBuilder
 		parent.hash = mix(parent.hash, finished.hash);
 		parent.childCount++;
 
-		if (frame.lastOffset > parent.lastOffset) {
+		if (frame.lastOffset > parent.lastOffset)
+		{
 			parent.lastOffset = frame.lastOffset;
 		}
 
-		if (parent.role == Role.statementList) {
+		if (parent.role == Role.statementList)
+		{
 			parent.children ~= Child(finished, frame.start, frame.lastOffset);
 		}
 	}
@@ -185,7 +190,8 @@ struct FingerprintBuilder
 				hash = mix(hash, statements[last].fingerprint.hash);
 			}
 
-			if (last == first || nodeCount < minNodes) {
+			if (last == first || nodeCount < minNodes)
+			{
 				continue;
 			}
 
@@ -207,7 +213,8 @@ struct Renaming
 	/// Matches `first[i]` with `second[i]`; false when that makes a name stand for two names.
 	bool extend(const string[] first, const string[] second) @safe pure
 	{
-		if (first.length != second.length) {
+		if (first.length != second.length)
+		{
 			return false;
 		}
 
@@ -215,7 +222,8 @@ struct Renaming
 		{
 			const other = second[index];
 
-			if (forward.require(name, other) != other || backward.require(other, name) != name) {
+			if (forward.require(name, other) != other || backward.require(other, name) != name)
+			{
 				return false;
 			}
 		}
@@ -234,11 +242,13 @@ Clone[] findClones(const ModuleFingerprints[] modules, CloneScope cloneScope)
 
 	CloneSite[][ulong] groups;
 
-	foreach (moduleIndex, module_; modules) {
-		foreach (fingerprint; module_.fingerprints) {
+	foreach (moduleIndex, module_; modules)
+	{
+		foreach (fingerprint; module_.fingerprints)
+		{
 			groups[fingerprint.hash] ~= CloneSite(moduleIndex, fingerprint);
-	}
 		}
+	}
 
 	Clone[] clones;
 
@@ -261,7 +271,8 @@ private Clone[] twinsIn(const ModuleFingerprints[] modules, const CloneSite[] gr
 
 	foreach (index, later; group)
 	{
-		if (group[ownModuleStart].moduleIndex != later.moduleIndex) {
+		if (group[ownModuleStart].moduleIndex != later.moduleIndex)
+		{
 			ownModuleStart = index;
 		}
 
@@ -271,7 +282,8 @@ private Clone[] twinsIn(const ModuleFingerprints[] modules, const CloneSite[] gr
 
 		foreach_reverse (earlier; tried)
 		{
-			if (!isVerifiedPair(modules, earlier, later)) {
+			if (!isVerifiedPair(modules, earlier, later))
+			{
 				continue;
 			}
 
@@ -344,7 +356,8 @@ private Clone[] mergeOverlapping(Clone[] clones, const ModuleFingerprints[] modu
 			nodeShift(clone.sites[0], clone.sites[1]));
 		const chain = key in latest;
 
-		if (chain !is null && tryExtend(merged[*chain], clone, modules)) {
+		if (chain !is null && tryExtend(merged[*chain], clone, modules))
+		{
 			continue;
 		}
 
@@ -361,7 +374,8 @@ private bool tryExtend(ref MergedClone known, const Clone piece, const ModuleFin
 {
 	const sites = known.clone.sites;
 
-	if (!isAdjacent(sites[0], piece.sites[0]) || !isAdjacent(sites[1], piece.sites[1])) {
+	if (!isAdjacent(sites[0], piece.sites[0]) || !isAdjacent(sites[1], piece.sites[1]))
+	{
 		return false;
 	}
 
@@ -374,7 +388,8 @@ private bool tryExtend(ref MergedClone known, const Clone piece, const ModuleFin
 	const isSameCode = first.literals[literals[0][0] .. literals[0][1]] == second.literals[literals[1][0] .. literals[1][1]]
 		&& known.renaming.extend(first.names[names[0][0] .. names[0][1]], second.names[names[1][0] .. names[1][1]]);
 
-	if (!isSameCode) {
+	if (!isSameCode)
+	{
 		return false;
 	}
 
@@ -443,7 +458,8 @@ private struct RangeSet
 		{
 			const middle = (low + high) / 2;
 
-			if (ranges[middle][1] <= offset) {
+			if (ranges[middle][1] <= offset)
+			{
 				low = middle + 1;
 			}
 			else
@@ -474,8 +490,10 @@ CloneWarning[] warningsFor(const Clone[] clones, const size_t[2][][] alreadyWarn
 
 	RangeSet[size_t] reported;
 
-	foreach (moduleIndex, ranges; alreadyWarned) {
-		foreach (range; ranges) {
+	foreach (moduleIndex, ranges; alreadyWarned)
+	{
+		foreach (range; ranges)
+		{
 			reported.require(moduleIndex).insert(range);
 	}
 		}
@@ -485,14 +503,16 @@ CloneWarning[] warningsFor(const Clone[] clones, const size_t[2][][] alreadyWarn
 
 	CloneWarning[] warnings;
 
-	foreach (clone; bySize) {
+	foreach (clone; bySize)
+	{
 		foreach (side; 0 .. 2)
 		{
 			const site = clone.sites[side];
 			const twin = clone.sites[1 - side];
 			auto siteRanges = &reported.require(site.moduleIndex);
 
-			if (siteRanges.overlapsAny(site.fingerprint.offsets)) {
+			if (siteRanges.overlapsAny(site.fingerprint.offsets))
+			{
 				continue;
 			}
 
@@ -514,7 +534,8 @@ size_t[] lineStartsOf(const(char)[] source)
 	{
 		const isCarriageReturnOfPair = source[index] == '\r' && index + 1 < source.length && source[index + 1] == '\n';
 
-		if (endsLineBreak(source, index) && !isCarriageReturnOfPair) {
+		if (endsLineBreak(source, index) && !isCarriageReturnOfPair)
+		{
 			starts ~= index + 1;
 		}
 	}
@@ -591,13 +612,15 @@ class CloneCollector
 		{
 			auto ownMessages = messages.filter!(message => message.fileName == module_.fileName);
 
-			if (ownMessages.empty) {
+			if (ownMessages.empty)
+			{
 				continue;
 			}
 
 			auto set = new MessageSet;
 
-			foreach (message; ownMessages) {
+			foreach (message; ownMessages)
+			{
 				set.insert(message);
 			}
 
@@ -631,16 +654,20 @@ private size_t postfixEnd(const(char)[] source, size_t end)
 		const next = tokenAt(source, end);
 		const argument = tokenAfter(source, next.start);
 
-		if (source[end - 1] == '.') {
+		if (source[end - 1] == '.')
+		{
 			end = next.end;
 		}
-		else if (next.value == TOK.dot) {
+		else if (next.value == TOK.dot)
+		{
 			end = argument.end;
 		}
-		else if (next.value == TOK.not) {
+		else if (next.value == TOK.not)
+		{
 			end = argument.value == TOK.leftParenthesis ? balancedEnd(source, argument.start, argument.start) : argument.end;
 		}
-		else if (next.value == TOK.leftParenthesis || next.value == TOK.leftBracket) {
+		else if (next.value == TOK.leftParenthesis || next.value == TOK.leftBracket)
+		{
 			end = balancedEnd(source, next.start, next.start);
 		}
 		else
@@ -684,7 +711,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		{
 			const isRepeatedVisit = enteredNodes.length && enteredNodes[$ - 1] is cast(const(void)*) node;
 
-			if (bodyDepth == 0 || isRepeatedVisit) {
+			if (bodyDepth == 0 || isRepeatedVisit)
+			{
 				return super.visit(node);
 			}
 
@@ -697,7 +725,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 	override void visitVarDecl(AST.VarDeclaration declaration)
 	{
-		if (bodyDepth == 0) {
+		if (bodyDepth == 0)
+		{
 			return super.visitVarDecl(declaration);
 		}
 
@@ -714,13 +743,15 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		const isExpressionLambda = returned !is null && returned.exp !is null;
 		bodyDepth++;
 
-		if (isExpressionLambda) {
+		if (isExpressionLambda)
+		{
 			describe(returned, true);
 		}
 
 		super.visit(literal);
 
-		if (isExpressionLambda) {
+		if (isExpressionLambda)
+		{
 			builder.leave();
 		}
 
@@ -729,7 +760,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateInstance instance)
 	{
-		if (bodyDepth > 0) {
+		if (bodyDepth > 0)
+		{
 			builder.name(instance.name.toString().idup);
 		}
 
@@ -738,7 +770,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Parameter parameter)
 	{
-		if (bodyDepth == 0) {
+		if (bodyDepth == 0)
+		{
 			return super.visit(parameter);
 		}
 
@@ -746,7 +779,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		builder.flag(parameter.storageClass);
 		builder.flag(parameter.ident !is null);
 
-		if (parameter.ident) {
+		if (parameter.ident)
+		{
 			builder.name(parameter.ident.toString().idup);
 		}
 
@@ -773,7 +807,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		size_t offset = size_t.max;
 
 		static if (__traits(hasMember, Node, "loc"))
-			if (node.loc.isValid) {
+			if (node.loc.isValid)
+			{
 				offset = node.loc.fileOffset;
 			}
 
@@ -801,7 +836,8 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 		static if (is(Node == AST.ForeachStatement))
 		{
-			foreach (parameter; *node.parameters) {
+			foreach (parameter; *node.parameters)
+			{
 				nameLoopVariable(parameter);
 			}
 		}
@@ -817,13 +853,15 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm : map;
 		import std.array : array;
 
-		if (cloneCollector !is null && cloneCollector.has(fileName)) {
+		if (cloneCollector !is null && cloneCollector.has(fileName))
+		{
 			return;
 		}
 
 		super.visit(module_);
 
-		if (builder.fingerprints.length == 0) {
+		if (builder.fingerprints.length == 0)
+		{
 			return;
 		}
 
@@ -831,11 +869,13 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 			builder.fingerprints)];
 		auto warnings = warningsFor(findClones(modules, CloneScope.withinModules));
 
-		if (cloneCollector !is null) {
+		if (cloneCollector !is null)
+		{
 			cloneCollector.add(modules[0], warnings.map!(warning => warning.offsets).array);
 		}
 
-		foreach (message; cloneMessages(modules, warnings)) {
+		foreach (message; cloneMessages(modules, warnings))
+		{
 			_messages.insert(message);
 		}
 	}
@@ -1060,7 +1100,8 @@ version (unittest)
 
 		const actual = warnedTexts(code, minCloneNodes, ignoreLiterals);
 
-		if (actual != expected) {
+		if (actual != expected)
+		{
 			throw new AssertError("expected " ~ expected.to!string ~ " but got " ~ actual.to!string, file, line);
 		}
 	}
@@ -1226,7 +1267,8 @@ int score(int[] items)
 				collector)[].array;
 		}
 
-		foreach (set; collector.messageSets) {
+		foreach (set; collector.messageSets)
+		{
 			messages ~= set[].array;
 		}
 

@@ -41,7 +41,8 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (d.storage_class & STC.disable || d.fbody is null || (d.fbody && d.fbody.isReturnStatement())) {
+		if (d.storage_class & STC.disable || d.fbody is null || (d.fbody && d.fbody.isReturnStatement()))
+		{
 			return;
 		}
 
@@ -95,7 +96,8 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 	{
 		auto ie = assertExpr.e1.isIntegerExp();
 
-		if (ie && ie.getInteger() == 0) {
+		if (ie && ie.getInteger() == 0)
+		{
 			foundFalseAssert = true;
 		}
 	}
@@ -112,14 +114,16 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 	{
 		foundReturnLiteral = foundReturnLiteral || canFind(stringExpr.toStringz(), "return");
 
-		if (inMixin) {
+		if (inMixin)
+		{
 			foundReturn = foundReturn || foundReturnLiteral;
 		}
 	}
 
 	override void visit(AST.IdentifierExp ie)
 	{
-		if (inMixin) {
+		if (inMixin)
+		{
 			foundReturn = foundReturn || canFind(literalsWithReturn, to!string(ie.ident.toString()));
 		}
 
@@ -132,7 +136,8 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 		foundFalseAssert = false;
 		super.visit(vd);
 
-		if (foundReturnLiteral) {
+		if (foundReturnLiteral)
+		{
 			literalsWithReturn ~= to!string(vd.ident.toString());
 		}
 

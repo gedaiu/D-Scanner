@@ -26,7 +26,8 @@ extern (C++) class TestConditionalsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportAt(size_t offset, size_t length)
 	{
-		if (insideTest) {
+		if (insideTest)
+		{
 			addErrorMessage([offset, offset + length], KEY, MESSAGE);
 		}
 	}

@@ -49,7 +49,8 @@ extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VisibilityDeclaration vd)
 	{
-		if (currVisibility == vd.visibility.kind) {
+		if (currVisibility == vd.visibility.kind)
+		{
 			addErrorMessage([vd.loc.fileOffset, tokenAt(source, vd.loc.fileOffset).end], KEY,
 			"same visibility attribute used as defined on line %u.".format(currLine));
 		}

@@ -48,32 +48,37 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.GotoStatement gs)
 	{
-		if (gs.ident) {
+		if (gs.ident)
+		{
 			labelUsed(gs.ident.toString());
 		}
 	}
 
 	override void visit(AST.BreakStatement bs)
 	{
-		if (bs.ident) {
+		if (bs.ident)
+		{
 			labelUsed(bs.ident.toString());
 		}
 	}
 
 	override void visit(AST.StaticForeachStatement s)
 	{
-		if (s.sfe.aggrfe) {
+		if (s.sfe.aggrfe)
+		{
 			super.visit(s.sfe.aggrfe);
 		}
 
-		if (s.sfe.rangefe) {
+		if (s.sfe.rangefe)
+		{
 			super.visit(s.sfe.rangefe);
 		}
 	}
 
 	override void visit(AST.ContinueStatement cs)
 	{
-		if (cs.ident) {
+		if (cs.ident)
+		{
 			labelUsed(cs.ident.toString());
 		}
 	}
@@ -94,14 +99,16 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.AsmStatement as)
 	{
-		if (!as.tokens) {
+		if (!as.tokens)
+		{
 			return;
 		}
 
 		// Look for jump instructions
 		bool jmp;
 
-		if (getFirstLetterOf(cast(char*) as.tokens[0].ptr) == 'j') {
+		if (getFirstLetterOf(cast(char*) as.tokens[0].ptr) == 'j')
+		{
 			jmp = true;
 		}
 
@@ -110,7 +117,8 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 		for (label = as.tokens; label.next; label = label.next) {}
 
-		if (jmp && label.ident) {
+		if (jmp && label.ident)
+		{
 			labelUsed(label.ident.toString());
 		}
 	}
@@ -119,11 +127,13 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.ascii : isAlpha;
 
-		if (str is null) {
+		if (str is null)
+		{
 			return '\0';
 		}
 
-		while (str && !isAlpha(*str)) {
+		while (str && !isAlpha(*str))
+		{
 			str++;
 		}
 
@@ -177,7 +187,8 @@ private:
 	{
 		Label* entry = name in current;
 
-		if (entry is null) {
+		if (entry is null)
+		{
 			current[name] = Label(name, size_t.max, size_t.max, true);
 		}
 		else

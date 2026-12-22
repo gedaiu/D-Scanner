@@ -46,7 +46,8 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (p.storageClass & STC.auto_ && p.storageClass & STC.ref_ && p.ident) {
+		if (p.storageClass & STC.auto_ && p.storageClass & STC.ref_ && p.ident)
+		{
 			autoRefParams ~= p.ident.toString();
 		}
 	}
@@ -57,7 +58,8 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 
 		auto ie = ae.e1.isIdentifierExp();
 
-		if (ie && inTemplateScope && autoRefParams.canFind(ie.ident.toString())) {
+		if (ie && inTemplateScope && autoRefParams.canFind(ie.ident.toString()))
+		{
 			addErrorMessage(extentOf(source, ae), KEY,
 				"Assignment to auto-ref function parameter.");
 		}

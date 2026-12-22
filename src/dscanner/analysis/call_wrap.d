@@ -28,7 +28,8 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 	{
 		auto call = statement.exp is null ? null : statement.exp.isCallExp();
 
-		if (call !is null) {
+		if (call !is null)
+		{
 			checkCall(call);
 		}
 
@@ -44,13 +45,15 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 
 		auto member = call.e1.isDotIdExp();
 
-		if (member is null) {
+		if (member is null)
+		{
 			return;
 		}
 
 		AST.Expression receiver = member.e1;
 
-		while (receiver.isDotIdExp() !is null) {
+		while (receiver.isDotIdExp() !is null)
+		{
 			receiver = receiver.isDotIdExp().e1;
 		}
 
@@ -63,7 +66,8 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		const isWrappedInsideArguments = arguments.canFind('\n') && !arguments.strip.canFind('\n')
 			&& !chain.canFind('\n') && !chain.canFind('!') && !source[receiverExtent[0] .. chainStart].canFind('\n');
 
-		if (!isWrappedInsideArguments) {
+		if (!isWrappedInsideArguments)
+		{
 			return;
 		}
 
@@ -84,14 +88,16 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		const tail = restOfLine(argumentsEnd).stripRight;
 		const receiverLine = source[lineStartOf(source, receiverStart) .. chainStart];
 
-		if (visualLength(receiverLine ~ call ~ tail) <= maxLineLength) {
+		if (visualLength(receiverLine ~ call ~ tail) <= maxLineLength)
+		{
 			return call;
 		}
 
 		const indent = indentAt(source, receiverStart) ~ indentUnit(source, indentAt(source, receiverStart));
 		const lineEnding = lineEndingOf(source);
 
-		if (visualLength(indent ~ call ~ tail) <= maxLineLength) {
+		if (visualLength(indent ~ call ~ tail) <= maxLineLength)
+		{
 			return (lineEnding ~ indent ~ call).idup;
 		}
 
@@ -102,7 +108,8 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 	{
 		size_t end = offset;
 
-		while (end < source.length && source[end] != '\n' && source[end] != '\r') {
+		while (end < source.length && source[end] != '\n' && source[end] != '\r')
+		{
 			end++;
 		}
 

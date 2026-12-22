@@ -77,19 +77,23 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 		// only the branches of an if/else are alternatives; a lone branch shares the outer scope
 		const hasAlternatives = conditionalDeclaration.elsedecl !is null;
 
-		if (hasAlternatives) {
+		if (hasAlternatives)
+		{
 			++conditionalDepth;
 		}
 
-		foreach (decl; conditionalDeclaration.decl.peekSlice()) {
+		foreach (decl; conditionalDeclaration.decl.peekSlice())
+		{
 			decl.accept(this);
 		}
 
-		foreach (decl; conditionalDeclaration.elsedecl.peekSlice()) {
+		foreach (decl; conditionalDeclaration.elsedecl.peekSlice())
+		{
 			decl.accept(this);
 		}
 
-		if (hasAlternatives) {
+		if (hasAlternatives)
+		{
 			--conditionalDepth;
 		}
 	}
@@ -98,37 +102,43 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 	{
 		conditionalStatement.condition.accept(this);
 
-		if (conditionalStatement.condition.isVersionCondition) {
+		if (conditionalStatement.condition.isVersionCondition)
+		{
 			++conditionalDepth;
 		}
 
 		if (conditionalStatement.ifbody)
 		{
-			if (conditionalStatement.elsebody) {
+			if (conditionalStatement.elsebody)
+			{
 				pushScope();
 			}
 
 			conditionalStatement.ifbody.accept(this);
 
-			if (conditionalStatement.elsebody) {
+			if (conditionalStatement.elsebody)
+			{
 				popScope();
 			}
 		}
 
 		if (conditionalStatement.elsebody)
 		{
-			if (conditionalStatement.condition.inc == Include.no) {
+			if (conditionalStatement.condition.inc == Include.no)
+			{
 				pushScope();
 			}
 
 			conditionalStatement.elsebody.accept(this);
 
-			if (conditionalStatement.condition.inc == Include.no) {
+			if (conditionalStatement.condition.inc == Include.no)
+			{
 				popScope();
 			}
 		}
 
-		if (conditionalStatement.condition.isVersionCondition) {
+		if (conditionalStatement.condition.isVersionCondition)
+		{
 			--conditionalDepth;
 		}
 	}
@@ -144,7 +154,8 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests) {
+		if (skipTests)
+		{
 			return;
 		}
 
@@ -153,7 +164,8 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 		pushScope();
 
-		if (isInFunction) {
+		if (isInFunction)
+		{
 			isInLocalFunction = true;
 		}
 		else
@@ -184,7 +196,8 @@ private:
 
 			pushScope();
 
-			if (isInFunction) {
+			if (isInFunction)
+			{
 				isInLocalFunction = true;
 			}
 			else
@@ -289,7 +302,8 @@ private:
 		import std.algorithm : map;
 		import std.array : join;
 
-		if (parentAggregates.length) {
+		if (parentAggregates.length)
+		{
 			parentAggregateText = parentAggregates.map!(a => a.name).join(".") ~ ".";
 		}
 		else

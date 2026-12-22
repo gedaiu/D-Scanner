@@ -44,7 +44,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const AlignAttribute alignAttribute)
 	{
-		if (alignAttribute.assignExpression is null) {
+		if (alignAttribute.assignExpression is null)
+		{
 			output.writeln("<alignAttribute/>");
 		}
 		else
@@ -106,7 +107,8 @@ class XMLPrinter : ASTVisitor
 					asmInstruction.identifierOrIntegerOrOpcode.text, "\"/>");
 			asmInstruction.asmInstruction.accept(this);
 		}
-		else if (asmInstruction.identifierOrIntegerOrOpcode != tok!"") {
+		else if (asmInstruction.identifierOrIntegerOrOpcode != tok!"")
+		{
 			visit(asmInstruction.identifierOrIntegerOrOpcode);
 		}
 
@@ -120,7 +122,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const AssignExpression assignExpression)
 	{
-		if (assignExpression.expression is null) {
+		if (assignExpression.expression is null)
+		{
 			output.writeln("<expression>");
 		}
 		else
@@ -135,7 +138,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<atAttribute>");
 
-		if (atAttribute.identifier.type != tok!"") {
+		if (atAttribute.identifier.type != tok!"")
+		{
 			output.writeln("<identifier>", atAttribute.identifier.text, "</identifier>");
 		}
 
@@ -151,7 +155,8 @@ class XMLPrinter : ASTVisitor
 			attribute.accept(this);
 			output.writeln("</attribute>");
 		}
-		else if (attribute.identifierChain is null) {
+		else if (attribute.identifierChain is null)
+		{
 			output.writeln("<attribute attribute=\"", str(attribute.attribute.type), "\"/>");
 		}
 		else
@@ -167,13 +172,15 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<autoDeclaration>");
 		output.writeln("<storageClasses>");
 
-		foreach (sc; autoDec.storageClasses) {
+		foreach (sc; autoDec.storageClasses)
+		{
 			visit(sc);
 		}
 
 		output.writeln("</storageClasses>");
 
-		foreach (part; autoDec.parts) {
+		foreach (part; autoDec.parts)
+		{
 			visit(part);
 		}
 
@@ -193,7 +200,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const BreakStatement breakStatement)
 	{
-		if (breakStatement.label.type == tok!"") {
+		if (breakStatement.label.type == tok!"")
+		{
 			output.writeln("<breakStatement/>");
 		}
 		else
@@ -218,7 +226,8 @@ class XMLPrinter : ASTVisitor
 			output.writeln("</high>");
 		}
 
-		if (caseRangeStatement.declarationsAndStatements !is null) {
+		if (caseRangeStatement.declarationsAndStatements !is null)
+		{
 			visit(caseRangeStatement.declarationsAndStatements);
 		}
 
@@ -247,7 +256,8 @@ class XMLPrinter : ASTVisitor
 		visit(conditionalDeclaration.compileCondition);
 		output.writeln("<trueDeclarations>");
 
-		foreach (dec; conditionalDeclaration.trueDeclarations) {
+		foreach (dec; conditionalDeclaration.trueDeclarations)
+		{
 			visit(dec);
 		}
 
@@ -257,7 +267,8 @@ class XMLPrinter : ASTVisitor
 		{
 			output.writeln("<falseDeclarations>");
 
-			foreach (dec; conditionalDeclaration.falseDeclarations) {
+			foreach (dec; conditionalDeclaration.falseDeclarations)
+			{
 				visit(dec);
 			}
 
@@ -287,7 +298,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const ContinueStatement continueStatement)
 	{
-		if (continueStatement.label.type == tok!"") {
+		if (continueStatement.label.type == tok!"")
+		{
 			output.writeln("<continueStatement/>");
 		}
 		else
@@ -296,7 +308,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const DebugCondition debugCondition)
 	{
-		if (debugCondition.identifierOrInteger.type == tok!"") {
+		if (debugCondition.identifierOrInteger.type == tok!"")
+		{
 			output.writeln("<debugCondition/>");
 		}
 		else
@@ -306,7 +319,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const DebugSpecification debugSpecification)
 	{
-		if (debugSpecification.identifierOrInteger.type == tok!"") {
+		if (debugSpecification.identifierOrInteger.type == tok!"")
+		{
 			output.writeln("<debugSpecification/>");
 		}
 		else
@@ -340,7 +354,8 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<enumDeclaration line=\"", enumDec.name.line, "\">");
 		writeDdoc(enumDec.comment);
 
-		if (enumDec.name.type == tok!"identifier") {
+		if (enumDec.name.type == tok!"identifier")
+		{
 			writeName(enumDec.name.text);
 		}
 
@@ -353,13 +368,15 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<anonymousEnumMember line=\"", enumMember.name.line, "\">");
 		writeDdoc(enumMember.comment);
 
-		if (enumMember.type !is null) {
+		if (enumMember.type !is null)
+		{
 			visit(enumMember.type);
 		}
 
 		output.write("<name>", enumMember.name.text, "</name>");
 
-		if (enumMember.assignExpression !is null) {
+		if (enumMember.assignExpression !is null)
+		{
 			dynamicDispatch(enumMember.assignExpression);
 		}
 
@@ -418,7 +435,8 @@ class XMLPrinter : ASTVisitor
 			output.writeln("</increment>");
 		}
 
-		if (forStatement.declarationOrStatement !is null) {
+		if (forStatement.declarationOrStatement !is null)
+		{
 			visit(forStatement.declarationOrStatement);
 		}
 
@@ -429,11 +447,13 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<foreachStatement type=\"", str(foreachStatement.type), "\">");
 
-		if (foreachStatement.foreachType !is null) {
+		if (foreachStatement.foreachType !is null)
+		{
 			visit(foreachStatement.foreachType);
 		}
 
-		if (foreachStatement.foreachTypeList !is null) {
+		if (foreachStatement.foreachTypeList !is null)
+		{
 			visit(foreachStatement.foreachTypeList);
 		}
 
@@ -461,7 +481,8 @@ class XMLPrinter : ASTVisitor
 			output.writeln("<typeConstructor>", str(constructor), "</typeConstructor>");
 		}
 
-		if (foreachType.type !is null) {
+		if (foreachType.type !is null)
+		{
 			visit(foreachType.type);
 		}
 
@@ -476,11 +497,13 @@ class XMLPrinter : ASTVisitor
 		writeName(functionDec.name.text);
 		writeDdoc(functionDec.comment);
 
-		if (functionDec.hasAuto) {
+		if (functionDec.hasAuto)
+		{
 			output.writeln("<auto/>");
 		}
 
-		if (functionDec.hasRef) {
+		if (functionDec.hasRef)
+		{
 			output.writeln("<ref/>");
 		}
 
@@ -498,10 +521,12 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const GotoStatement gotoStatement)
 	{
-		if (gotoStatement.label.type == tok!"default") {
+		if (gotoStatement.label.type == tok!"default")
+		{
 			output.writeln("<gotoStatement default=\"true\"/>");
 		}
-		else if (gotoStatement.label.type == tok!"identifier") {
+		else if (gotoStatement.label.type == tok!"identifier")
+		{
 			output.writeln("<gotoStatement label=\"", gotoStatement.label.text, "\"/>");
 		}
 		else
@@ -509,7 +534,8 @@ class XMLPrinter : ASTVisitor
 			output.writeln("<gotoStatement>");
 			output.writeln("<case>");
 
-			if (gotoStatement.expression) {
+			if (gotoStatement.expression)
+			{
 				visit(gotoStatement.expression);
 			}
 
@@ -520,7 +546,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const IdentityExpression identityExpression)
 	{
-		if (identityExpression.negated) {
+		if (identityExpression.negated)
+		{
 			output.writeln("<identityExpression operator=\"!is\">");
 		}
 		else
@@ -543,7 +570,8 @@ class XMLPrinter : ASTVisitor
 
 		if (ifStatement.condition.identifier.type != tok!"")
 		{
-			if (ifStatement.condition.type is null) {
+			if (ifStatement.condition.type is null)
+			{
 				output.writeln("<auto/>");
 			}
 			else
@@ -571,7 +599,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const ImportBind importBind)
 	{
-		if (importBind.right.type == tok!"") {
+		if (importBind.right.type == tok!"")
+		{
 			output.writeln("<importBind symbol=\"", importBind.left.text, "\"/>");
 		}
 		else
@@ -581,7 +610,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const InExpression inExpression)
 	{
-		if (inExpression.negated) {
+		if (inExpression.negated)
+		{
 			output.writeln("<inExpression operator=\"!in\">");
 		}
 		else
@@ -598,7 +628,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const Initialize initialize)
 	{
-		if (initialize.statementNoCaseNoDefault is null) {
+		if (initialize.statementNoCaseNoDefault is null)
+		{
 			output.writeln("<initialize/>");
 		}
 		else
@@ -611,7 +642,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const Initializer initializer)
 	{
-		if (initializer.nonVoidInitializer is null) {
+		if (initializer.nonVoidInitializer is null)
+		{
 			output.writeln("<initializer void=\"true\"/>");
 		}
 		else
@@ -644,13 +676,15 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<isExpression>");
 		visit(isExpression.type);
 
-		if (isExpression.identifier.type != tok!"") {
+		if (isExpression.identifier.type != tok!"")
+		{
 			visit(isExpression.identifier);
 		}
 
 		if (isExpression.typeSpecialization !is null)
 		{
-			if (isExpression.equalsOrColon == tok!":") {
+			if (isExpression.equalsOrColon == tok!":")
+			{
 				output.writeln("<colon/>");
 			}
 			else
@@ -658,7 +692,8 @@ class XMLPrinter : ASTVisitor
 
 			visit(isExpression.typeSpecialization);
 
-			if (isExpression.templateParameterList !is null) {
+			if (isExpression.templateParameterList !is null)
+			{
 				visit(isExpression.templateParameterList);
 			}
 		}
@@ -682,7 +717,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<labeledStatement label=\"", labeledStatement.identifier.text, "\">");
 
-		if (labeledStatement.declarationOrStatement !is null) {
+		if (labeledStatement.declarationOrStatement !is null)
+		{
 			visit(labeledStatement.declarationOrStatement);
 		}
 
@@ -701,16 +737,19 @@ class XMLPrinter : ASTVisitor
 				format(output.lockingTextWriter, linkageAttribute.typeIdentifierPart);
 				output.writeln("\"/>");
 			}
-			else if (linkageAttribute.classOrStruct == tok!"class") {
+			else if (linkageAttribute.classOrStruct == tok!"class")
+			{
 				output.writeln(" mangleAs=\"class\"/>");
 			}
-			else if (linkageAttribute.classOrStruct == tok!"struct") {
+			else if (linkageAttribute.classOrStruct == tok!"struct")
+			{
 				output.writeln(" mangleAs=\"struct\"/>");
 			}
 			else
 				output.writeln("/>");
 		}
-		else if (linkageAttribute.identifier.text == "Objective") {
+		else if (linkageAttribute.identifier.text == "Objective")
+		{
 			output.writeln("<linkageAttribute linkage=\"Objective-C\"/>");
 		}
 		else
@@ -722,7 +761,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<memberFunctionAttribute>");
 
-		if (memberFunctionAttribute.atAttribute is null) {
+		if (memberFunctionAttribute.atAttribute is null)
+		{
 			output.writeln(str(memberFunctionAttribute.tokenType));
 		}
 		else
@@ -777,7 +817,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<parameterAttribute>");
 
-		if (pa.atAttribute) {
+		if (pa.atAttribute)
+		{
 			visit(pa.atAttribute);
 		}
 		else
@@ -790,13 +831,15 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<parameter>");
 
-		if (param.name.type == tok!"identifier") {
+		if (param.name.type == tok!"identifier")
+		{
 			writeName(param.name.text);
 		}
 
 		param.accept(this);
 
-		if (param.vararg) {
+		if (param.vararg)
+		{
 			output.writeln("<vararg/>");
 		}
 
@@ -835,7 +878,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const ReturnStatement returnStatement)
 	{
-		if (returnStatement.expression is null) {
+		if (returnStatement.expression is null)
+		{
 			output.writeln("<returnStatement/>");
 		}
 		else
@@ -861,7 +905,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const SingleImport singleImport)
 	{
-		if (singleImport.rename.type == tok!"") {
+		if (singleImport.rename.type == tok!"")
+		{
 			output.writeln("<singleImport>");
 		}
 		else
@@ -884,7 +929,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<templateAliasParameter>");
 
-		if (templateAliasParameter.type !is null) {
+		if (templateAliasParameter.type !is null)
+		{
 			visit(templateAliasParameter.type);
 		}
 
@@ -926,13 +972,15 @@ class XMLPrinter : ASTVisitor
 		writeName(templateDeclaration.name.text);
 		visit(templateDeclaration.templateParameters);
 
-		if (templateDeclaration.constraint !is null) {
+		if (templateDeclaration.constraint !is null)
+		{
 			visit(templateDeclaration.constraint);
 		}
 
 		foreach (dec; templateDeclaration.declarations)
 		{
-			if (dec !is null) {
+			if (dec !is null)
+			{
 				visit(dec);
 			}
 		}
@@ -1026,7 +1074,8 @@ class XMLPrinter : ASTVisitor
 		{
 			output.writeln("<type2>", str(type2.builtinType), "</type2>");
 
-			if (type2.typeIdentifierPart !is null) {
+			if (type2.typeIdentifierPart !is null)
+			{
 				visit(type2.typeIdentifierPart);
 			}
 		}
@@ -1040,12 +1089,14 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const TypeSuffix typeSuffix)
 	{
-		if (typeSuffix.star != tok!"") {
+		if (typeSuffix.star != tok!"")
+		{
 			output.writeln("<typeSuffix type=\"*\"/>");
 		}
 		else if (typeSuffix.array)
 		{
-			if (typeSuffix.low is null && typeSuffix.type is null) {
+			if (typeSuffix.low is null && typeSuffix.type is null)
+			{
 				output.writeln("<typeSuffix type=\"[]\"/>");
 			}
 			else
@@ -1083,7 +1134,8 @@ class XMLPrinter : ASTVisitor
 
 			foreach (attr; typeSuffix.memberFunctionAttributes)
 			{
-				if (attr !is null) {
+				if (attr !is null)
+				{
 					visit(attr);
 				}
 			}
@@ -1118,19 +1170,23 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<unionDeclaration line=\"", unionDeclaration.name.line, "\">");
 
-		if (unionDeclaration.name != tok!"") {
+		if (unionDeclaration.name != tok!"")
+		{
 			writeName(unionDeclaration.name.text);
 		}
 
-		if (unionDeclaration.templateParameters !is null) {
+		if (unionDeclaration.templateParameters !is null)
+		{
 			visit(unionDeclaration.templateParameters);
 		}
 
-		if (unionDeclaration.constraint !is null) {
+		if (unionDeclaration.constraint !is null)
+		{
 			visit(unionDeclaration.constraint);
 		}
 
-		if (unionDeclaration.structBody !is null) {
+		if (unionDeclaration.structBody !is null)
+		{
 			visit(unionDeclaration.structBody);
 		}
 
@@ -1191,7 +1247,8 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const NamedArgument arg)
 	{
-		if (arg.name.text.length) {
+		if (arg.name.text.length)
+		{
 			output.writeln("<argument named=\"", arg.name.text, "\">");
 		}
 		else
@@ -1488,7 +1545,8 @@ class XMLPrinter : ASTVisitor
 
 	private void writeDdoc(string comment)
 	{
-		if (comment.ptr is null) {
+		if (comment.ptr is null)
+		{
 			return;
 		}
 

@@ -61,7 +61,8 @@ void printCtags(File output, string[] fileNames)
 		{
 			File f = File(fileName);
 
-			if (f.size == 0) {
+			if (f.size == 0)
+			{
 				continue;
 			}
 

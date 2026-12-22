@@ -26,7 +26,8 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 
 		const collected = visitMembers(classDeclaration);
 
-		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target)) {
+		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target))
+		{
 			addErrorMessage(nameRange(classDeclaration), KEY,
 				MESSAGE.format(classDeclaration.ident.toString(), collected.target));
 		}
@@ -59,7 +60,8 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	{
 		auto member = eponymousClassOrFunction(templateDeclaration);
 
-		if (member is null) {
+		if (member is null)
+		{
 			return super.visit(templateDeclaration);
 		}
 
@@ -78,7 +80,8 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	{
 		enum nonFieldStorage = STC.static_ | STC.gshared | STC.manifest;
 
-		if (!((variable.storage_class | members.storageClass) & nonFieldStorage)) {
+		if (!((variable.storage_class | members.storageClass) & nonFieldStorage))
+		{
 			members.fieldNames ~= variable.ident.toString();
 		}
 
@@ -97,7 +100,8 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	{
 		const isStatic = (func.storage_class | members.storageClass) & STC.static_;
 
-		if (!isStatic) {
+		if (!isStatic)
+		{
 			members.addMethod(forwardTarget(func));
 		}
 
@@ -138,8 +142,10 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		auto parameters = type ? type.parameterList.parameters : null;
 		string[] names;
 
-		foreach (parameter; parameters ? (*parameters)[] : null) {
-			if (parameter.ident) {
+		foreach (parameter; parameters ? (*parameters)[] : null)
+		{
+			if (parameter.ident)
+			{
 				names ~= parameter.ident.toString().idup;
 		}
 			}
@@ -151,7 +157,8 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	{
 		auto finder = new SideEffectFinder!AST;
 
-		foreach (argument; arguments ? (*arguments)[] : null) {
+		foreach (argument; arguments ? (*arguments)[] : null)
+		{
 			argument.accept(finder);
 		}
 

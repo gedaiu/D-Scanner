@@ -82,13 +82,15 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
-		if (!shouldNotPushScope) {
+		if (!shouldNotPushScope)
+		{
 			pushScope();
 		}
 
 		super.visit(compoundStatement);
 
-		if (!shouldNotPushScope) {
+		if (!shouldNotPushScope)
+		{
 			popScope();
 		}
 	}
@@ -139,7 +141,8 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IdentifierExp identifierExp)
 	{
-		if (identifierExp.ident) {
+		if (identifierExp.ident)
+		{
 			markAsUsed(cast(string) identifierExp.ident.toString());
 		}
 
@@ -161,7 +164,8 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StringExp stringExp)
 	{
-		if (!inMixin) {
+		if (!inMixin)
+		{
 			return;
 		}
 
@@ -180,14 +184,16 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 		auto oldShouldIgnoreDecls = shouldIgnoreDecls;
 
-		if (cast(string) traitsExp.ident.toString() == "compiles") {
+		if (cast(string) traitsExp.ident.toString() == "compiles")
+		{
 			shouldIgnoreDecls = true;
 		}
 
 		super.visit(traitsExp);
 		shouldIgnoreDecls = oldShouldIgnoreDecls;
 
-		if (traitsExp.args is null) {
+		if (traitsExp.args is null)
+		{
 			return;
 		}
 
@@ -212,11 +218,13 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(templateInstance);
 
-		if (templateInstance.name) {
+		if (templateInstance.name)
+		{
 			markAsUsed(cast(string) templateInstance.name.toString());
 		}
 
-		if (templateInstance.tiargs is null) {
+		if (templateInstance.tiargs is null)
+		{
 			return;
 		}
 

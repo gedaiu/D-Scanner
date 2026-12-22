@@ -58,7 +58,8 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType stmt)
 		{
-			if (insideTest) {
+			if (insideTest)
+			{
 				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + keywordOf(stmt).length], KEY, MESSAGE);
 			}
 

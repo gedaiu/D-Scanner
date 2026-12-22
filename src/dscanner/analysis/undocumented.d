@@ -40,14 +40,16 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.dsymbol : Visibility;
 
-		if (visibilityDecl.visibility.kind == Visibility.Kind.public_) {
+		if (visibilityDecl.visibility.kind == Visibility.Kind.public_)
+		{
 			super.visit(visibilityDecl);
 		}
 	}
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
 	{
-		if (!hasIgnorableStorageClass(storageClassDecl.stc)) {
+		if (!hasIgnorableStorageClass(storageClassDecl.stc))
+		{
 			super.visit(storageClassDecl);
 		}
 	}
@@ -56,14 +58,16 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (funcDecl.comment() !is null || funcDecl.ident is null) {
+		if (funcDecl.comment() !is null || funcDecl.ident is null)
+		{
 			return;
 		}
 
 		string funcName = cast(string) funcDecl.ident.toString();
 		bool canBeUndocumented = hasIgnorableStorageClass(funcDecl.storage_class) || isIgnorableFunctionName(funcName);
 
-		if (!canBeUndocumented) {
+		if (!canBeUndocumented)
+		{
 			addErrorMessage(nameRange(funcDecl), KEY, MSG.format(funcName));
 		}
 	}
@@ -79,7 +83,8 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CtorDeclaration ctorDecl)
 	{
-		if (ctorDecl.comment() !is null) {
+		if (ctorDecl.comment() !is null)
+		{
 			return;
 		}
 
@@ -88,11 +93,13 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (templateDecl.comment() !is null || templateDecl.ident is null) {
+		if (templateDecl.comment() !is null || templateDecl.ident is null)
+		{
 			return;
 		}
 
-		if (templateDecl.isDeprecated()) {
+		if (templateDecl.isDeprecated())
+		{
 			return;
 		}
 
@@ -157,13 +164,15 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 	{
 		auto versionCond = conditionalDecl.condition.isVersionCondition();
 
-		if (versionCond is null) {
+		if (versionCond is null)
+		{
 			super.visit(conditionalDecl);
 		}
 
 		if (isIgnorableVersion(versionCond) && conditionalDecl.elsedecl)
 		{
-			foreach (decl; *(conditionalDecl.elsedecl)) {
+			foreach (decl; *(conditionalDecl.elsedecl))
+			{
 				super.visit(decl);
 			}
 		}
@@ -173,7 +182,8 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 	{
 		auto versionCond = conditionalStatement.condition.isVersionCondition();
 
-		if (versionCond is null) {
+		if (versionCond is null)
+		{
 			super.visit(conditionalStatement);
 		}
 
@@ -185,7 +195,8 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 
 	private bool isIgnorableVersion(AST.VersionCondition versionCond)
 	{
-		if (versionCond is null || versionCond.ident is null) {
+		if (versionCond is null || versionCond.ident is null)
+		{
 			return false;
 		}
 

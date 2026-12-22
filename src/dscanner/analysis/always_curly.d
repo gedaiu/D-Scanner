@@ -16,11 +16,13 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 	private bool hasCurlyBraces;
 	private bool inCurlyStatement;
+	private bool isBraceOnOwnLine;
 
 	///
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, bool skipTests = false, bool isBraceOnOwnLine = false)
 	{
 		super(fileName, skipTests);
+		this.isBraceOnOwnLine = isBraceOnOwnLine;
 	}
 
 	mixin VisitBraceStatement!(AST.IfStatement, "if");
@@ -62,7 +64,8 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement cs)
 	{
-		if (inCurlyStatement) {
+		if (inCurlyStatement)
+		{
 			hasCurlyBraces = true;
 		}
 
@@ -81,7 +84,8 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 		hasCurlyBraces = oldHasCurlyBraces;
 		inCurlyStatement = oldInCurlyStatement;
 
-		foreach (catchStatement; *tryCatchStatement.catches) {
+		foreach (catchStatement; *tryCatchStatement.catches)
+		{
 			visit(catchStatement);
 		}
 	}
@@ -125,16 +129,40 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 		const start = statement.loc.fileOffset;
 		size_t gapStart = start;
 
-		while (gapStart > 0 && isWhite(source[gapStart - 1])) {
+		while (gapStart > 0 && isWhite(source[gapStart - 1]))
+		{
 			gapStart--;
 		}
 
 		const indent = indentAt(source, gapStart);
 		const lineEnding = lineEndingOf(source);
-		const opening = (" {" ~ lineEnding ~ indent ~ indentUnit(source, indent)).idup;
+		const braceLead = isBraceOnOwnLine ? lineEnding ~ indent : " ";
+		const opening = (braceLead ~ "{" ~ lineEnding ~ indent ~ indentUnit(source, indent)).idup;
 		const closing = (lineEnding ~ indent ~ "}").idup;
 		return AutoFix.replacement(gapStart, start, opening, "Wrap in braces")
-			.concat(AutoFix.insertionAt(endOf(statement), closing));
+			.concat(AutoFix.insertionAt(afterTrailingComment(endOf(statement)), closing));
+	}
+
+	/// Offset past a `//` comment that follows on the same line, so the comment stays with its statement
+	extern (D) private size_t afterTrailingComment(size_t offset)
+	{
+		import std.algorithm : startsWith;
+		import std.string : indexOfAny;
+
+		size_t commentStart = offset;
+
+		while (commentStart < source.length && (source[commentStart] == ' ' || source[commentStart] == '\t'))
+		{
+			commentStart++;
+		}
+
+		if (!source[commentStart .. $].startsWith("//"))
+		{
+			return offset;
+		}
+
+		const lineLength = source[commentStart .. $].indexOfAny("\r\n");
+		return lineLength < 0 ? source.length : commentStart + lineLength;
 	}
 
 	/// Offset just past the statement, following nested bodies and `else` branches through the AST
@@ -142,36 +170,84 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 	{
 		import dscanner.analysis.source_range : balancedEnd, statementEnd;
 
-		if (auto ifStatement = statement.isIfStatement()) {
+		if (auto ifStatement = statement.isIfStatement())
+		{
 			return endOf(ifStatement.elsebody is null ? ifStatement.ifbody : ifStatement.elsebody);
 		}
 
-		if (auto loop = statement.isForStatement()) {
+		if (auto loop = statement.isForStatement())
+		{
 			return endOf(loop._body);
 		}
 
-		if (auto loop = statement.isForeachStatement()) {
+		if (auto loop = statement.isForeachStatement())
+		{
 			return endOf(loop._body);
 		}
 
-		if (auto loop = statement.isForeachRangeStatement()) {
+		if (auto loop = statement.isForeachRangeStatement())
+		{
 			return endOf(loop._body);
 		}
 
-		if (auto loop = statement.isWhileStatement()) {
+		if (auto loop = statement.isWhileStatement())
+		{
 			return endOf(loop._body);
 		}
 
-		if (auto switchStatement = statement.isSwitchStatement()) {
+		if (auto switchStatement = statement.isSwitchStatement())
+		{
 			return endOf(switchStatement._body);
 		}
 
-		if (auto tryFinally = statement.isTryFinallyStatement()) {
+		if (auto tryFinally = statement.isTryFinallyStatement())
+		{
 			return endOf(tryFinally.finalbody);
 		}
 
-		if (auto tryCatch = statement.isTryCatchStatement()) {
+		if (auto tryCatch = statement.isTryCatchStatement())
+		{
 			return endOf((*tryCatch.catches)[$ - 1].handler);
+		}
+
+		if (auto conditional = statement.isConditionalStatement())
+		{
+			return endOf(conditional.elsebody is null ? conditional.ifbody : conditional.elsebody);
+		}
+
+		if (auto staticLoop = statement.isStaticForeachStatement())
+		{
+			return endOf(staticLoop.sfe.aggrfe is null ? staticLoop.sfe.rangefe : staticLoop.sfe.aggrfe);
+		}
+
+		if (auto doLoop = statement.isDoStatement())
+		{
+			return statementEnd(source, endOf(doLoop._body));
+		}
+
+		if (auto withStatement = statement.isWithStatement())
+		{
+			return endOf(withStatement._body);
+		}
+
+		if (auto synchronizedStatement = statement.isSynchronizedStatement())
+		{
+			return endOf(synchronizedStatement._body);
+		}
+
+		if (auto scopeGuard = statement.isScopeGuardStatement())
+		{
+			return endOf(scopeGuard.statement);
+		}
+
+		if (auto debugStatement = statement.isDebugStatement())
+		{
+			return endOf(debugStatement.statement);
+		}
+
+		if (auto label = statement.isLabelStatement())
+		{
+			return endOf(label.statement);
 		}
 
 		const start = statement.loc.fileOffset;
@@ -194,7 +270,7 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 		if (!hasCurlyBraces)
 		{
 			auto msg = statementName ~ MESSAGE_POSTFIX;
-			addErrorMessage(bodyRange(statement), KEY, msg);
+			addErrorMessage(bodyRange(statement), KEY, msg, [braceFix(statement)]);
 		}
 	}
 }
@@ -316,8 +392,8 @@ unittest
 	}c, q{
 		void test() {
 			if(true) {
-				return;
-			} // fix:0
+				return; // fix:0
+			}
 		}
 	}c, sac);
 
@@ -328,8 +404,8 @@ unittest
 	}c, q{
 		void test() {
 			foreach(_; 0 .. 10 ) {
-				return;
-			} // fix:0
+				return; // fix:0
+			}
 		}
 	}c, sac);
 
@@ -340,8 +416,8 @@ unittest
 	}c, q{
 		void test() {
 			for(int i = 0; i < 10; ++i) {
-				return;
-			} // fix:0
+				return; // fix:0
+			}
 		}
 	}c, sac);
 
@@ -365,8 +441,8 @@ unittest
 	}c, q{
 		void test() {
 			if(true) {
-				run(() { return; });
-			} // fix:0
+				run(() { return; }); // fix:0
+			}
 		}
 	}c, sac);
 
@@ -378,8 +454,8 @@ unittest
 	}c, q{
 		void test() {
 			foreach (x; xs) {
-				if (x > 1) { a(); }
-			} // fix:0
+				if (x > 1) { a(); } // fix:0
+			}
 			b();
 		}
 	}c, sac);
@@ -393,13 +469,194 @@ unittest
 			if (c) {
 				if (d) {
 				e();
-			} else g();
-			} // fix:0
+			} else g(); // fix:0
+			}
 		}
 	}c, sac);
 
 	assertAutoFix("void test() {\n  if (true) return; // fix:0\n}\n",
-		"void test() {\n  if (true) {\n    return;\n  } // fix:0\n}\n", sac);
+		"void test() {\n  if (true) {\n    return; // fix:0\n  }\n}\n", sac);
 
 	stderr.writeln("Unittest for AutoFix AlwaysCurly passed.");
+}
+
+/// The braces close after a `static if`, a `version` with an `else`, and a `do` loop used as a body
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.always_curly_check = Check.enabled;
+
+	assertAutoFix(q{
+		void test(int count) {
+			foreach (i; 0 .. count)
+				static if (is(typeof(i) == int)) {
+					count++; // fix:0
+				}
+			count--;
+		}
+	}c, q{
+		void test(int count) {
+			foreach (i; 0 .. count) {
+				static if (is(typeof(i) == int)) {
+					count++; // fix:0
+				}
+			}
+			count--;
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void test(int count) {
+			foreach (i; 0 .. count)
+				version (Posix) {
+					count++; // fix:0
+				} else {
+					count--;
+				}
+			count = 0;
+		}
+	}c, q{
+		void test(int count) {
+			foreach (i; 0 .. count) {
+				version (Posix) {
+					count++; // fix:0
+				} else {
+					count--;
+				}
+			}
+			count = 0;
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void test(int count) {
+			foreach (i; 0 .. count)
+				do {
+					count--; // fix:0
+				} while (count > 5);
+			count++;
+		}
+	}c, q{
+		void test(int count) {
+			foreach (i; 0 .. count) {
+				do {
+					count--; // fix:0
+				} while (count > 5);
+			}
+			count++;
+		}
+	}c, sac);
+}
+
+/// A `static foreach` that generates `case` labels keeps the `default` of its switch outside the braces
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.always_curly_check = Check.enabled;
+
+	assertAutoFix(q{
+		int test(string field) {
+			switch (field) {
+				static foreach (name; ["first", "second"])
+					static if (name.length) {
+			case name:
+						return 1; // fix:0
+					}
+			default:
+				return 0;
+			}
+		}
+	}c, q{
+		int test(string field) {
+			switch (field) {
+				static foreach (name; ["first", "second"]) {
+					static if (name.length) {
+			case name:
+						return 1; // fix:0
+					}
+				}
+			default:
+				return 0;
+			}
+		}
+	}c, sac);
+}
+
+/// With the allman brace style both braces go on their own line
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.always_curly_check = Check.enabled;
+	sac.brace_style = "allman";
+
+	assertAutoFix(q{
+		void test(bool isDone)
+		{
+			if (isDone)
+				return; // fix:0
+		}
+	}c, q{
+		void test(bool isDone)
+		{
+			if (isDone)
+			{
+				return; // fix:0
+			}
+		}
+	}c, sac);
+}
+
+/// A `try` and a `finally` without braces get them
+unittest
+{
+	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import dscanner.analysis.helpers : assertAutoFix;
+
+	StaticAnalysisConfig sac = disabledConfig();
+	sac.always_curly_check = Check.enabled;
+
+	assertAutoFix(q{
+		int test(int count) {
+			try
+				return count + 1; // fix:0
+			catch (Exception e) {
+				return 0;
+			}
+		}
+	}c, q{
+		int test(int count) {
+			try {
+				return count + 1; // fix:0
+			}
+			catch (Exception e) {
+				return 0;
+			}
+		}
+	}c, sac);
+
+	assertAutoFix(q{
+		void test(int count) {
+			try {
+				count++;
+			} finally
+				count--; // fix:0
+		}
+	}c, q{
+		void test(int count) {
+			try {
+				count++;
+			} finally {
+				count--; // fix:0
+			}
+		}
+	}c, sac);
 }

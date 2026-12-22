@@ -39,13 +39,15 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 
 		auto funcIdent = callExpr.e1.isIdentifierExp();
 
-		if (callExpr.arguments is null || funcIdent is null || funcIdent.ident is null) {
+		if (callExpr.arguments is null || funcIdent is null || funcIdent.ident is null)
+		{
 			return;
 		}
 
 		string funcName = cast(string) funcIdent.ident.toString();
 
-		if ((funcName in funcsWithParams) is null || (*callExpr.arguments).length != funcsWithParams[funcName].length) {
+		if ((funcName in funcsWithParams) is null || (*callExpr.arguments).length != funcsWithParams[funcName].length)
+		{
 			return;
 		}
 
@@ -58,7 +60,8 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 			{
 				if (identifier.ident)
 				{
-					if ((idx in namedArgsPositions) is null) {
+					if ((idx in namedArgsPositions) is null)
+					{
 						args ~= cast(string) identifier.ident.toString();
 					}
 					else
@@ -81,7 +84,8 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 			{
 				if (arg == param)
 				{
-					if (argIdx == paramIdx) {
+					if (argIdx == paramIdx)
+					{
 						break;
 					}
 
@@ -98,7 +102,8 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 	{
 		bool[int] namedArgsPositions;
 
-		if (labels is null || (funcName in funcsWithParams) is null) {
+		if (labels is null || (funcName in funcsWithParams) is null)
+		{
 			return namedArgsPositions;
 		}
 
@@ -108,15 +113,18 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 		{
 			const name = label.name;
 
-			if (name is null) {
+			if (name is null)
+			{
 				continue;
 			}
 
 			string argName = cast(string) name.toString();
 			int idx;
 
-			for (idx = 0; idx < funcParams.length; idx++) {
-				if (funcParams[idx] == argName) {
+			for (idx = 0; idx < funcParams.length; idx++)
+			{
+				if (funcParams[idx] == argName)
+				{
 					break;
 			}
 				}
@@ -144,7 +152,8 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (inFunction) {
+		if (inFunction)
+		{
 			return;
 		}
 
@@ -154,7 +163,8 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (inFunction) {
+		if (inFunction)
+		{
 			return;
 		}
 
@@ -168,7 +178,8 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 		super.visit(funcDecl);
 
-		if (ignoreCurrentFunc) {
+		if (ignoreCurrentFunc)
+		{
 			funcsWithParams.remove(currentFunc);
 		}
 

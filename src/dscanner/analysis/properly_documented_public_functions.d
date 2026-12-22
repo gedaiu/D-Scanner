@@ -80,7 +80,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	{
 		AST.NewExp ne = t.exp.isNewExp();
 
-		if (ne) {
+		if (ne)
+		{
 			thrown ~= to!string(ne.newtype.toChars());
 		}
 	
@@ -91,7 +92,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	{
 		const enforced = enforcedExceptionType!AST(call.e1);
 
-		if (enforced !is null) {
+		if (enforced !is null)
+		{
 			thrown ~= enforced;
 		}
 
@@ -128,9 +130,12 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			auto tf = d.type.isTypeFunction();
 			string[] params;
 
-			if (tf) {
-				foreach (_, p; tf.parameterList) {
-					if (p.ident !is null) {
+			if (tf)
+			{
+				foreach (_, p; tf.parameterList)
+				{
+					if (p.ident !is null)
+					{
 						params ~= to!string(p.ident.toString());
 			}
 				}
@@ -152,13 +157,16 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		
 		super.visit(d);
 
-		if (nestedFunc == 1) {
-			foreach (t; thrown) {
-				if (!hasThrowSection(ddocText(d.comment))) {
+		if (nestedFunc == 1)
+		{
+			foreach (t; thrown)
+			{
+				if (!hasThrowSection(ddocText(d.comment)))
+				{
 					addErrorMessage(nameRange(d), MISSING_THROW_KEY, MISSING_THROW_MESSAGE.format(t));
-				}
-			}
 		}
+			}
+				}
 	}
 
 	override void visit(AST.TemplateDeclaration d)
@@ -169,7 +177,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : find, canFind;
 		import std.array : array;
 
-		if (d.comment is null) {
+		if (d.comment is null)
+		{
 			return;
 		}
 
@@ -178,7 +187,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		const isNested = withinTemplate && d.visibility.kind == Visibility.Kind.undefined;
 		const isPublic = !isNested && effectiveVisibility(d.visibility.kind) == Visibility.Kind.public_;
 
-		if (!isNested && !isPublic) {
+		if (!isNested && !isPublic)
+		{
 			return;
 		}
 
@@ -190,8 +200,10 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			templateParams.length = 0;
 		}
 
-		foreach (p; *d.origParameters) {
-			if (!canFind(templateParams, to!string(p.ident.toString()))) {
+		foreach (p; *d.origParameters)
+		{
+			if (!canFind(templateParams, to!string(p.ident.toString())))
+			{
 				templateParams ~= to!string(p.ident.toString());
 		}
 			}
@@ -216,13 +228,15 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.iteration : map, filter;
 		import std.array : array;
 
-        if (!d.members || d.members.length != 1) {
+        if (!d.members || d.members.length != 1)
+        {
          return false;
         }
 
         AST.Dsymbol onemember = (*d.members)[0];
 
-        if (onemember.ident != d.ident) {
+        if (onemember.ident != d.ident)
+        {
          return false;
         }
 
@@ -232,7 +246,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			const paramSection = comment.sections.find!(s => s.name == "Params");
 			auto tf = fd.type.isTypeFunction();
 
-			if (tf) {
+			if (tf)
+			{
 				foreach (idx, p; tf.parameterList)
 				{
 					// an unnamed parameter can only document a template parameter through its type
@@ -242,7 +257,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 						if (!paramSection.empty &&
 							!canFind(paramSection[0].mapping.map!(a => a[0]).array, name) &&
-							!canFind(funcParams, name)) {
+							!canFind(funcParams, name))
+							{
 								funcParams ~= name;
 							}
 
@@ -251,7 +267,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 					auto ti = p.type.isTypeIdentifier();
 
-					if (ti is null) {
+					if (ti is null)
+					{
 						continue;
 					}
 
@@ -263,17 +280,20 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
             return true;
         }
 
-        if (AST.AggregateDeclaration ad = onemember.isAggregateDeclaration()) {
+        if (AST.AggregateDeclaration ad = onemember.isAggregateDeclaration())
+        {
          return true;
         }
 
         if (AST.VarDeclaration vd = onemember.isVarDeclaration())
         {
-            if (d.constraint) {
+            if (d.constraint)
+            {
              return false;
             }
             
-			if (vd._init) {
+			if (vd._init)
+			{
 				return true;
 			}
         }
@@ -294,14 +314,16 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		{
 			const paramSection = comment.sections.find!(s => s.name == "Params");
 
-			if (!paramSection.empty) {
+			if (!paramSection.empty)
+			{
 				lastSeenFun.ddocParams ~= paramSection[0].mapping.map!(a => a[0]).array;
 			}
 		}
 		else if (!comment.isDitto)
 		{
 			// check old function for invalid ddoc params
-			if (lastSeenFun.active) {
+			if (lastSeenFun.active)
+			{
 				postCheckSeenDdocParams();
 			}
 
@@ -335,11 +357,13 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : canFind;
 		import std.algorithm.iteration : map;
 
-		if (lastSeenFun.active && !params.empty) {
+		if (lastSeenFun.active && !params.empty)
+		{
 			foreach (p; params)
 			{
 
-				if (!lastSeenFun.ddocParams.canFind(p)) {
+				if (!lastSeenFun.ddocParams.canFind(p))
+				{
 					addErrorMessage(parameterRange(declaration, p), MISSING_PARAMS_KEY,
 						format(MISSING_PARAMS_MESSAGE, p));
 				}
@@ -357,7 +381,8 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 
 		foreach (p; templateParams)
 		{
-			if (!lastSeenFun.ddocParams.canFind(p)) {
+			if (!lastSeenFun.ddocParams.canFind(p))
+			{
 				addErrorMessage(parameterRange(declaration, p), MISSING_PARAMS_KEY,
 					format(MISSING_TEMPLATE_PARAMS_MESSAGE, p));
 			}
@@ -386,9 +411,12 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		if (lastSeenFun.active) {
-			foreach (p; lastSeenFun.ddocParams) {
-			if (p !in lastSeenFun.params) {
+		if (lastSeenFun.active)
+		{
+			foreach (p; lastSeenFun.ddocParams)
+		{
+			if (p !in lastSeenFun.params)
+			{
 				addErrorMessage(lastSeenFun.nameRange, NON_EXISTENT_PARAMS_KEY,
 					NON_EXISTENT_PARAMS_MESSAGE.format(p));
 		}
@@ -433,7 +461,8 @@ private string ddocText(const(char)* comment)
 		.map!(line => cast(ptrdiff_t) line.length - line.stripLeft.length)
 		.fold!min(size_t.max);
 
-	if (indent == 0 || indent == size_t.max) {
+	if (indent == 0 || indent == size_t.max)
+	{
 		return text;
 	}
 
@@ -447,7 +476,8 @@ private string enforcedExceptionType(AST)(AST.Expression callee)
 {
 	auto identifier = callee.isIdentifierExp();
 
-	if (identifier !is null) {
+	if (identifier !is null)
+	{
 		return identifier.ident.toString() == "enforce" ? "Exception" : null;
 	}
 
@@ -455,7 +485,8 @@ private string enforcedExceptionType(AST)(AST.Expression callee)
 	auto instance = scopeExp is null ? null : scopeExp.sds.isTemplateInstance();
 
 	if (instance is null || instance.name.toString() != "enforce" || instance.tiargs is null
-		|| instance.tiargs.length == 0) {
+		|| instance.tiargs.length == 0)
+		{
 			return null;
 		}
 

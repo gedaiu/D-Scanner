@@ -28,7 +28,8 @@ ulong printLineCount(Tokens)(File output, string fileName, ref Tokens tokens)
 
 	foreach (ref t; tokens)
 	{
-		if (isLineOfCode(t.type)) {
+		if (isLineOfCode(t.type))
+		{
 			++count;
 		}
 	}

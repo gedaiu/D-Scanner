@@ -44,7 +44,8 @@ void findDeclarationOf(scope OutputHandler output, string symbolName, string[] f
 		File f = fileName == "stdin" ? std.stdio.stdin : File(fileName);
 		assert(fileName == "stdin" || isFile(fileName));
 
-		if (f.size == 0) {
+		if (f.size == 0)
+		{
 			continue;
 		}
 
@@ -81,21 +82,24 @@ class FinderVisitor : ASTVisitor
 
 	override void visit(const EnumDeclaration dec)
 	{
-		if (dec.name.text == symbolName) {
+		if (dec.name.text == symbolName)
+		{
 			output(fileName, dec.name.line, dec.name.column);
 		}
 	}
 
 	override void visit(const AnonymousEnumMember member)
 	{
-		if (member.name.text == symbolName) {
+		if (member.name.text == symbolName)
+		{
 			output(fileName, member.name.line, member.name.column);
 		}
 	}
 
 	override void visit(const EnumMember member)
 	{
-		if (member.name.text == symbolName) {
+		if (member.name.text == symbolName)
+		{
 			output(fileName, member.name.line, member.name.column);
 		}
 	}
@@ -106,7 +110,8 @@ class FinderVisitor : ASTVisitor
 		{
 			foreach (ident; dec.declaratorIdentifierList.identifiers)
 			{
-				if (ident.text == symbolName) {
+				if (ident.text == symbolName)
+				{
 					output(fileName, ident.line, ident.column);
 				}
 			}
@@ -114,7 +119,8 @@ class FinderVisitor : ASTVisitor
 
 		foreach (initializer; dec.initializers)
 		{
-			if (initializer.name.text == symbolName) {
+			if (initializer.name.text == symbolName)
+			{
 				output(fileName, initializer.name.line,
 						initializer.name.column);
 			}
@@ -123,7 +129,8 @@ class FinderVisitor : ASTVisitor
 
 	override void visit(const Declarator dec)
 	{
-		if (dec.name.text == symbolName) {
+		if (dec.name.text == symbolName)
+		{
 			output(fileName, dec.name.line, dec.name.column);
 		}
 	}
@@ -132,7 +139,8 @@ class FinderVisitor : ASTVisitor
 	{
 		foreach (part; ad.parts)
 		{
-			if (part.identifier.text == symbolName) {
+			if (part.identifier.text == symbolName)
+			{
 				output(fileName, part.identifier.line, part.identifier.column);
 			}
 		}
@@ -146,7 +154,8 @@ class FinderVisitor : ASTVisitor
 	{
 		override void visit(const T t)
 		{
-			if (t.name.text == symbolName) {
+			if (t.name.text == symbolName)
+			{
 				output(fileName, t.name.line, t.name.column);
 			}
 

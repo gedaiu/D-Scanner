@@ -35,14 +35,16 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		Member[] flattened;
 		collect(members, flattened);
 
-		foreach (index; 1 .. flattened.length) {
+		foreach (index; 1 .. flattened.length)
+		{
 			checkGap(flattened[index - 1], flattened[index]);
 		}
 	}
 
 	extern (D) private void collect(AST.Dsymbols* members, ref Member[] flattened)
 	{
-		if (members is null) {
+		if (members is null)
+		{
 			return;
 		}
 
@@ -56,11 +58,13 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 			flattened ~= Member(symbol.loc.fileOffset, endOf(symbol), hasBody(symbol), hasOwnDocComment(symbol));
 
-			if (auto aggregate = symbol.isAggregateDeclaration()) {
+			if (auto aggregate = symbol.isAggregateDeclaration())
+			{
 				checkScope(aggregate.members);
 			}
 
-			if (auto templateDeclaration = symbol.isTemplateDeclaration()) {
+			if (auto templateDeclaration = symbol.isTemplateDeclaration())
+			{
 				checkScope(templateDeclaration.members);
 			}
 		}
@@ -79,7 +83,8 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		const isConditional = attribute.dsym == DSYM.conditionalDeclaration
 			|| attribute.dsym == DSYM.staticIfDeclaration;
 
-		if (isConditional) {
+		if (isConditional)
+		{
 			collect((cast(AST.ConditionalDeclaration) cast(void*) attribute).elsedecl, flattened);
 		}
 	}
@@ -90,7 +95,8 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 		if (auto func = symbol.isFuncDeclaration())
 		{
-			if (func.fbody is null) {
+			if (func.fbody is null)
+			{
 				return statementEnd(start);
 			}
 
@@ -113,15 +119,18 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static bool hasBody(AST.Dsymbol symbol)
 	{
-		if (auto func = symbol.isFuncDeclaration()) {
+		if (auto func = symbol.isFuncDeclaration())
+		{
 			return func.fbody !is null;
 		}
 
-		if (auto aggregate = symbol.isAggregateDeclaration()) {
+		if (auto aggregate = symbol.isAggregateDeclaration())
+		{
 			return aggregate.members !is null;
 		}
 
-		if (auto enumDeclaration = symbol.isEnumDeclaration()) {
+		if (auto enumDeclaration = symbol.isEnumDeclaration())
+		{
 			return enumDeclaration.members !is null;
 		}
 
@@ -154,23 +163,28 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokensFrom(source, start))
 		{
-			if (depth == 0 && token.value == TOK.semicolon) {
+			if (depth == 0 && token.value == TOK.semicolon)
+			{
 				return token.end;
 			}
 
-			if (depth == 0 && endsAtBlock && token.value == TOK.leftCurly) {
+			if (depth == 0 && endsAtBlock && token.value == TOK.leftCurly)
+			{
 				return balancedEnd(source, token.start, token.start);
 			}
 
-			if (isOpening(token.value)) {
+			if (isOpening(token.value))
+			{
 				depth++;
 			}
 
-			if (isClosing(token.value) && depth == 0) {
+			if (isClosing(token.value) && depth == 0)
+			{
 				return token.start;
 			}
 
-			if (isClosing(token.value)) {
+			if (isClosing(token.value))
+			{
 				depth--;
 			}
 		}
@@ -182,7 +196,8 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : canFind, count;
 
-		if (previous.end == current.end || previous.end > current.start) {
+		if (previous.end == current.end || previous.end > current.start)
+		{
 			return;
 		}
 
@@ -202,7 +217,8 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 			gapStart = token.end;
 		}
 
-		if (next.value == TOK.rightCurly || next.value == TOK.endOfFile || next.start > current.start) {
+		if (next.value == TOK.rightCurly || next.value == TOK.endOfFile || next.start > current.start)
+		{
 			return;
 		}
 
@@ -211,7 +227,8 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 		const needsOneBlankLine = previous.hasBody || current.hasBody || current.isDocumented;
 		const isSpacedWell = needsOneBlankLine ? blankLines == 1 : blankLines <= 1;
 
-		if (isSpacedWell) {
+		if (isSpacedWell)
+		{
 			return;
 		}
 

@@ -31,10 +31,12 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 					{
 						import std.algorithm : all;
 
-						if (tf.parameterList.parameters.length == 0) {
+						if (tf.parameterList.parameters.length == 0)
+						{
 							noArgConstructor = cd;
 						}
-						else if ((*tf.parameterList.parameters)[].all!(param => param.defaultArg !is null)) {
+						else if ((*tf.parameterList.parameters)[].all!(param => param.defaultArg !is null))
+						{
 							defaultArgConstructor = cd;
 						}
 					}
@@ -77,7 +79,7 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 					{
 						// the range starts at the `=` before the default value
 						const valueRange = extentOf(source, defaultArg);
-						const assignOffset = source[0 .. valueRange[0]]cast(ptrdiff_t) .stripRight.length - 1;
+						const assignOffset = cast(ptrdiff_t) source[0 .. valueRange[0]].stripRight.length - 1;
 						addErrorMessage([assignOffset, valueRange[1]], STRUCT_KEY, STRUCT_MESSAGE);
 					}
 				}

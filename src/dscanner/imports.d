@@ -37,7 +37,8 @@ extern(C++) class ImportVisitor(AST) : ParseTimeTransitiveVisitor!AST
 		import std.conv : to;
 		string s;
 
-        foreach (const pid; imp.packages) {
+        foreach (const pid; imp.packages)
+        {
             s = s ~ to!string(pid.toChars()) ~ ".";
         }
 
@@ -46,9 +47,6 @@ extern(C++) class ImportVisitor(AST) : ParseTimeTransitiveVisitor!AST
     }
 
 	RedBlackTree!string imports;
-}
-
-);
 }
 
 private void doNothing(string, size_t, size_t, string, bool)
@@ -66,13 +64,15 @@ void printImports(bool usingStdin, string[] args, string[] importPaths, bool rec
 	auto resolvedLocations = new RedBlackTree!(string);
 	auto importedFiles = new RedBlackTree!(string);
 
-	foreach (name; fileNames) {
+	foreach (name; fileNames)
+	{
 		visitFile(usingStdin, name, importedFiles);
 	}
 
 	if (importPaths.empty)
 	{
-		foreach (item; importedFiles[]) {
+		foreach (item; importedFiles[])
+		{
 			writeln(item);
 		}
 
@@ -98,7 +98,8 @@ void printImports(bool usingStdin, string[] args, string[] importPaths, bool rec
 						resolvedModules.insert(item);
 						resolvedLocations.insert(alt);
 
-						if (recursive) {
+						if (recursive)
+						{
 							visitFile(false, alt, newlyDiscovered);
 						}
 
@@ -110,18 +111,21 @@ void printImports(bool usingStdin, string[] args, string[] importPaths, bool rec
 			writeln("Could not resolve location of ", item);
 		}
 
-		foreach (item; importedFiles[]) {
+		foreach (item; importedFiles[])
+		{
 			newlyDiscovered.removeKey(item);
 		}
 
-		foreach (resolved; resolvedModules[]) {
+		foreach (resolved; resolvedModules[])
+		{
 			newlyDiscovered.removeKey(resolved);
 		}
 
 		importedFiles = newlyDiscovered;
 	}
 
-	foreach (resolved; resolvedLocations[]) {
+	foreach (resolved; resolvedLocations[])
+	{
 		writeln(resolved);
 	}
 }
@@ -144,8 +148,11 @@ private void visitFile(bool usingStdin, string fileName, RedBlackTree!string imp
 	auto input = cast(char[]) bytes ~ '\0';
 
 	__gshared ErrorSinkNull errorSinkNull;
+
 	if (!errorSinkNull)
+	{
 		errorSinkNull = new ErrorSinkNull;
+	}
 
 	scope p = new Parser!ASTBase(m, input, false, new ErrorSinkNull, null, false);
 	p.nextToken();

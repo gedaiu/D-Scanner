@@ -26,7 +26,8 @@ string withDigitGroups(string digits) pure @safe
 
 private string groupedFromRight(string digits, size_t groupSize) pure @safe
 {
-	if (digits.length <= groupSize) {
+	if (digits.length <= groupSize)
+	{
 		return digits;
 	}
 
@@ -62,7 +63,8 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
@@ -81,19 +83,22 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 			tokenValue = lexer.nextToken();
 		}
 
-		if (!isInt) {
+		if (!isInt)
+		{
 			return;
 		}
 
 		auto tokenText = to!string(lexer.token.ptr);
 
-		if (matchFirst(tokenText, badDecimalRegex).empty && matchFirst(tokenText, badBinaryRegex).empty) {
+		if (matchFirst(tokenText, badDecimalRegex).empty && matchFirst(tokenText, badBinaryRegex).empty)
+		{
 			return;
 		}
 
 		const literalStart = intExpr.loc.fileOffset + (lexer.token.ptr - cast(const(char)*) bytes.ptr);
 
-		if (literalStart in reportedLiteralStarts) {
+		if (literalStart in reportedLiteralStarts)
+		{
 			return;
 		}
 

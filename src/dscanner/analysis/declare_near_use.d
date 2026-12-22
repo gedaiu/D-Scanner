@@ -42,7 +42,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 		foreach (statement; block.statements[])
 		{
-			if (statement is null) {
+			if (statement is null)
+			{
 				continue;
 			}
 
@@ -89,8 +90,10 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		const outerDeclarationCount = declarationsInScope.length;
 		auto functionType = func.type ? func.type.isTypeFunction() : null;
 
-		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null) {
-			if (parameter.ident !is null) {
+		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null)
+		{
+			if (parameter.ident !is null)
+			{
 				declarationsInScope ~= Declaration(parameter.ident, 0, [0, 0], true);
 		}
 			}
@@ -106,7 +109,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		const isEponymousFunction = templateDeclaration.members && templateDeclaration.members.length == 1
 			&& (*templateDeclaration.members)[0].isFuncDeclaration() !is null;
 
-		if (isEponymousFunction) {
+		if (isEponymousFunction)
+		{
 			(*templateDeclaration.members)[0].accept(this);
 		}
 		else
@@ -138,23 +142,28 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		const outerDeclarationCount = declarationsInScope.length;
 
-		if (loop._init !is null) {
+		if (loop._init !is null)
+		{
 			loop._init.accept(this);
 		}
 
-		foreach (ref declaration; declarationsInScope[outerDeclarationCount .. $]) {
+		foreach (ref declaration; declarationsInScope[outerDeclarationCount .. $])
+		{
 			declaration.isUsed = true;
 		}
 
-		if (loop.condition !is null) {
+		if (loop.condition !is null)
+		{
 			loop.condition.accept(this);
 		}
 
-		if (loop.increment !is null) {
+		if (loop.increment !is null)
+		{
 			loop.increment.accept(this);
 		}
 
-		if (loop._body !is null) {
+		if (loop._body !is null)
+		{
 			loop._body.accept(this);
 		}
 
@@ -163,7 +172,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundDeclarationStatement declarators)
 	{
-		foreach (declarator; declarators.statements[]) {
+		foreach (declarator; declarators.statements[])
+		{
 			declarator.accept(this);
 		}
 	}
@@ -172,7 +182,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(variable);
 
-		if (functionDepth > 0) {
+		if (functionDepth > 0)
+		{
 			declarationsInScope ~= Declaration(variable.ident, physicalLine(declarationEnd(variable)), nameRange(variable), false, statementStarts.length);
 		}
 	}
@@ -191,7 +202,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 			const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
 			depth += isOpening - isClosing;
 
-			if (depth < 0 || (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.comma))) {
+			if (depth < 0 || (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.comma)))
+			{
 				return token.start;
 			}
 		}
@@ -225,7 +237,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 
 		const reversedIndex = declarationsInScope.retro.countUntil!(declaration => declaration.name is name);
 
-		if (reversedIndex < 0) {
+		if (reversedIndex < 0)
+		{
 			return;
 		}
 
@@ -234,7 +247,8 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		const usingStatement = isInDeclarationBlock ? statementStarts[declaration.blockLevel - 1] : useOffset;
 		const distance = cast(int) (physicalLine(usingStatement) - declaration.line);
 
-		if (!declaration.isUsed && distance > maxDistance) {
+		if (!declaration.isUsed && distance > maxDistance)
+		{
 			addErrorMessage(declaration.range, KEY, MESSAGE.format(declaration.name.toString(), distance, maxDistance));
 		}
 
@@ -269,7 +283,8 @@ size_t[] lineBreakOffsets(const(char)[] source)
 		const isUnicodeSeparator = index >= 2 && (character == '\xA8' || character == '\xA9')
 			&& source[index - 2] == '\xE2' && source[index - 1] == '\x80';
 
-		if (character == '\n' || isLoneCarriageReturn || isUnicodeSeparator) {
+		if (character == '\n' || isLoneCarriageReturn || isUnicodeSeparator)
+		{
 			offsets ~= index;
 		}
 	}

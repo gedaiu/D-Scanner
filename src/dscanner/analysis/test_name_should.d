@@ -34,7 +34,8 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 		{
 			if (token.value == TOK.comment)
 			{
-				if (isDocComment(source[token.start .. token.end])) {
+				if (isDocComment(source[token.start .. token.end]))
+				{
 					docComments ~= token;
 				}
 
@@ -43,15 +44,18 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 
 			if (token.value == TOK.unittest_ && !follows(tokens, index, TOK.leftParenthesis))
 			{
-				foreach (comment; docComments) {
+				foreach (comment; docComments)
+				{
 					checkName(comment);
 				}
 			}
-			else if (isTestCallName(tokens, index)) {
+			else if (isTestCallName(tokens, index))
+			{
 				checkName(tokens[index + 2]);
 			}
 
-			if (endsDeclaration(token.value)) {
+			if (endsDeclaration(token.value))
+			{
 				docComments = null;
 			}
 		}
@@ -72,7 +76,8 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 		const text = source[name.start .. name.end];
 		auto rewrite = shouldRewrite(text);
 
-		if (rewrite.shouldStart < 0) {
+		if (rewrite.shouldStart < 0)
+		{
 			return;
 		}
 
@@ -139,16 +144,19 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 	const verb = found[5].toLower;
 	const isAbility = verb == "be" && found[6].length > 0;
 
-	if (["the", "a", "an", "this", "that", "these", "those", "its"].canFind(verb)) {
+	if (["the", "a", "an", "this", "that", "these", "those", "its"].canFind(verb))
+	{
 		return ShouldRewrite(shouldStart);
 	}
 
 	string outcome;
 
-	if (isAbility) {
+	if (isAbility)
+	{
 		outcome = isNegated ? "cannot" : "can";
 	}
-	else if (verb == "be") {
+	else if (verb == "be")
+	{
 		outcome = (isNegated ? "is not " : "is ") ~ adverb.idup;
 	}
 	else
@@ -179,11 +187,13 @@ private string thirdPerson(const(char)[] verb)
 
 	const isConsonantY = verb.length > 1 && verb.endsWith("y") && "aeiou".indexOf(verb[$ - 2]) < 0;
 
-	if (isConsonantY) {
+	if (isConsonantY)
+	{
 		return (verb[0 .. $ - 1] ~ "ies").idup;
 	}
 
-	if (verb.endsWith("s", "x", "z", "ch", "sh", "o")) {
+	if (verb.endsWith("s", "x", "z", "ch", "sh", "o"))
+	{
 		return (verb ~ "es").idup;
 	}
 

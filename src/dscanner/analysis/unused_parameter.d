@@ -45,7 +45,8 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 		bool shouldIgnoreWarns = funcDeclaration.fbody is null || funcDeclaration.storage_class & STC.override_;
 
-		if (!shouldIgnoreWarns) {
+		if (!shouldIgnoreWarns)
+		{
 			currentScope.byValue
 				.filter!(param => !param.isUsed)
 				.each!(param => addErrorMessage(param.range, KEY, MSG.format(param.name)));
@@ -58,7 +59,8 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : TY;
 
-		if (parameter.ident is null) {
+		if (parameter.ident is null)
+		{
 			return;
 		}
 
@@ -66,7 +68,8 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 		bool shouldBeIgnored = varName.all!(c => c == '_') || parameter.storageClass & STC.ref_
 			|| parameter.storageClass & STC.out_ || parameter.type.ty == TY.Tpointer;
 
-		if (!shouldBeIgnored) {
+		if (!shouldBeIgnored)
+		{
 			currentScope[varName] = ParamInfo(varName, identifierRange(parameter.loc.fileOffset, varName));
 		}
 	}
@@ -78,12 +81,14 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IdentifierExp identifierExp)
 	{
-		if (identifierExp.ident) {
+		if (identifierExp.ident)
+		{
 			markAsUsed(cast(string) identifierExp.ident.toString());
 		}
 
 		// code built from a symbol can reference any parameter
-		if (inMixin) {
+		if (inMixin)
+		{
 			currentScope.byKey.each!(param => markAsUsed(param));
 		}
 
@@ -105,7 +110,8 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StringExp stringExp)
 	{
-		if (!inMixin) {
+		if (!inMixin)
+		{
 			return;
 		}
 
@@ -121,7 +127,8 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(traitsExp);
 
-		if (traitsExp.args is null) {
+		if (traitsExp.args is null)
+		{
 			return;
 		}
 

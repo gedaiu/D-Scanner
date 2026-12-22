@@ -50,7 +50,8 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 	{
 		const reserved = reservedName(call);
 
-		if (reserved.length > 0) {
+		if (reserved.length > 0)
+		{
 			reservedArrays ~= reserved;
 		}
 
@@ -64,7 +65,8 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 
 		const target = append.e1.toString().idup;
 
-		if (loopDepth > 0 && !reservedArrays.canFind(target)) {
+		if (loopDepth > 0 && !reservedArrays.canFind(target))
+		{
 			addErrorMessage(extentOf(append.e1), KEY, MESSAGE.format(target, target));
 		}
 
@@ -76,14 +78,16 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 	{
 		auto member = call.e1.isDotIdExp();
 
-		if (member !is null && member.ident.toString() == "reserve") {
+		if (member !is null && member.ident.toString() == "reserve")
+		{
 			return member.e1.toString().idup;
 		}
 
 		auto function_ = call.e1.isIdentifierExp();
 		const hasArguments = call.arguments !is null && call.arguments.length > 0;
 
-		if (function_ !is null && function_.ident.toString() == "reserve" && hasArguments) {
+		if (function_ !is null && function_.ident.toString() == "reserve" && hasArguments)
+		{
 			return (*call.arguments)[0].toString().idup;
 		}
 

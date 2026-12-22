@@ -40,11 +40,13 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 
 	private bool isConfusingStatement(Token* token)
 	{
-		if (token.next is null) {
+		if (token.next is null)
+		{
 			return false;
 		}
 
-		if (token.next.next is null) {
+		if (token.next.next is null)
+		{
 			return false;
 		}
 
@@ -52,7 +54,8 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 		TOK tok2 = token.next.value;
 		TOK tok3 = token.next.next.value;
 
-		if (tok1 == TOK.leftBracket && tok2 == TOK.int32Literal && tok3 == TOK.rightBracket) {
+		if (tok1 == TOK.leftBracket && tok2 == TOK.int32Literal && tok3 == TOK.rightBracket)
+		{
 			return true;
 		}
 

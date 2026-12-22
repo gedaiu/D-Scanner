@@ -42,18 +42,21 @@ size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
 			tokens.popFront();
 
 			// `@name`, `@name(args)` and `extern(C)`
-			if (token.value == TOK.at && !tokens.empty) {
+			if (token.value == TOK.at && !tokens.empty)
+			{
 				tokens.popFront();
 			}
 
-			if (!tokens.empty && tokens.front.value == TOK.leftParenthesis) {
+			if (!tokens.empty && tokens.front.value == TOK.leftParenthesis)
+			{
 				tokens = tokensFrom(source, balancedEnd(source, tokens.front.start, tokens.front.start));
 			}
 
 			continue;
 		}
 
-		if (type[0] == size_t.max) {
+		if (type[0] == size_t.max)
+		{
 			type[0] = token.start;
 		}
 
@@ -128,7 +131,8 @@ private Lexer lexerFor(const(char)[] source, bool includeComments)
 		cachedLength = source.length;
 	}
 
-	if (!lexers[includeComments]) {
+	if (!lexers[includeComments])
+	{
 		lexers[includeComments] = new Lexer(null, source.ptr, 0, source.length, false, includeComments,
 			new ErrorSinkNull, null);
 	}
@@ -171,11 +175,13 @@ size_t qualifiedNameEnd(const(char)[] source, size_t offset)
 
 	foreach (token; tokensFrom(source, offset))
 	{
-		if (token.value != (expectIdentifier ? TOK.identifier : TOK.dot)) {
+		if (token.value != (expectIdentifier ? TOK.identifier : TOK.dot))
+		{
 			break;
 		}
 
-		if (expectIdentifier) {
+		if (expectIdentifier)
+		{
 			end = token.end;
 		}
 
@@ -195,8 +201,10 @@ SourceToken findIdentifier(const(char)[] source, size_t offset, const(char)[] na
 
 private SourceToken firstToken(const(char)[] source, size_t offset, scope bool delegate(SourceToken) matches)
 {
-	foreach (token; tokensFrom(source, offset)) {
-		if (matches(token)) {
+	foreach (token; tokensFrom(source, offset))
+	{
+		if (matches(token))
+		{
 			return token;
 	}
 		}
@@ -215,14 +223,17 @@ size_t balancedEnd(const(char)[] source, size_t start, size_t lastTokenStart)
 
 	foreach (token; tokensFrom(source, start))
 	{
-		if (isOpening(token.value)) {
+		if (isOpening(token.value))
+		{
 			depth++;
 		}
-		else if (isClosing(token.value) && depth > 0) {
+		else if (isClosing(token.value) && depth > 0)
+		{
 			depth--;
 		}
 
-		if (token.start >= lastTokenStart && depth == 0) {
+		if (token.start >= lastTokenStart && depth == 0)
+		{
 			return token.end;
 		}
 	}
@@ -251,7 +262,8 @@ size_t[2][] unittestExtents(const(char)[] source)
 		const isCondition = previous == TOK.leftParenthesis;
 		previous = token.value;
 
-		if (token.value != TOK.unittest_ || isCondition) {
+		if (token.value != TOK.unittest_ || isCondition)
+		{
 			continue;
 		}
 
@@ -300,11 +312,13 @@ SourcePositions positionsOf(const(char)[] source, size_t[2] offsets)
 /// Offset where the line containing `offset` starts. A line ends with `\n`, `\r`, `\r\n`, U+2028 or U+2029.
 size_t lineStartOf(const(char)[] source, size_t offset)
 {
-	foreach_reverse (i; 0 .. offset) {
-		if (endsLineBreak(source, i)) {
+	foreach_reverse (i; 0 .. offset)
+	{
+		if (endsLineBreak(source, i))
+		{
 			return i + 1;
-	}
 		}
+	}
 
 	return 0;
 }
@@ -326,7 +340,8 @@ const(char)[] indentUnit(const(char)[] source, const(char)[] ownerIndent)
 	import std.algorithm : filter, map, minElement;
 	import std.string : lineSplitter, stripLeft;
 
-	if (ownerIndent.length > 0 && ownerIndent[0] == '\t') {
+	if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
+	{
 		return "\t";
 	}
 
@@ -351,19 +366,23 @@ size_t statementEnd(const(char)[] source, size_t offset)
 
 	foreach (token; tokensFrom(source, offset))
 	{
-		if (depth == 0 && token.value == TOK.semicolon) {
+		if (depth == 0 && token.value == TOK.semicolon)
+		{
 			return token.end;
 		}
 
-		if (isOpening(token.value)) {
+		if (isOpening(token.value))
+		{
 			depth++;
 		}
 
-		if (isClosing(token.value) && depth == 0) {
+		if (isClosing(token.value) && depth == 0)
+		{
 			return token.start;
 		}
 
-		if (isClosing(token.value)) {
+		if (isClosing(token.value))
+		{
 			depth--;
 		}
 	}
@@ -407,19 +426,22 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 		override void visit(Expression e)
 		{
 			// literals dmd adds itself, such as the 1 of `i++`, have no location
-			if (!e.loc.isValid) {
+			if (!e.loc.isValid)
+			{
 				return;
 			}
 
 			const offset = e.loc.fileOffset;
 
-			if (offset < first) {
+			if (offset < first)
+			{
 				first = offset;
 			}
 
 			const lastOffset = lastTokenStart(e, offset);
 
-			if (lastOffset > last) {
+			if (lastOffset > last)
+			{
 				last = lastOffset;
 			}
 		}
@@ -428,12 +450,14 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 		extern (D) size_t lastTokenStart(Expression e, size_t offset)
 		{
 			// the identifier of `a.b` has no location of its own
-			if (auto dotId = e.isDotIdExp()) {
+			if (auto dotId = e.isDotIdExp())
+			{
 				return tokenAfter(source, findToken(source, extentOf(source, dotId.e1)[1], TOK.dot).start).start;
 			}
 
 			// the operator of `i++` follows its operand
-			if (auto post = e.isPostExp()) {
+			if (auto post = e.isPostExp())
+			{
 				return tokenAt(source, extentOf(source, post.e1)[1]).start;
 			}
 
@@ -444,7 +468,8 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 	scope bounds = new LocationBounds(source);
 	walkPostorder(expression, bounds);
 
-	if (bounds.first == size_t.max) {
+	if (bounds.first == size_t.max)
+	{
 		return [0, 0];
 	}
 
@@ -493,7 +518,8 @@ unittest
 	enum source = "void f(bool a) { if (a) {} if (a) {} }";
 	const before = nextLocationIndex();
 
-	foreach (offset; 0 .. 50) {
+	foreach (offset; 0 .. 50)
+	{
 		tokenAt(source, offset % source.length);
 	}
 
@@ -504,7 +530,8 @@ unittest
 {
 	enum source = "int\nvalue;";
 
-	foreach (i; 0 .. 1000) {
+	foreach (i; 0 .. 1000)
+	{
 		tokenAfter(source, 0);
 	}
 

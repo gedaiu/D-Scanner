@@ -46,7 +46,8 @@ void printEtags(File output, bool tagAll, string[] fileNames)
 		RollbackAllocator rba;
 		File f = fileName == "stdin" ? std.stdio.stdin : File(fileName);
 
-		if (f.size == 0) {
+		if (f.size == 0)
+		{
 			continue;
 		}
 
@@ -92,7 +93,8 @@ ubyte[] sansBOM(ubyte[] bytes)
 string moduleFullName(Module m, string fileName)
 {
 	// When no module declaration, just use filename and hope its valid
-	if (!m.moduleDeclaration) {
+	if (!m.moduleDeclaration)
+	{
 		return fileName.baseName.stripExtension;
 	}
 
@@ -259,7 +261,8 @@ final class EtagsPrinter : ASTVisitor
 		// Old style alias
 		if (dec.declaratorIdentifierList)
 		{
-			foreach (i; dec.declaratorIdentifierList.identifiers) {
+			foreach (i; dec.declaratorIdentifierList.identifiers)
+			{
 				maketag(i);
 			}
 		}
@@ -316,21 +319,24 @@ private:
 	void maketag(string text, size_t index, ulong line)
 	{
 		// skip unittests and hidden declarations
-		if (inUnittest || visibility == Visibility.hidden) {
+		if (inUnittest || visibility == Visibility.hidden)
+		{
 			return;
 		}
 
 		// tag is a searchable string from beginning of line
 		size_t b = index;
 
-		while (b > 0 && bytes[b - 1] != '\n') {
+		while (b > 0 && bytes[b - 1] != '\n')
+		{
 			--b;
 		}
 
 		// tag end is one char beyond tag name
 		size_t e = index + text.length;
 
-		if (e < bytes.length && bytes[e] != '\n') {
+		if (e < bytes.length && bytes[e] != '\n')
+		{
 			++e;
 		}
 

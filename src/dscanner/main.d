@@ -84,7 +84,8 @@ else
 	bool verbose;
 	string errorFormat;
 
-	if (args.length == 2 && args[1].startsWith("@")) {
+	if (args.length == 2 && args[1].startsWith("@"))
+	{
 		args = args[0] ~ readText(args[1][1 .. $]).chomp.splitLines;
 	}
 
@@ -199,7 +200,8 @@ else
 			styleCheck = true;
 			needsProjectConfig = true;
 
-			if (!errorFormat.length) {
+			if (!errorFormat.length)
+			{
 				errorFormat = "pretty";
 			}
 
@@ -208,7 +210,8 @@ else
 			args = args[0] ~ args[2 .. $];
 			autofix = true;
 
-			if (!errorFormat.length) {
+			if (!errorFormat.length)
+			{
 				errorFormat = "pretty";
 			}
 
@@ -218,7 +221,8 @@ else
 		}
 	}
 
-	if (reportFormat.length || reportFile.length) {
+	if (reportFormat.length || reportFile.length)
+	{
 		report = true;
 	}
 
@@ -245,7 +249,8 @@ else
 		styleCheck = true;
 		needsProjectConfig = true;
 
-		if (!errorFormat.length) {
+		if (!errorFormat.length)
+		{
 			errorFormat = "pretty";
 		}
 	}
@@ -266,7 +271,8 @@ else
 			foreach (arg; args[1 .. $])
 			{
 				if (!excludePaths.map!(p => arg.isSubpathOf(p))
-								.fold!((a, b) => a || b)) {
+								.fold!((a, b) => a || b))
+								{
 									newArgs ~= arg;
 								}
 			}
@@ -277,10 +283,12 @@ else
 			return expanded;
 	}();
 
-	if (!errorFormat.length) {
+	if (!errorFormat.length)
+	{
 		errorFormat = defaultErrorFormat;
 	}
-	else if (auto errorFormatSuppl = errorFormat in errorFormatMap) {
+	else if (auto errorFormatSuppl = errorFormat in errorFormatMap)
+	{
 		errorFormat = (*errorFormatSuppl)
 			// support some basic formatting things so it's easier for the user to type these
 			.replace("\\x1B", "\x1B")
@@ -294,12 +302,14 @@ else
 
 	ModuleCache moduleCache;
 
-	if (absImportPaths.length) {
+	if (absImportPaths.length)
+	{
 		moduleCache.addImportPaths(absImportPaths);
 	}
 
 	// --report implies --styleCheck
-	if (report) {
+	if (report)
+	{
 		styleCheck = true;
 	}
 
@@ -324,7 +334,8 @@ else
 		const folder = buildPath(dirName(args[1]), CHECKS_FOLDER);
 		mkdirRecurse(folder);
 
-		foreach (category; CATEGORIES) {
+		foreach (category; CATEGORIES)
+		{
 			std.file.write(buildPath(folder, category.file ~ ".md"), categoryPage(category));
 		}
 	}
@@ -385,7 +396,8 @@ else
 
 		try
 		{
-			if (s.exists()) {
+			if (s.exists())
+			{
 				config = readConfigFile(s);
 			}
 		}
@@ -395,7 +407,8 @@ else
 			return 1;
 		}
 
-		if (skipTests) {
+		if (skipTests)
+		{
 			config.enabled2SkipTests;
 		}
 
@@ -441,7 +454,8 @@ else
 				config.stringBehavior = StringBehavior.source;
 				auto tokens = byToken(readStdin(), config, &cache);
 
-				if (tokenCount) {
+				if (tokenCount)
+				{
 					printTokenCount(stdout, "stdin", tokens);
 				}
 				else
@@ -458,7 +472,8 @@ else
 					config.stringBehavior = StringBehavior.source;
 					auto tokens = byToken(readFile(f), config, &cache);
 
-					if (tokenCount) {
+					if (tokenCount)
+					{
 						count += printTokenCount(stdout, f, tokens);
 					}
 					else
@@ -674,7 +689,8 @@ private static immutable CONFIG_FILE_NAMES = ["dscanner.yaml", "dscanner.yml", "
 /// Reads a dscanner.yaml, or a dscanner.ini when the file has another extension
 private auto readConfigFile(string path)
 {
-	if ([".yaml", ".yml"].canFind(path.extension)) {
+	if ([".yaml", ".yml"].canFind(path.extension))
+	{
 		return parseYamlConfig(readText(path), path);
 	}
 
@@ -688,11 +704,13 @@ private bool convertIniConfig(string iniPath)
 {
 	auto folders = pathSplitter(getcwd()).array;
 
-	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini"))) {
+	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini")))
+	{
 		folders.popBack();
 	}
 
-	if (iniPath is null && folders.length) {
+	if (iniPath is null && folders.length)
+	{
 		iniPath = buildPath(buildPath(folders), "dscanner.ini");
 	}
 
@@ -737,14 +755,16 @@ string tryFindConfigurationLocation()
 	{
 		result = configFileIn(buildPath(path));
 
-		if (result !is null) {
+		if (result !is null)
+		{
 			break;
 		}
 
 		path.popBack();
 	}
 
-	if (path.empty) {
+	if (path.empty)
+	{
 		return null;
 	}
 
@@ -754,8 +774,10 @@ string tryFindConfigurationLocation()
 /// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
 private string configFileIn(string folder)
 {
-	foreach (name; CONFIG_FILE_NAMES) {
-		if (exists(buildPath(folder, name))) {
+	foreach (name; CONFIG_FILE_NAMES)
+	{
+		if (exists(buildPath(folder, name)))
+		{
 			return buildPath(folder, name);
 	}
 		}
@@ -770,7 +792,8 @@ string getConfigurationLocation()
 {
 	immutable config = tryFindConfigurationLocation();
 
-	if (config !is null) {
+	if (config !is null)
+	{
 		return config;
 	}
 

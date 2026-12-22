@@ -70,7 +70,8 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.array : array;
 
-		if (allTokens.length == 0) {
+		if (allTokens.length == 0)
+		{
 			allTokens = tokensFrom(source, 0).array;
 		}
 
@@ -87,7 +88,8 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportIfTooMany(BooleanOperatorCounter!AST operators, size_t[2] range)
 	{
-		if (operators.count > maxOperators) {
+		if (operators.count > maxOperators)
+		{
 			addErrorMessage(range, KEY, format!MESSAGE(operators.count, maxOperators));
 		}
 	}
@@ -140,7 +142,8 @@ private size_t conditionStart(const SourceToken[] allTokens, size_t leftmostOffs
 	size_t[] starts = [leftmostOffset];
 	auto index = allTokens.assumeSorted!"a.start < b.start".lowerBound(SourceToken(TOK.init, leftmostOffset)).length;
 
-	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--) {
+	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--)
+	{
 		starts ~= allTokens[index - 1].start;
 	}
 
@@ -157,7 +160,8 @@ private bool isBalanced(const(char)[] source, size_t from, size_t until)
 	{
 		depth += nestingChange(tokens.front.value);
 
-		if (depth < 0) {
+		if (depth < 0)
+		{
 			return false;
 		}
 	}
@@ -175,7 +179,8 @@ private size_t[2] conditionRange(Tokens)(ref Tokens tokens, TOK terminator)
 	{
 		const token = tokens.front;
 
-		if (depth == 0 && token.value == terminator) {
+		if (depth == 0 && token.value == terminator)
+		{
 			break;
 		}
 
@@ -197,7 +202,8 @@ private size_t lastParenthesisOpeningBefore(const(char)[] source, size_t from, s
 	{
 		const token = tokens.front;
 
-		if (token.value == TOK.leftParenthesis) {
+		if (token.value == TOK.leftParenthesis)
+		{
 			openings ~= token.start;
 		}
 

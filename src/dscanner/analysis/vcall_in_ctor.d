@@ -103,7 +103,8 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
 
         isFinal = oldFinal;
 
-        if (contexts.length > 0) {
+        if (contexts.length > 0)
+        {
          currentContext.hasNonVirtualStg = oldStg;
         }
     }
@@ -158,13 +159,15 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
     {
         super.visit(callExp);
 
-        if (contexts.length == 0) {
+        if (contexts.length == 0)
+        {
          return;
         }
 
         auto identExp = callExp.e1.isIdentifierExp();
 
-        if (!currentContext.inCtor || identExp is null) {
+        if (!currentContext.inCtor || identExp is null)
+        {
          return;
         }
 

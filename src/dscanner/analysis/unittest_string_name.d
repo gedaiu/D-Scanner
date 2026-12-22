@@ -35,7 +35,8 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration declaration)
 	{
-		if (!skipTests) {
+		if (!skipTests)
+		{
 			super.visit(declaration);
 		}
 	}
@@ -46,19 +47,22 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 		auto name = testName!AST(attribute);
 
-		if (name is null) {
+		if (name is null)
+		{
 			return;
 		}
 
 		const atIndex = lastAtBefore(tokens, name.loc.fileOffset);
 
-		if (atIndex < 0) {
+		if (atIndex < 0)
+		{
 			return;
 		}
 
 		const span = AttributeSpan(tokens, atIndex);
 
-		if (!span.isLiteralName(source) || isGroupStart(span.last + 1)) {
+		if (!span.isLiteralName(source) || isGroupStart(span.last + 1))
+		{
 			return;
 		}
 
@@ -74,11 +78,13 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokens[index .. $])
 		{
-			if (depth == 0 && token.value == TOK.unittest_) {
+			if (depth == 0 && token.value == TOK.unittest_)
+			{
 				return false;
 			}
 
-			if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon)) {
+			if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon))
+			{
 				return true;
 			}
 
@@ -92,7 +98,8 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 	/// Index of the first token of the declaration holding the token at `index`.
 	extern (D) private size_t declarationStart(size_t index)
 	{
-		while (index > 0 && !isDeclarationBoundary(tokens[index - 1].value)) {
+		while (index > 0 && !isDeclarationBoundary(tokens[index - 1].value))
+		{
 			index--;
 		}
 
@@ -119,13 +126,15 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 		const isPlainLayout = indent.all!isWhite && source[attributeEnd .. nextStart].all!isWhite
 			&& !attribute.hasComment(source);
 
-		if (!isCommentSafe(text) || !isPlainLayout) {
+		if (!isCommentSafe(text) || !isPlainLayout)
+		{
 			return null;
 		}
 
 		const comment = ("/// " ~ text ~ lineEnding(source) ~ indent).idup;
 
-		if (declarationOffset == attributeStart) {
+		if (declarationOffset == attributeStart)
+		{
 			return [AutoFix.replacement([attributeStart, nextStart], comment, FIX_NAME)];
 		}
 
@@ -152,7 +161,8 @@ private struct AttributeSpan
 			depth -= tokens[index].value == TOK.rightParenthesis;
 			last = index;
 
-			if (depth == 0) {
+			if (depth == 0)
+			{
 				break;
 			}
 		}
@@ -197,13 +207,15 @@ private auto testName(AST)(AST.UserAttributeDeclaration attribute)
 
 	AST.StringExp none;
 
-	if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1) {
+	if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1)
+	{
 		return none;
 	}
 
 	auto strings = flatten!AST((*attribute.atts)[]).filter!(expression => expression.isStringExp() !is null);
 
-	if (strings.count != 1) {
+	if (strings.count != 1)
+	{
 		return none;
 	}
 
@@ -211,7 +223,8 @@ private auto testName(AST)(AST.UserAttributeDeclaration attribute)
 
 	for (auto wrapper = member.isAttribDeclaration(); wrapper !is null; wrapper = member.isAttribDeclaration())
 	{
-		if (wrapper.decl is null || wrapper.decl.length != 1) {
+		if (wrapper.decl is null || wrapper.decl.length != 1)
+		{
 			return none;
 		}
 

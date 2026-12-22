@@ -29,7 +29,8 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 
 		const name = call.ti.name.toString();
 
-		if (isListed(name)) {
+		if (isListed(name))
+		{
 			report(findIdentifier(source, extentOf(source, call.e1)[1], name).start, name);
 		}
 
@@ -40,7 +41,8 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 	{
 		auto instance = scope_.sds is null ? null : scope_.sds.isTemplateInstance();
 
-		if (instance !is null && isListed(instance.name.toString())) {
+		if (instance !is null && isListed(instance.name.toString()))
+		{
 			report(scope_.loc.fileOffset, instance.name.toString());
 		}
 

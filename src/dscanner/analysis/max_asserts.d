@@ -46,7 +46,8 @@ extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.AssertExp exp)
 	{
-		if (source[exp.loc.fileOffset .. $].startsWith("assert")) {
+		if (source[exp.loc.fileOffset .. $].startsWith("assert"))
+		{
 			assertCount++;
 		}
 

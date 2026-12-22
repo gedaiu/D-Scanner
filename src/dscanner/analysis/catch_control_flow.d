@@ -45,10 +45,12 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 		size_t[2] catchKeyword = [catchClause.loc.fileOffset, catchClause.loc.fileOffset + "catch".length];
 		auto statements = statementsOf(catchClause.handler);
 
-		if (statements.all!(statement => isJump(statement) && !usesIdentifier(statement, catchClause.ident))) {
+		if (statements.all!(statement => isJump(statement) && !usesIdentifier(statement, catchClause.ident)))
+		{
 			addErrorMessage(catchKeyword, KEY, SWALLOW_MESSAGE);
 		}
-		else if (statements.length == 1 && branchesOn(statements[0], catchClause.ident)) {
+		else if (statements.length == 1 && branchesOn(statements[0], catchClause.ident))
+		{
 			addErrorMessage(catchKeyword, KEY, BRANCH_MESSAGE);
 		}
 
@@ -72,7 +74,8 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 
 		auto switchStatement = statement.isSwitchStatement();
 
-		if (switchStatement is null) {
+		if (switchStatement is null)
+		{
 			return null;
 		}
 
@@ -90,7 +93,8 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static AST.Statement armBody(AST.Statement arm)
 	{
-		if (auto caseArm = arm.isCaseStatement()) {
+		if (auto caseArm = arm.isCaseStatement())
+		{
 			return caseArm.statement;
 		}
 
@@ -117,23 +121,27 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static AST.Statement[] statementsOf(AST.Statement statement)
 	{
-		if (auto block = statement.isScopeStatement()) {
+		if (auto block = statement.isScopeStatement())
+		{
 			return statementsOf(block.statement);
 		}
 
-		if (isEmptyStatement(statement)) {
+		if (isEmptyStatement(statement))
+		{
 			return [];
 		}
 
 		auto compound = statement.isCompoundStatement();
 
-		if (compound is null) {
+		if (compound is null)
+		{
 			return [statement];
 		}
 
 		AST.Statement[] flattened;
 
-		foreach (nested; compound.statements[]) {
+		foreach (nested; compound.statements[])
+		{
 			flattened ~= statementsOf(nested);
 		}
 

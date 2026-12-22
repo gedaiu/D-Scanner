@@ -129,7 +129,8 @@ struct AutoFix
 		return replacements.match!(
 			(replacement)
 			{
-				if (false) {
+				if (false)
+				{
 					return CodeReplacement[].init;
 				}
 
@@ -148,7 +149,8 @@ struct AutoFix
 		return replacements.match!(
 			(const replacement)
 			{
-				if (false) {
+				if (false)
+				{
 					return CodeReplacement[].init;
 				}
 
@@ -208,7 +210,8 @@ struct AutoFixFormatting
 		case BraceStyle.invalid:
 			assert(false, "invalid formatter config");
 		case BraceStyle.knr:
-			if (isFuncDecl) {
+			if (isFuncDecl)
+			{
 				goto case BraceStyle.allman;
 			}
 			else
@@ -368,7 +371,8 @@ extern(C++) class BaseAnalyzerDmd : SemanticTimeTransitiveVisitor
 
 	override void visit(UnitTestDeclaration ud)
 	{
-		if (!skipTests) {
+		if (!skipTests)
+		{
 			super.visit(ud);
 		}
 	}
@@ -440,7 +444,8 @@ protected:
 	{
 		import dscanner.utils : readFile;
 
-		if (_source is null) {
+		if (_source is null)
+		{
 			_source = cast(const(char)[]) (readFile(fileName) ~ '\0');
 		}
 
@@ -463,7 +468,8 @@ protected:
 		import std.algorithm : startsWith;
 		import std.string : indexOf;
 
-		if (userAtt is null) {
+		if (userAtt is null)
+		{
 			return false;
 		}
 
@@ -475,7 +481,8 @@ protected:
 			{
 				string attStr = cast(string) att.toStringz();
 
-				if (attStr.startsWith("nolint") && attStr.indexOf(key) > 0) {
+				if (attStr.startsWith("nolint") && attStr.indexOf(key) > 0)
+				{
 					return true;
 				}
 			}
@@ -488,11 +495,13 @@ protected:
 /// Visits the range or aggregate expression of a declaration-level `static foreach`, which the base traversal skips
 extern (D) void acceptStaticForeachOperands(StaticForeach, Visitor)(StaticForeach staticForeach, Visitor visitor)
 {
-	if (staticForeach.aggrfe) {
+	if (staticForeach.aggrfe)
+	{
 		staticForeach.aggrfe.accept(visitor);
 	}
 
-	if (staticForeach.rangefe) {
+	if (staticForeach.rangefe)
+	{
 		staticForeach.rangefe.accept(visitor);
 	}
 }
@@ -513,7 +522,8 @@ extern (C++) class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		if (!entersFunction) {
+		if (!entersFunction)
+		{
 			return;
 		}
 
@@ -523,12 +533,15 @@ extern (C++) class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
 
 	override void visit(AST.Import importDeclaration)
 	{
-		if (importDeclaration.aliasId) {
+		if (importDeclaration.aliasId)
+		{
 			moduleAliases ~= importDeclaration.aliasId.toString().idup;
 		}
 
-		foreach (index, renamed; importDeclaration.aliases[]) {
-			if (renamed) {
+		foreach (index, renamed; importDeclaration.aliases[])
+		{
+			if (renamed)
+			{
 				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
 		}
 			}
@@ -552,7 +565,8 @@ extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 	{
 		string[] path;
 
-		foreach (package_; imported.packages) {
+		foreach (package_; imported.packages)
+		{
 			path ~= package_.toString().idup;
 		}
 

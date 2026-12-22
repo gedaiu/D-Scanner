@@ -35,13 +35,15 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
 
-		if (!errorSinkNull) {
+		if (!errorSinkNull)
+		{
 			errorSinkNull = new ErrorSinkNull;
 		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
 
-		while (lexer.nextToken() != TOK.endOfFile) {
+		while (lexer.nextToken() != TOK.endOfFile)
+		{
 			tokens ~= lexer.token;
 		}
 	}
@@ -53,7 +55,8 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(lambda);
 
-		if (lambda.fbody.isReturnStatement() is null) {
+		if (lambda.fbody.isReturnStatement() is null)
+		{
 			return;
 		}
 
@@ -61,7 +64,8 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 			.filter!(t => t.loc.fileOffset < lambda.endloc.fileOffset);
 		auto tokenRange = lambdaRange.find!(t => t.value == TOK.goesTo);
 
-		if (!tokenRange.canFind!(t => t.value == TOK.leftCurly)) {
+		if (!tokenRange.canFind!(t => t.value == TOK.leftCurly))
+		{
 			return;
 		}
 
@@ -71,7 +75,8 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 			AutoFix fix0;
 			auto firstParam = (*(lambda.getParameterList().parameters))[0];
 
-			if (hasParensOnParams((*(lambda.getParameterList().parameters))[0])) {
+			if (hasParensOnParams((*(lambda.getParameterList().parameters))[0]))
+			{
 				fix0 = AutoFix.replacement(start, start + 3, "", "Remove arrow (use function body)");
 			}
 			else
@@ -92,7 +97,8 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokens)
 		{
-			if (token.loc.fileOffset == param.loc.fileOffset) {
+			if (token.loc.fileOffset == param.loc.fileOffset)
+			{
 				break;
 			}
 

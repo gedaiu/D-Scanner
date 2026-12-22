@@ -22,8 +22,10 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 	{
 		const skipped = skipTests ? unittestExtents(source) : null;
 
-		foreach (comment; commentsIn(source)) {
-			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start)) {
+		foreach (comment; commentsIn(source))
+		{
+			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start))
+			{
 				addErrorMessage([comment.start, comment.firstLineEnd], KEY, MESSAGE);
 		}
 			}
@@ -50,7 +52,8 @@ private Comment[] commentsIn(const(char)[] source)
 	{
 		const raw = source[token.start .. token.end].chomp;
 
-		if (isDocumentation(raw)) {
+		if (isDocumentation(raw))
+		{
 			continue;
 		}
 
@@ -107,7 +110,8 @@ private const(char)[] contentOf(const(char)[] raw)
 	import std.array : join;
 	import std.string : chompPrefix, lineSplitter, startsWith, stripLeft;
 
-	if (raw.startsWith("//")) {
+	if (raw.startsWith("//"))
+	{
 		return raw[2 .. $];
 	}
 
@@ -216,7 +220,8 @@ version (unittest)
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd(fileName, parsed, "test", config)[].map!(message => message.startLine).array;
 
-		if (warnedLines != expectedLines) {
+		if (warnedLines != expectedLines)
+		{
 			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
 				file, line);
 		}

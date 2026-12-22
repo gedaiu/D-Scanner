@@ -32,7 +32,8 @@ S before(S)(S value, S separator) if (isSomeString!S)
 {
 	immutable i = indexOf(value, separator);
 
-	if (i == -1) {
+	if (i == -1)
+	{
 		return value;
 	}
 
@@ -43,7 +44,8 @@ S after(S)(S value, S separator) if (isSomeString!S)
 {
 	immutable i = indexOf(value, separator);
 
-	if (i == -1) {
+	if (i == -1)
+	{
 		return "";
 	}
 
@@ -93,7 +95,8 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 
 	scope (failure)
 	{
-		if (toApply.length) {
+		if (toApply.length)
+		{
 			stderr.writefln("Would have applied these fixes:%(\n- %s%)",
 				toApply.map!"a[0].autofixes[a[1]].name");
 		}
@@ -126,7 +129,8 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 				auto i = fixComment[2][1 .. $].to!int;
 				assert(i >= 0, "can't use negative autofix indices");
 
-				if (i >= rawWarning.autofixes.length) {
+				if (i >= rawWarning.autofixes.length)
+				{
 					throw new AssertError("autofix index out of range, diagnostic only has %s autofixes (%s)."
 						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"),file, rawLine + line);
 				}
@@ -135,7 +139,8 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 			}
 			else
 			{
-				if (rawWarning.autofixes.length != 1) {
+				if (rawWarning.autofixes.length != 1)
+				{
 					throw new AssertError("diagnostic has %s autofixes (%s), but expected exactly one."
 						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line);
 				}
@@ -145,8 +150,10 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 		}
 	}
 
-	foreach (i, codeLine; codeLines) {
-		if (!applyLines.canFind(i) && codeLine.canFind("// fix")) {
+	foreach (i, codeLine; codeLines)
+	{
+		if (!applyLines.canFind(i) && codeLine.canFind("// fix"))
+		{
 			throw new AssertError("Missing expected warning for autofix on line %s".format(i + line), file, i + line);
 	}
 		}
@@ -166,7 +173,8 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 
 	string newCode = before;
 
-	foreach_reverse (replacement; replacements) {
+	foreach_reverse (replacement; replacements)
+	{
 		newCode = newCode[0 .. replacement.range[0]] ~ replacement.newText ~ newCode[replacement.range[1] .. $];
 	}
 
@@ -179,7 +187,8 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 		{
 			string ret = code.lineSplitter!(KeepTerminator.yes).map!(a => "\t" ~ a).join;
 
-			if (onlyWhitespaceDiffers) {
+			if (onlyWhitespaceDiffers)
+			{
 				ret = ret
 					.replace("\r", "\x1B[2m\\r\x1B[m")
 					.replace("\t", "\x1B[2m→   \x1B[m")
@@ -252,7 +261,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	if (analysedFileName.length)
 	{
-		if (buildNormalizedPath(analysedFileName).startsWith("..")) {
+		if (buildNormalizedPath(analysedFileName).startsWith(".."))
+		{
 			throw new AssertError("Analysed path must stay inside the scratch directory: " ~ analysedFileName, file, line);
 		}
 
@@ -262,7 +272,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	foreach (companionName, companionCode; companionFiles)
 	{
-		if (buildNormalizedPath(companionName).startsWith("..") || companionName.isAbsolute) {
+		if (buildNormalizedPath(companionName).startsWith("..") || companionName.isAbsolute)
+		{
 			throw new AssertError("Companion path must stay inside the scratch directory: " ~ companionName, file, line);
 		}
 
@@ -272,11 +283,13 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 
 	auto dmdModule = parseDmdModule(file, code);
 
-	if (global.errors > 0) {
+	if (global.errors > 0)
+	{
 		throw new AssertError("Failed to parse DMD module", file);
 	}
 
-	if (semantic) {
+	if (semantic)
+	{
 		dmdModule.fullSemantic();
 	}
 
@@ -341,11 +354,13 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			assert(warn != -1, "malformed line, expected `[warn]: text` after `^^^^^` part");
 			auto message = codeLine[warn .. $].stripRight;
 
-			if (message.endsWith("+/", "*/")) {
+			if (message.endsWith("+/", "*/"))
+			{
 				message = message[0 .. $ - 2].stripRight;
 			}
 
-			if (lastLineStartedComment) {
+			if (lastLineStartedComment)
+			{
 				markedLine = lineNo - 1;
 			}
 
@@ -358,7 +373,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			immutable string codePart = codeLine.before("// ");
 			immutable string commentPart = codeLine.after("// ");
 
-			if (!codePart.length || !commentPart.length) {
+			if (!codePart.length || !commentPart.length)
+			{
 				continue;
 			}
 
@@ -408,7 +424,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 					~ '^'.repeat(max(0, cast(int)(message.endColumn - message.startColumn))).array;
 				const(char)[] actualRange;
 
-				if (!actual.startColumn || actual.startColumn == actual.endColumn) {
+				if (!actual.startColumn || actual.startColumn == actual.endColumn)
+				{
 					actualRange = "no column range defined!";
 				}
 				else
@@ -434,8 +451,10 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 	// Throw an assert error if there were any warnings that were not expected
 	string[] unexpectedWarnings;
 
-	foreach (lineNo, lineWarnings; warnings) {
-		foreach (warning; lineWarnings) {
+	foreach (lineNo, lineWarnings; warnings)
+	{
+		foreach (warning; lineWarnings)
+		{
 			unexpectedWarnings ~= "%s\nFrom source code at (%s:?):\n%s".format(warning,
 					lineNo, codeLines[lineNo - line]);
 	}
@@ -522,7 +541,8 @@ unittest
 
 	immutable escapedPath = buildPath(tempDir, "dscanner-escape-" ~ randomUUID().toString() ~ ".d");
 	scope (exit)
-		if (exists(escapedPath)) {
+		if (exists(escapedPath))
+		{
 			remove(escapedPath);
 		}
 

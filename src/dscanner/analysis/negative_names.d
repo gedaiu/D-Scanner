@@ -3,12 +3,16 @@ module dscanner.analysis.negative_names;
 import dscanner.analysis.base;
 import std.format : format;
 
-).array;
-}
-
-private bool isNegation(string word)
+private bool isNegativeName(string name)
 {
-	return word == "not" || word == "no";
+	const words = nameWords(name);
+
+	if (words.length == 0)
+	{
+		return false;
+	}
+
+	return isNegation(words[0]) || words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]);
 }
 
 private bool isBooleanPrefix(string word)
@@ -18,15 +22,9 @@ private bool isBooleanPrefix(string word)
 	return ["is", "has", "can", "should", "was", "were", "will", "does", "did", "are", "may", "must"].canFind(word);
 }
 
-private bool isNegativeName(string name)
+private bool isNegation(string word)
 {
-	const words = nameWords(name);
-
-	if (words.length == 0) {
-		return false;
-	}
-
-	return isNegation(words[0]) || words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]);
+	return word == "not" || word == "no";
 }
 
 private string[] nameWords(string name)
@@ -36,18 +34,25 @@ private string[] nameWords(string name)
 	import std.uni : isLower, isUpper, toLower;
 
 	string[] words;
+
 	foreach (segment; name.splitter('_').filter!(segment => segment.length > 0))
 	{
 		size_t wordStart = 0;
+
 		foreach (index; 1 .. segment.length)
 		{
 			if (!(segment[index].isUpper && segment[index - 1].isLower))
+			{
 				continue;
+			}
+
 			words ~= segment[wordStart .. index];
 			wordStart = index;
 		}
+
 		words ~= segment[wordStart .. $];
 	}
+
 	return words.map!(word => word.toLower).array;
 }
 
@@ -107,7 +112,8 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
 
-		if (func !is null && func.ident == templ.ident) {
+		if (func !is null && func.ident == templ.ident)
+		{
 			reportIfNegativeDeclaration(func);
 		}
 
@@ -133,7 +139,8 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : canFind;
 
-		if (isNegativeName(name.idup) && !allowedNames.canFind(name)) {
+		if (isNegativeName(name.idup) && !allowedNames.canFind(name))
+		{
 			addErrorMessage(range, KEY, format!MESSAGE(name));
 		}
 	}

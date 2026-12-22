@@ -33,15 +33,18 @@ private bool isUnseededRandomCall(Expression)(string name, Expression[] argument
 		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp()
 			|| isNumericVariable(index));
 
-	if (name == "uniform" && argumentCount == 1) {
+	if (name == "uniform" && argumentCount == 1)
+	{
 		return false;
 	}
 
-	if (name == "dice") {
+	if (name == "dice")
+	{
 		return argumentCount < 2 || isLiteral(0);
 	}
 
-	if (name == "randomSample" && argumentCount == 3) {
+	if (name == "randomSample" && argumentCount == 3)
+	{
 		return hasTotalLabel || arguments[2].isIntegerExp() !is null;
 	}
 
@@ -89,7 +92,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	{
 		const name = identifier.ident.toString().idup;
 
-		if (unittestDepth > 0 && name == globalGeneratorName) {
+		if (unittestDepth > 0 && name == globalGeneratorName)
+		{
 			reportName(identifier.loc.fileOffset, name);
 		}
 
@@ -100,7 +104,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	{
 		const name = access.ident.toString().idup;
 
-		if (unittestDepth > 0 && (clockNames.canFind(name) || name == globalGeneratorName)) {
+		if (unittestDepth > 0 && (clockNames.canFind(name) || name == globalGeneratorName))
+		{
 			reportName(access.loc.fileOffset, name);
 		}
 
@@ -122,7 +127,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		const isNumericType = variable.type !is null && variable.type.isTypeBasic() !is null;
 		const isNumericLiteral = initializer && (initializer.exp.isIntegerExp() || initializer.exp.isRealExp());
 
-		if (isNumericType || isNumericLiteral) {
+		if (isNumericType || isNumericLiteral)
+		{
 			numericVariables ~= variable.ident.toString().idup;
 		}
 
@@ -139,7 +145,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		moduleAliases = outerAliases ~ collector.moduleAliases;
 		renamedImports = outerRenames.dup;
 
-		foreach (written, original; collector.renamedImports) {
+		foreach (written, original; collector.renamedImports)
+		{
 			renamedImports[written] = original;
 		}
 
@@ -155,7 +162,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		const name = renamedImports.get(writtenName, writtenName);
 		auto arguments = callArguments(call);
 
-		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables)) {
+		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables))
+		{
 			reportName(call.e1.loc.fileOffset, writtenName, name);
 		}
 
@@ -176,15 +184,18 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp()) {
+		if (auto identifier = callee.isIdentifierExp())
+		{
 			return identifier.ident.toString().idup;
 		}
 
-		if (auto access = callee.isDotIdExp()) {
+		if (auto access = callee.isDotIdExp())
+		{
 			return access.ident.toString().idup;
 		}
 
-		if (auto templated = callee.isDotTemplateInstanceExp()) {
+		if (auto templated = callee.isDotTemplateInstanceExp())
+		{
 			return templated.ti.name.toString().idup;
 		}
 
@@ -218,7 +229,8 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	{
 		const token = findIdentifier(source, searchStart, name);
 
-		if (reportedName) {
+		if (reportedName)
+		{
 			return addErrorMessage([token.start, token.end], KEY, format!MESSAGE(reportedName));
 		}
 

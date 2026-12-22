@@ -26,7 +26,8 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (funcDecl.fbody !is null) {
+		if (funcDecl.fbody !is null)
+		{
 			checkAttributes(funcDecl.loc.fileOffset);
 		}
 
@@ -35,11 +36,13 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (templateDecl.members is null) {
+		if (templateDecl.members is null)
+		{
 			return;
 		}
 
-		foreach (member; *templateDecl.members) {
+		foreach (member; *templateDecl.members)
+		{
 			member.accept(this);
 		}
 	}
@@ -58,7 +61,8 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		const hasAttributes = first.value != TOK.leftCurly;
 		const isOnOwnLine = parametersEnd != nameEnd && hasAttributes && gap.all!isWhite && hasLineBreak(gap);
 
-		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength) {
+		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength)
+		{
 			return;
 		}
 
@@ -79,7 +83,8 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		{
 			const next = tokenAt(source, end);
 
-			if (next.value != TOK.leftParenthesis) {
+			if (next.value != TOK.leftParenthesis)
+			{
 				break;
 			}
 
@@ -99,7 +104,8 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokensFrom(source, start))
 		{
-			if (depth == 0 && token.value == TOK.leftCurly) {
+			if (depth == 0 && token.value == TOK.leftCurly)
+			{
 				return true;
 			}
 
@@ -129,7 +135,8 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 		size_t attributesLineEnd = attributesStart;
 
-		while (attributesLineEnd < source.length && !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1])) {
+		while (attributesLineEnd < source.length && !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1]))
+		{
 			attributesLineEnd++;
 		}
 

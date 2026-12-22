@@ -77,7 +77,8 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		{
 			auto dispatched = comparisons[0].find!(candidate => comparisons.all!(links => links.canFind(candidate)));
 
-			if (dispatched.length > 0) {
+			if (dispatched.length > 0)
+			{
 				addErrorMessage(
 					[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
 					KEY, format!MESSAGE(dispatched[0].field));
@@ -91,7 +92,8 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	{
 		AST.IfStatement[] chain;
 
-		for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement()) {
+		for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement())
+		{
 			chain ~= link;
 		}
 
@@ -105,7 +107,8 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 
 		auto equality = condition.isEqualExp();
 
-		if (equality is null || equality.op != EXP.equal) {
+		if (equality is null || equality.op != EXP.equal)
+		{
 			return [];
 		}
 
@@ -119,7 +122,8 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 
 		auto equality = condition.isEqualExp();
 
-		if (equality is null) {
+		if (equality is null)
+		{
 			return null;
 		}
 
@@ -132,13 +136,15 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		stmt.condition.accept(this);
 		stmt.ifbody.accept(this);
 
-		if (stmt.elsebody is null) {
+		if (stmt.elsebody is null)
+		{
 			return;
 		}
 
 		auto elseIf = stmt.elsebody.isIfStatement();
 
-		if (elseIf is null) {
+		if (elseIf is null)
+		{
 			stmt.elsebody.accept(this);
 		}
 		else
@@ -152,7 +158,8 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 
 		auto member = expression.isDotIdExp();
 
-		if (member is null || !tagNames.canFind(member.ident.toString())) {
+		if (member is null || !tagNames.canFind(member.ident.toString()))
+		{
 			return TagAccess();
 		}
 

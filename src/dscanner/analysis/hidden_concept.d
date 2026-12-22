@@ -21,7 +21,7 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	enum minClumpFields = 3;
 	enum minPrivateFunctions = 2;
-	static immutable serializationHooks = ["toJson", "fromJson", "toBson", "fromBson", "fromString",
+	extern (D) static immutable serializationHooks = ["toJson", "fromJson", "toBson", "fromBson", "fromString",
 		"toRepresentation", "fromRepresentation"];
 
 	private size_t annotationDepth;
@@ -43,7 +43,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 	{
 		const hasBaseTypes = classDeclaration.baseclasses && classDeclaration.baseclasses.length > 0;
 
-		if (!classDeclaration.isAnonymous()) {
+		if (!classDeclaration.isAnonymous())
+		{
 			checkAggregate(classDeclaration, true, hasBaseTypes);
 		}
 
@@ -52,7 +53,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StructDeclaration structDeclaration)
 	{
-		if (!structDeclaration.isAnonymous()) {
+		if (!structDeclaration.isAnonymous())
+		{
 			checkAggregate(structDeclaration, false, false);
 		}
 
@@ -64,7 +66,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		const hasSingleMember = templateDeclaration.members && templateDeclaration.members.length == 1;
 		auto member = hasSingleMember ? (*templateDeclaration.members)[0] : null;
 
-		if (member && member.isAggregateDeclaration()) {
+		if (member && member.isAggregateDeclaration())
+		{
 			return member.accept(this);
 		}
 
@@ -85,11 +88,13 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		auto plainMethods = members.functions.filter!(method => method.visibility == Visibility.public_ && !method.isAnnotated)
 			.map!(method => method.symbol.isFuncDeclaration()).filter!(method => method !is null).array;
 
-		foreach (field; isSelfSerialized ? null : ownFields.filter!(field => field.visibility == Visibility.private_).array) {
+		foreach (field; isSelfSerialized ? null : ownFields.filter!(field => field.visibility == Visibility.private_).array)
+		{
 			addErrorMessage(nameRange(field.symbol), KEY, PRIVATE_FIELD_MESSAGE.format(field.symbol.ident.toString()));
 		}
 
-		foreach (method; hasBaseTypes || isSelfSerialized ? null : plainMethods) {
+		foreach (method; hasBaseTypes || isSelfSerialized ? null : plainMethods)
+		{
 			reportAccessor(method, fieldNames);
 		}
 
@@ -99,7 +104,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		const publicFieldCount = ownFields.filter!(field => field.visibility == Visibility.public_ && field.isMutableData).array.length;
 		const hasMethods = members.functions.canFind!(method => method.visibility == Visibility.public_);
 
-		if (isClass && hasMethods && publicFieldCount >= minClumpFields) {
+		if (isClass && hasMethods && publicFieldCount >= minClumpFields)
+		{
 			addErrorMessage(nameRange(aggregate), KEY, FIELD_CLUMP_MESSAGE.format(aggregateName, publicFieldCount));
 		}
 	}
@@ -110,11 +116,13 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		auto privateOnly = functions.filter!(function_ => function_.visibility == Visibility.private_).array;
 		string[] names;
 
-		foreach (name; privateOnly.map!(function_ => function_.symbol.ident.toString().idup)) {
+		foreach (name; privateOnly.map!(function_ => function_.symbol.ident.toString().idup))
+		{
 			names ~= names.canFind(name) ? [] : [name];
 		}
 
-		if (names.length < minPrivateFunctions) {
+		if (names.length < minPrivateFunctions)
+		{
 			return;
 		}
 
@@ -124,13 +132,15 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportAccessor(AST.FuncDeclaration method, string[] fieldNames)
 	{
-		if (method is null || method.storage_class & (STC.override_ | STC.abstract_)) {
+		if (method is null || method.storage_class & (STC.override_ | STC.abstract_))
+		{
 			return;
 		}
 
 		const exposedField = accessedField(method);
 
-		if (exposedField.length && fieldNames.canFind(exposedField)) {
+		if (exposedField.length && fieldNames.canFind(exposedField))
+		{
 			addErrorMessage(nameRange(method), KEY, ACCESSOR_MESSAGE.format(method.ident.toString(), exposedField));
 		}
 	}
@@ -141,13 +151,15 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		auto functionType = method.type ? method.type.isTypeFunction() : null;
 		auto statement = method.fbody ? onlyStatement(method.fbody) : null;
 
-		if (functionType is null || statement is null) {
+		if (functionType is null || statement is null)
+		{
 			return null;
 		}
 
 		const parameterCount = functionType.parameterList.length;
 
-		if (auto returnStatement = statement.isReturnStatement()) {
+		if (auto returnStatement = statement.isReturnStatement())
+		{
 			return parameterCount == 0 ? fieldName(returnStatement.exp) : null;
 		}
 
@@ -159,13 +171,15 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static AST.Statement onlyStatement(AST.Statement statement)
 	{
-		if (auto scoped = statement.isScopeStatement()) {
+		if (auto scoped = statement.isScopeStatement())
+		{
 			return scoped.statement ? onlyStatement(scoped.statement) : null;
 		}
 
 		auto compound = statement.isCompoundStatement();
 
-		if (compound is null) {
+		if (compound is null)
+		{
 			return statement;
 		}
 
@@ -175,11 +189,13 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string fieldName(AST.Expression expression)
 	{
-		if (expression is null) {
+		if (expression is null)
+		{
 			return null;
 		}
 
-		if (auto identifier = expression.isIdentifierExp()) {
+		if (auto identifier = expression.isIdentifierExp())
+		{
 			return identifier.ident.toString().idup;
 		}
 
@@ -197,22 +213,26 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void collectInto(ref Members members, AST.Dsymbols* symbols, Visibility visibility, STC storage)
 	{
-		if (symbols is null) {
+		if (symbols is null)
+		{
 			return;
 		}
 
-		foreach (symbol; (*symbols)[]) {
+		foreach (symbol; (*symbols)[])
+		{
 			collectSymbol(members, symbol, visibility, storage);
 		}
 	}
 
 	extern (D) private void collectSymbol(ref Members members, AST.Dsymbol symbol, Visibility visibility, STC storage)
 	{
-		if (auto visibilityDeclaration = symbol.isVisibilityDeclaration()) {
+		if (auto visibilityDeclaration = symbol.isVisibilityDeclaration())
+		{
 			return collectInto(members, visibilityDeclaration.decl, visibilityOf(visibilityDeclaration.visibility.kind), storage);
 		}
 
-		if (auto storageDeclaration = symbol.isStorageClassDeclaration()) {
+		if (auto storageDeclaration = symbol.isStorageClassDeclaration())
+		{
 			return collectInto(members, storageDeclaration.decl, visibility, storage | storageDeclaration.stc);
 		}
 
@@ -224,30 +244,36 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 			return collectInto(members, symbol.isAttribDeclaration().decl, visibility, storage);
 		}
 
-		if (symbol.dsym == DSYM.conditionalDeclaration || symbol.isStaticIfDeclaration()) {
+		if (symbol.dsym == DSYM.conditionalDeclaration || symbol.isStaticIfDeclaration())
+		{
 			return collectConditional(members, cast(AST.ConditionalDeclaration) cast(void*) symbol, visibility, storage);
 		}
 
-		if (auto attribute = symbol.isAttribDeclaration()) {
+		if (auto attribute = symbol.isAttribDeclaration())
+		{
 			return collectInto(members, attribute.decl, visibility, storage);
 		}
 
-		if (auto variable = symbol.isVarDeclaration()) {
+		if (auto variable = symbol.isVarDeclaration())
+		{
 			return collectField(members, variable, visibility, storage);
 		}
 
-		if (auto function_ = symbol.isFuncDeclaration()) {
+		if (auto function_ = symbol.isFuncDeclaration())
+		{
 			return collectFunction(members, function_, visibility, annotationDepth > 0);
 		}
 
 		auto templateDeclaration = symbol.isTemplateDeclaration();
 		auto templated = templateDeclaration ? templateDeclaration.onemember : null;
 
-		if (templated is null && templateDeclaration && templateDeclaration.members && templateDeclaration.members.length == 1) {
+		if (templated is null && templateDeclaration && templateDeclaration.members && templateDeclaration.members.length == 1)
+		{
 			templated = (*templateDeclaration.members)[0];
 		}
 
-		if (templated && templated.isFuncDeclaration()) {
+		if (templated && templated.isFuncDeclaration())
+		{
 			members.functions ~= Member(templateDeclaration, visibility);
 		}
 	}
@@ -257,7 +283,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		auto versionCondition = conditional.condition ? conditional.condition.isVersionCondition() : null;
 		const isTestOnly = versionCondition && versionCondition.ident && versionCondition.ident.toString() == "unittest";
 
-		if (!isTestOnly) {
+		if (!isTestOnly)
+		{
 			collectInto(members, conditional.decl, visibility, storage);
 		}
 
@@ -269,7 +296,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 		enum nonFieldStorage = STC.static_ | STC.gshared | STC.manifest;
 		const allStorage = variable.storage_class | storage;
 
-		if (allStorage & nonFieldStorage) {
+		if (allStorage & nonFieldStorage)
+		{
 			return;
 		}
 
@@ -282,7 +310,8 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 	{
 		const isSpecial = function_.ident is null || function_.ident.toString().length > 1 && function_.ident.toString()[0 .. 2] == "__";
 
-		if (!isSpecial) {
+		if (!isSpecial)
+		{
 			members.functions ~= Member(function_, visibility, false, isAnnotated);
 		}
 	}
@@ -290,23 +319,28 @@ extern (C++) class HiddenConceptCheck(AST) : BaseAnalyzerDmd
 	/// Basic types, strings, and arrays or maps of them: the values a struct would hold, unlike collaborators
 	extern (D) private static bool isPlainData(AST.Type type)
 	{
-		if (type is null) {
+		if (type is null)
+		{
 			return false;
 		}
 
-		if (type.isTypeBasic()) {
+		if (type.isTypeBasic())
+		{
 			return true;
 		}
 
-		if (auto identifier = type.isTypeIdentifier()) {
+		if (auto identifier = type.isTypeIdentifier())
+		{
 			return ["string", "wstring", "dstring", "size_t", "ptrdiff_t"].canFind(identifier.ident.toString());
 		}
 
-		if (auto map = type.isTypeAArray()) {
+		if (auto map = type.isTypeAArray())
+		{
 			return isPlainData(map.next) && isPlainData(map.index);
 		}
 
-		if (auto dynamicArray = type.isTypeDArray()) {
+		if (auto dynamicArray = type.isTypeDArray())
+		{
 			return isPlainData(dynamicArray.next);
 		}
 

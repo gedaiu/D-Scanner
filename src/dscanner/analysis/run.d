@@ -19,7 +19,7 @@ import std.path : dirName;
 import std.range;
 import std.stdio;
 
-import dscanner.analysis.autofix : applyReplacements;
+import dscanner.analysis.autofix : applyReplacements, withoutOverlaps;
 import dscanner.analysis.config;
 import dscanner.analysis.base;
 import dscanner.analysis.rundmd;
@@ -97,7 +97,8 @@ string[string] errorFormatMap()
 {
 	static string[string] ret;
 
-	if (ret is null) {
+	if (ret is null)
+	{
 		ret = [
 			"github": "::{type2} file={filepath},line={line},endLine={endLine},col={column},endColumn={endColumn},title={Type2} ({name})::{message}",
 			"pretty": "\x1B[1m{filepath}({line}:{column}): {Type2}: \x1B[0m{message} \x1B[2m({name})\x1B[0m{context}{supplemental}",
@@ -106,6 +107,98 @@ string[string] errorFormatMap()
 	}
 
 	return ret;
+}
+
+void messageFunction(Message message, bool isError)
+{
+	messageFunctionFormat(defaultErrorFormat, message, isError);
+}
+
+void messageFunctionFormat(string format, Message message, bool isError, scope const(ubyte)[] code = null)
+{
+	bool color = format.canFind("\x1B[");
+
+	if (color)
+	{
+		version (Windows)
+			enableColoredOutput();
+	}
+
+	auto s = format.formatBase(message.diagnostic, code, color);
+
+	string formatType(string s, string type, string colorCode)
+	{
+		import std.ascii : toUpper;
+		import std.string : representation;
+
+		string upperFirst(string s) { return s[0].toUpper ~ s[1 .. $]; }
+		string upper(string s) { return s.representation.map!(a => toUpper(cast(char) a)).array; }
+
+		string type2 = type;
+
+		if (type2 == "warn")
+		{
+			type2 = "warning";
+		}
+
+		s = s.replace("{type}", color ? (colorCode ~ type ~ "\x1B[m") : type);
+		s = s.replace("{Type}", color ? (colorCode ~ upperFirst(type) ~ "\x1B[m") : upperFirst(type));
+		s = s.replace("{TYPE}", color ? (colorCode ~ upper(type) ~ "\x1B[m") : upper(type));
+		s = s.replace("{type2}", color ? (colorCode ~ type2 ~ "\x1B[m") : type2);
+		s = s.replace("{Type2}", color ? (colorCode ~ upperFirst(type2) ~ "\x1B[m") : upperFirst(type2));
+		s = s.replace("{TYPE2}", color ? (colorCode ~ upper(type2) ~ "\x1B[m") : upper(type2));
+
+		return s;
+	}
+
+	s = formatType(s, isError ? "error" : "warn", isError ? "\x1B[31m" : "\x1B[33m");
+	s = s.replace("{name}", message.checkName);
+	s = s.replace("{supplemental}", message.supplemental.map!(a => "\n\t"
+		~ formatType(format.formatBase(a, code, color), "hint", "\x1B[35m")
+			.replace("{name}", "").replace("{supplemental}", "")
+			.replace("\n", "\n\t"))
+		.join());
+
+	writefln("%s", s);
+}
+
+version (Windows)
+void enableColoredOutput()
+{
+	import core.sys.windows.windows : DWORD, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+		GetConsoleMode, GetStdHandle, HANDLE, INVALID_HANDLE_VALUE,
+		SetConsoleMode, STD_OUTPUT_HANDLE;
+
+	static bool enabledColor = false;
+
+	if (enabledColor)
+	{
+		return;
+	}
+
+	enabledColor = true;
+
+	// Set output mode to handle virtual terminal sequences
+	HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+
+	if (hOut == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+
+	DWORD dwMode;
+
+	if (!GetConsoleMode(hOut, &dwMode))
+	{
+		return;
+	}
+
+	dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+
+	if (!SetConsoleMode(hOut, dwMode))
+	{
+		return;
+	}
 }
 
 private string formatBase(string format, Message.Diagnostic diagnostic, scope const(ubyte)[] code, bool color)
@@ -129,14 +222,16 @@ private string formatContext(Message.Diagnostic diagnostic, scope const(char)[] 
 
 	if (diagnostic.startIndex >= diagnostic.endIndex || diagnostic.endIndex > code.length
 		|| diagnostic.startColumn >= diagnostic.endColumn || diagnostic.endColumn == 0
-		|| diagnostic.startColumn == 0) {
+		|| diagnostic.startColumn == 0)
+		{
 			return null;
 		}
 
 	auto lineStart = code.lastIndexOf('\n', diagnostic.startIndex) + 1;
 	auto lineEnd = code.indexOf('\n', diagnostic.endIndex);
 
-	if (lineEnd == -1) {
+	if (lineEnd == -1)
+	{
 		lineEnd = code.length;
 	}
 
@@ -144,117 +239,35 @@ private string formatContext(Message.Diagnostic diagnostic, scope const(char)[] 
 	ret.reserve((lineEnd - lineStart) + diagnostic.endColumn + (color ? 30 : 10));
 	ret ~= '\n';
 
-	if (color) {
-		ret ~= "\x1B[m";
-	} // reset
+	if (color)
+	{
+		ret ~= "\x1B[m"; // reset
+	}
 
 	ret ~= code[lineStart .. lineEnd].replace('\t', ' ');
 	ret ~= '\n';
 
-	if (color) {
-		ret ~= "\x1B[0;33m";
-	} // reset, yellow
+	if (color)
+	{
+		ret ~= "\x1B[0;33m"; // reset, yellow
+	}
 
-	foreach (_; 0 .. diagnostic.startColumn - 1) {
+	foreach (_; 0 .. diagnostic.startColumn - 1)
+	{
 		ret ~= ' ';
 	}
 
-	foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn) {
+	foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn)
+	{
 		ret ~= '^';
 	}
 
-	if (color) {
-		ret ~= "\x1B[m";
-	} // reset
-
-	return ret.data;
-}
-
-version (Windows)
-void enableColoredOutput()
-{
-	import core.sys.windows.windows : DWORD, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-		GetConsoleMode, GetStdHandle, HANDLE, INVALID_HANDLE_VALUE,
-		SetConsoleMode, STD_OUTPUT_HANDLE;
-
-	static bool enabledColor = false;
-
-	if (enabledColor) {
-		return;
-	}
-
-	enabledColor = true;
-
-	// Set output mode to handle virtual terminal sequences
-	HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-
-	if (hOut == INVALID_HANDLE_VALUE) {
-		return;
-	}
-
-	DWORD dwMode;
-
-	if (!GetConsoleMode(hOut, &dwMode)) {
-		return;
-	}
-
-	dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-
-	if (!SetConsoleMode(hOut, dwMode)) {
-		return;
-	}
-}
-
- s);
-}
-
-void messageFunction(Message message, bool isError)
-{
-	messageFunctionFormat(defaultErrorFormat, message, isError);
-}
-
-void messageFunctionFormat(string format, Message message, bool isError, scope const(ubyte)[] code = null)
-{
-	bool color = format.canFind("\x1B[");
 	if (color)
 	{
-		version (Windows)
-			enableColoredOutput();
+		ret ~= "\x1B[m"; // reset
 	}
 
-	auto s = format.formatBase(message.diagnostic, code, color);
-
-	string formatType(string s, string type, string colorCode)
-	{
-		import std.ascii : toUpper;
-		import std.string : representation;
-
-		string upperFirst(string s) { return s[0].toUpper ~ s[1 .. $]; }
-		string upper(string s) { return s.representation.map!(a => toUpper(cast(char) a)).array; }
-
-		string type2 = type;
-		if (type2 == "warn")
-			type2 = "warning";
-
-		s = s.replace("{type}", color ? (colorCode ~ type ~ "\x1B[m") : type);
-		s = s.replace("{Type}", color ? (colorCode ~ upperFirst(type) ~ "\x1B[m") : upperFirst(type));
-		s = s.replace("{TYPE}", color ? (colorCode ~ upper(type) ~ "\x1B[m") : upper(type));
-		s = s.replace("{type2}", color ? (colorCode ~ type2 ~ "\x1B[m") : type2);
-		s = s.replace("{Type2}", color ? (colorCode ~ upperFirst(type2) ~ "\x1B[m") : upperFirst(type2));
-		s = s.replace("{TYPE2}", color ? (colorCode ~ upper(type2) ~ "\x1B[m") : upper(type2));
-
-		return s;
-	}
-
-	s = formatType(s, isError ? "error" : "warn", isError ? "\x1B[31m" : "\x1B[33m");
-	s = s.replace("{name}", message.checkName);
-	s = s.replace("{supplemental}", message.supplemental.map!(a => "\n\t"
-		~ formatType(format.formatBase(a, code, color), "hint", "\x1B[35m")
-			.replace("{name}", "").replace("{supplemental}", "")
-			.replace("\n", "\n\t"))
-		.join());
-
-	writefln("%s", s);
+	return ret.data;
 }
 
 void messageFunctionJSON(string fileName, size_t line, size_t column, string message, bool)
@@ -264,7 +277,8 @@ void messageFunctionJSON(string fileName, size_t line, size_t column, string mes
 
 void writeJSON(Message message)
 {
-	if (!first) {
+	if (!first)
+	{
 		writeln(",");
 	}
 	else
@@ -273,7 +287,8 @@ void writeJSON(Message message)
 	writeln("    {");
 	writeln(`      "key": "`, message.key, `",`);
 
-	if (message.checkName !is null) {
+	if (message.checkName !is null)
+	{
 		writeln(`      "name": "`, message.checkName, `",`);
 	}
 
@@ -292,17 +307,20 @@ void writeJSON(Message message)
 
 		foreach (i, suppl; message.supplemental)
 		{
-			if (i != 0) {
+			if (i != 0)
+			{
 				writeln(",");
 			}
 
 			writeln(`        {`);
 
-			if (message.fileName != suppl.fileName) {
+			if (message.fileName != suppl.fileName)
+			{
 				writeln(`          "fileName": `, suppl.fileName, `,`);
 			}
 
-			if (suppl.message.length) {
+			if (suppl.message.length)
+			{
 				writeln(`          "message": `, suppl.message, `,`);
 			}
 
@@ -313,7 +331,8 @@ void writeJSON(Message message)
 			write(`        }`);
 		}
 
-		if (message.supplemental.length) {
+		if (message.supplemental.length)
+		{
 			writeln();
 		}
 
@@ -331,65 +350,8 @@ bool syntaxCheck(string[] fileNames, string errorFormat)
 	return analyze(fileNames, config, errorFormat);
 }
 
-/// Lines of code as `--sloc` counts them: statements and declarations ending in `;` or `}`.
-private ulong countLinesOfCode(string fileName, ubyte[] code)
-{
-	import dscanner.stats : isLineOfCode;
-
-	LexerConfig lexerConfig;
-	lexerConfig.fileName = fileName;
-	lexerConfig.stringBehavior = StringBehavior.source;
-	auto cache = StringCache(StringCache.defaultBucketCount);
-	return getTokensForParser(code, lexerConfig, &cache).count!(token => isLineOfCode(token.type));
-}
-
-/// Analyzes one parsed file, remembering what the checks that compare modules need from it
-private MessageSet analyzeCollecting(string fileName, ASTCodegen.Module dmdModule, const StaticAnalysisConfig config,
-	CloneCollector cloneCollector)
-{
-	return analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config, cloneCollector);
-}
-
-/// Reads a file, reporting on stderr and returning an empty array when it cannot be read
-private ubyte[] readFileOrSkip(string fileName)
-{
-	import std.file : FileException;
-
-	try
-		return readFile(fileName);
-	catch (FileException e)
-	{
-		stderr.writeln(e.msg);
-		return [];
-	}
-}
-
 /// Stands in for standard input on disk, so checks can read the source again later
 private enum stdinFileName = "stdin.d";
-
-/// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
-private ubyte[] readSourceOrSkip(ref string fileName)
-{
-	if (fileName != "stdin") {
-		return readFileOrSkip(fileName);
-	}
-
-	auto code = readStdin();
-	fileName = stdinFileName;
-	File f = File(fileName, "w");
-	f.rawWrite(code);
-	f.close();
-	return code;
-}
-
-private void removeStdinFile(const string[] fileNames)
-{
-	import std.file : exists, remove;
-
-	if (fileNames.canFind("stdin") && exists(stdinFileName)) {
-		remove(stdinFileName);
-	}
-}
 
 void generateReport(string[] fileNames, const StaticAnalysisConfig config, string reportFile = "")
 {
@@ -407,7 +369,8 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 		auto code = readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0) {
+		if (code.length == 0)
+		{
 			continue;
 		}
 
@@ -418,7 +381,8 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 		reporter.addMessageSet(messageSet);
 	}
 
-	foreach (messageSet; cloneCollector.messageSets) {
+	foreach (messageSet; cloneCollector.messageSets)
+	{
 		reporter.addMessageSet(messageSet);
 	}
 
@@ -435,6 +399,67 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 	}
 }
 
+private void removeStdinFile(const string[] fileNames)
+{
+	import std.file : exists, remove;
+
+	if (fileNames.canFind("stdin") && exists(stdinFileName))
+	{
+		remove(stdinFileName);
+	}
+}
+
+/// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
+private ubyte[] readSourceOrSkip(ref string fileName)
+{
+	if (fileName != "stdin")
+	{
+		return readFileOrSkip(fileName);
+	}
+
+	auto code = readStdin();
+	fileName = stdinFileName;
+	File f = File(fileName, "w");
+	f.rawWrite(code);
+	f.close();
+	return code;
+}
+
+/// Reads a file, reporting on stderr and returning an empty array when it cannot be read
+private ubyte[] readFileOrSkip(string fileName)
+{
+	import std.file : FileException;
+
+	try
+	{
+		return readFile(fileName);
+	}
+	catch (FileException e)
+	{
+		stderr.writeln(e.msg);
+		return [];
+	}
+}
+
+/// Analyzes one parsed file, remembering what the checks that compare modules need from it
+private MessageSet analyzeCollecting(string fileName, ASTCodegen.Module dmdModule, const StaticAnalysisConfig config,
+	CloneCollector cloneCollector)
+{
+	return analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config, cloneCollector);
+}
+
+/// Lines of code as `--sloc` counts them: statements and declarations ending in `;` or `}`.
+private ulong countLinesOfCode(string fileName, ubyte[] code)
+{
+	import dscanner.stats : isLineOfCode;
+
+	LexerConfig lexerConfig;
+	lexerConfig.fileName = fileName;
+	lexerConfig.stringBehavior = StringBehavior.source;
+	auto cache = StringCache(StringCache.defaultBucketCount);
+	return getTokensForParser(code, lexerConfig, &cache).count!(token => isLineOfCode(token.type));
+}
+
 void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAnalysisConfig config,
 	string reportFile = "")
 {
@@ -449,7 +474,8 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 		auto code = readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0) {
+		if (code.length == 0)
+		{
 			continue;
 		}
 
@@ -458,7 +484,8 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 		reporter.addMessageSet(messageSet);
 	}
 
-	foreach (messageSet; cloneCollector.messageSets) {
+	foreach (messageSet; cloneCollector.messageSets)
+	{
 		reporter.addMessageSet(messageSet);
 	}
 
@@ -492,25 +519,29 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 		auto code = readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0) {
+		if (code.length == 0)
+		{
 			continue;
 		}
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 
-		if (global.errors > 0 || global.warnings > 0) {
+		if (global.errors > 0 || global.warnings > 0)
+		{
 			hasErrors = true;
 		}
 
 		MessageSet results = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 
-		if (results is null) {
+		if (results is null)
+		{
 			continue;
 		}
 
 		hasErrors = hasErrors || !results.empty;
 
-		foreach (result; results[]) {
+		foreach (result; results[])
+		{
 			messageFunctionFormat(errorFormat, result, false, code);
 		}
 	}
@@ -519,7 +550,8 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 	{
 		hasErrors = true;
 
-		foreach (result; results[]) {
+		foreach (result; results[])
+		{
 			messageFunctionFormat(errorFormat, result, false, readFile(result.fileName));
 		}
 	}
@@ -545,23 +577,26 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 		auto code = readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0) {
+		if (code.length == 0)
+		{
 			continue;
 		}
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 
-		if (global.errors > 0) {
+		if (global.errors > 0)
+		{
 			hasErrors = true;
 		}
 
 		MessageSet results = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
 
-		if (results is null) {
+		if (results is null)
+		{
 			continue;
 		}
 
-		AutoFix.CodeReplacement[] changes;
+		AutoFix.CodeReplacement[][] fixes;
 		size_t index;
 		auto numAutofixes = results[].filter!(a => a.autofixes.length > (autoApplySingle ? 1 : 0)).count;
 
@@ -569,7 +604,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 		{
 			if (autoApplySingle && result.autofixes.length == 1)
 			{
-				changes ~= result.autofixes[0].expectReplacements;
+				fixes ~= result.autofixes[0].expectReplacements.dup;
 			}
 			else if (result.autofixes.length)
 			{
@@ -586,17 +621,26 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 				case -1:
 					break; // skip
 				default:
-					changes ~= result.autofixes[item].expectReplacements;
+					fixes ~= result.autofixes[item].expectReplacements.dup;
 					break;
 				}
 			}
 		}
 
-		if (changes.length)
+		if (fixes.length == 0)
 		{
-			code = applyReplacements(code, changes);
-			writeln("Writing changes to ", fileName);
-			writeFileSafe(fileName, code);
+			continue;
+		}
+
+		auto applicableFixes = fixes.withoutOverlaps;
+		code = applyReplacements(code, applicableFixes.join);
+		writeln("Writing changes to ", fileName);
+		writeFileSafe(fileName, code);
+
+		if (applicableFixes.length < fixes.length)
+		{
+			writefln("%s: %d fixes overlap another fix and were left out, run the fix again to apply them.",
+				fileName, cast(ptrdiff_t) fixes.length - applicableFixes.length);
 		}
 	}
 
@@ -627,13 +671,15 @@ private struct UserSelect
 	{
 		// TODO: implement interactive preview
 		// TODO: implement apply/skip all occurrences (per file or globally)
-		foreach (special; specialActions) {
+		foreach (special; specialActions)
+		{
 			writefln("%s) %s", special.shorthands[0], special.title);
 		}
 
 		size_t i;
 
-		foreach (autofix; regularItems) {
+		foreach (autofix; regularItems)
+		{
 			writefln("%d) %s", ++i, autofix);
 		}
 
@@ -651,16 +697,17 @@ private struct UserSelect
 					return -1;
 				}
 
-				foreach (special; specialActions) {
-					if (special.shorthands.canFind(input)) {
+				foreach (special; specialActions)
+				{
+					if (special.shorthands.canFind(input))
+					{
 						return special.id;
 				}
 					}
 
 				int item = input.to!int - 1;
 
-				enforce(!(item < 0 || item >= regularItems.length), "Selected option number out of range."););
-				}
+				enforce(item >= 0 && item < regularItems.length, "Selected option number out of range.");
 
 				return item;
 			}
@@ -684,7 +731,8 @@ const(Module) parseModule(string fileName, ubyte[] code, RollbackAllocator* p,
 	config.stringBehavior = StringBehavior.source;
 	tokens = getTokensForParser(code, config, &cache);
 
-	if (linesOfCode !is null) {
+	if (linesOfCode !is null)
+	{
 		(*linesOfCode) += count!(a => isLineOfCode(a.type))(tokens);
 	}
 
@@ -871,7 +919,8 @@ version (unittest) version (Posix)
 			stripped.object.remove("primaryLocation");
 			locations ~= stripped.toString();
 
-			if (auto location = "primaryLocation" in issue.object) {
+			if (auto location = "primaryLocation" in issue.object)
+			{
 				locations ~= (*location)["textRange"].toString();
 			}
 		}
@@ -890,14 +939,16 @@ version (unittest) version (Posix)
 		auto reportFile = buildPath(dir, "report.json");
 		void run()
 		{
-			if (sonar) {
+			if (sonar)
+			{
 				generateSonarQubeGenericIssueDataReport(inputs, defaultStaticAnalysisConfig(), reportFile);
 			}
 			else
 				generateReport(inputs, defaultStaticAnalysisConfig(), reportFile);
 		}
 
-		if (stdinContent is null) {
+		if (stdinContent is null)
+		{
 			run();
 		}
 		else
