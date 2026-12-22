@@ -400,7 +400,7 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 {
 	const defaults = yamlDefaultConfig();
 	string formatBlock;
-	string checksBlock;
+	string[] checkBlocks;
 
 	foreach (option; FORMAT_OPTIONS)
 	{
@@ -432,13 +432,13 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 		if (onlyChanges && level == getField(defaults, check.field) && !settings.length && !filters.length)
 			continue;
 
-		checksBlock ~= "  # %s\n  %s:\n    enabled: %s\n".format(check.description, check.name,
+		auto checkBlock = "  # %s\n  %s:\n    enabled: %s\n".format(check.description, check.name,
 			level != Check.disabled);
 
 		if (level == Check.skipTests || !onlyChanges)
-			checksBlock ~= "    skip_tests: %s\n".format(level == Check.skipTests);
+			checkBlock ~= "    skip_tests: %s\n".format(level == Check.skipTests);
 
-		checksBlock ~= settings;
+		checkBlock ~= settings;
 
 		foreach (key; ["include", "exclude"])
 		{
@@ -446,12 +446,14 @@ string toYaml(const StaticAnalysisConfig config, bool onlyChanges = false)
 			const modules = filters.filter!(item => item[0] == prefix).map!(item => item[1 .. $]).join(",");
 
 			if (modules.length)
-				checksBlock ~= "    %s: %s\n".format(key, yamlValue(modules, "list"));
+				checkBlock ~= "    %s: %s\n".format(key, yamlValue(modules, "list"));
 		}
+
+		checkBlocks ~= checkBlock;
 	}
 
 	return (formatBlock.length ? "# Formatting that `dscanner fix` writes\nformat:\n" ~ formatBlock ~ "\n" : "")
-		~ (checksBlock.length ? "checks:\n" ~ checksBlock : "");
+		~ (checkBlocks.length ? "checks:\n" ~ checkBlocks.join("\n") : "");
 }
 
 /**
@@ -643,7 +645,7 @@ unittest
 		~ "  # Formatting indentation width for automatic fixes (space count, otherwise how wide a tab is)\n"
 		~ "  indentation_width: 4\n\nchecks:\n"
 		~ "  # Check for functions not marked @nogc, skipping those whose attributes are inferred\n"
-		~ "  missing_nogc:\n    enabled: true\n    skip_tests: true\n    include: [geo.algo.]\n"
+		~ "  missing_nogc:\n    enabled: true\n    skip_tests: true\n    include: [geo.algo.]\n\n"
 		~ "  # Check for useless usage of the final attribute\n"
 		~ "  final_attribute:\n    enabled: false\n", yaml);
 }

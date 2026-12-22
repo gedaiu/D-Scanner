@@ -1,0 +1,245 @@
+# Formatting that `dscanner fix` writes
+format:
+  # Formatting brace style for automatic fixes (allman, otbs, stroustrup, knr)
+  brace_style: allman
+  # Formatting indentation style for automatic fixes (tab, space)
+  indentation: tab
+  # Formatting indentation width for automatic fixes (space count, otherwise how wide a tab is)
+  indentation_width: 4
+
+checks:
+  # Check variable, class, struct, interface, union, and function names against the Phobos style guide
+  style:
+    enabled: true
+    # Regular expression that every module and package name must match for style_check
+    module_name_regex: '^[\p{Ll}_][\w\d]*$'
+
+  # Checks for local imports that are too broad. Only accurate when checking code used with D versions older than 2.071.0
+  local_import:
+    enabled: true
+
+  # Check for auto function without return statement
+  auto_function:
+    enabled: true
+
+  # Check that if|else|for|foreach|while|do|try|catch are always followed by a BlockStatement { }
+  always_curly:
+    enabled: true
+
+  # Check for if statements nested inside other if statements
+  nested_if:
+    enabled: true
+
+  # Check for if/else if chains whose every branch assigns the same target or returns
+  else_if_chain:
+    enabled: true
+
+  # Check that control statements are separated from the surrounding statements by a blank line
+  statement_spacing:
+    enabled: true
+
+  # Check for function attributes on their own line after the parameter list
+  attribute_line:
+    enabled: true
+
+  # Check for calls wrapped inside their arguments instead of before their member chain
+  call_wrap:
+    enabled: true
+
+  # Check for `~=` inside loops on arrays without an earlier `reserve` call
+  append_in_loop:
+    enabled: true
+    skip_tests: true
+
+  # Check for `foreach` over `.array`, which copies a range only to iterate it
+  array_iteration:
+    enabled: true
+    skip_tests: true
+
+  # Check for classes that are neither final nor abstract and are not extended in their module
+  non_final_class:
+    enabled: true
+    skip_tests: true
+
+  # Check for functions not marked @nogc, skipping those whose attributes are inferred
+  missing_nogc:
+    enabled: false
+
+  # Check for range algorithms called with a lambda that a plain loop can replace
+  raw_loop:
+    enabled: true
+    skip_tests: true
+
+  # Check for loops nested inside other loops
+  nested_loop:
+    enabled: true
+
+  # Check for functions whose whole body is a single if statement
+  early_return:
+    enabled: true
+
+  # Check for conditions with too many && and || operators
+  max_boolean_operators:
+    enabled: true
+
+  # Check for if statements that only throw, which could use enforce
+  enforce:
+    enabled: true
+
+  # Check for catch clauses that swallow exceptions or only branch on them
+  catch_control_flow:
+    enabled: true
+
+  # Check for switch statements and if chains that dispatch on a tag field such as kind
+  polymorphism:
+    enabled: true
+    # Enums whose dispatch polymorphism_check ignores, such as library tags like Json.Type
+    ignored_enums: [Json.Type, Bson.Type]
+
+  # Check for long member access chains (Law of Demeter)
+  member_chain:
+    enabled: true
+    # Member names that act on the value, such as exec, array or front, and are not counted as links
+    value_steps: [exec, array, front, length, empty]
+
+  # Check for vague names such as data, temp or obj
+  vague_names:
+    enabled: true
+
+  # Check for negatively phrased names such as isNotReady
+  negative_names:
+    enabled: true
+    # Names the negative_names check accepts
+    allowed: [not, notEqual]
+
+  # Check for bool parameters and bare true or false arguments
+  flag_params:
+    enabled: true
+    # Function names whose bool parameters and arguments are values, not flags, for flag_params_check
+    ignored_calls: [equal, Json, Bson, canFind]
+
+  # Check for assignments to function parameters
+  param_mutation:
+    enabled: true
+
+  # Check for module-level functions declared above the function that first calls them
+  callee_below_caller:
+    enabled: true
+
+  # Check for local variables declared far from their first use
+  declare_near_use:
+    enabled: true
+    # Maximum number of lines between a local variable declaration and its first use
+    max_distance: 7
+
+  # Check for comments longer than the limit set for their kind
+  max_comment_lines:
+    enabled: true
+    # Maximum number of lines in a // comment run; -1 means unlimited
+    line: 1
+    # Maximum number of lines in a /* */ comment; -1 means unlimited
+    block: 2
+    # Maximum number of lines in a /+ +/ comment; -1 means unlimited
+    nesting: 2
+    # Maximum number of lines in a /// comment run; -1 means unlimited
+    doc_line: 1
+    # Maximum number of lines in a /** */ comment; -1 means unlimited
+    doc_block: 2
+    # Maximum number of lines in a /++ +/ comment; -1 means unlimited
+    doc_nesting: 2
+
+  # Check for comments that contain D code
+  commented_code:
+    enabled: true
+
+  # Check for comments after closing braces such as } // end if
+  closing_brace_comment:
+    enabled: true
+
+  # Check for classes that mix public mutable fields with methods
+  hybrid_class:
+    enabled: false
+
+  # Check for private members, accessors, field clumps and private helpers that hint at a hidden concept
+  hidden_concept:
+    enabled: true
+    exclude: [tests.]
+
+  # Check for imports of modules listed in forbidden_imports
+  forbidden_imports:
+    enabled: true
+
+  # Check that imports follow the module layering declared in layers.json
+  cross_layer_import:
+    enabled: true
+
+  # Check for parameter groups shared by several functions and for runs of same-typed primitive parameters
+  parameter_clump:
+    enabled: true
+
+  # Check for methods that use another object's members more than their own
+  feature_envy:
+    enabled: true
+    # Types feature_envy_check ignores, such as library types the code cannot extend
+    ignored_types: [Json, Bson, HTTPServerRequest, HTTPServerResponse, URL, SysTime, Nullable, OperationContext]
+
+  # Check for selective or renamed imports whose names are never used
+  unused_imports:
+    enabled: true
+
+  # Check for structurally duplicated code, even when names differ
+  duplicate_code:
+    enabled: true
+
+  # Check for exactly one blank line around declarations with a body, and at most one elsewhere
+  declaration_spacing:
+    enabled: true
+
+  # Check for "should" in unittest doc comments and trial it/describe names
+  test_name_should:
+    enabled: true
+
+  # Check for if, switch and ?: inside unittests and trial it/describe/describeCredentialsRule calls
+  test_conditionals:
+    enabled: true
+
+  # Check for loops inside unittests and trial it/describe/describeCredentialsRule calls
+  test_loops:
+    enabled: true
+
+  # Check for unittests named with a string attribute instead of a /// comment
+  unittest_string_name:
+    enabled: true
+
+  # Check for unittest blocks with too many asserts
+  max_asserts:
+    enabled: true
+
+  # Check for wall-clock time and unseeded randomness in unittest blocks
+  nondeterministic_tests:
+    enabled: true
+
+  # Check that the module declaration matches the file path
+  module_name_matches_file:
+    enabled: true
+
+  # Check for modules that only contain public imports, outside package.d
+  public_import_only_module:
+    enabled: true
+
+  # Check that a test module imports the module it is named after
+  test_imports_subject:
+    enabled: true
+
+  # Check for classes that only forward every call to a single field
+  forwarding_class:
+    enabled: true
+
+  # Check for std.net.curl and vibe.d HTTP requests without a timeout
+  http_timeout:
+    enabled: true
+
+  # Check for unused function return values
+  unused_result:
+    enabled: true
+    skip_tests: true
