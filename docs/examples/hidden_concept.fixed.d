@@ -1,0 +1,4 @@
+class Counter
+{
+	int count;
+}

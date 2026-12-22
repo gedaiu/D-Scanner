@@ -1,0 +1,3 @@
+analysed: tests/shop/cart.d
+--- source/shop/cart.d
+module shop.cart;

@@ -1,0 +1,4 @@
+checks:
+  forbidden_imports:
+    enabled: true
+    imports: [std.stdio]

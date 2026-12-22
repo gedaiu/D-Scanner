@@ -27,6 +27,8 @@ LIB_SRC := \
 	$(shell find containers/src -name "*.d")\
 	$(shell find DCD/dsymbol/src -name "*.d")\
 	$(shell find inifiled/source/ -name "*.d")\
+	$(shell find dyaml/source/dyaml -name "*.d" ! -path "*/test/*")\
+	$(shell find tinyendian/source -name "*.d")\
 	$(shell find libdparse/src/std/experimental/ -name "*.d")\
 	$(shell find libdparse/src/dparse/ -name "*.d")\
 	$(shell find libddoc/src -name "*.d") \
@@ -57,6 +59,8 @@ UT_DSCANNER_LIB_DIR = $(dir $(UT_DSCANNER_LIB))
 INCLUDE_PATHS = \
 	-Isrc \
 	-Iinifiled/source \
+	-Idyaml/source \
+	-Itinyendian/source \
 	-Ilibdparse/src \
 	-IDCD/dsymbol/src \
 	-Icontainers/src \
@@ -71,17 +75,17 @@ LDC_DEBUG_VERSIONS = -d-version=dparse_verbose
 GDC_VERSIONS = -fversion=StdLoggerDisableWarning -fversion=CallbackAPI -fversion=DMDLIB -fversion=MARS -fversion=NoBackend -fversion=NoMain
 GDC_DEBUG_VERSIONS = -fversion=dparse_verbose
 
-DC_FLAGS += -Jbin -Jdmd -Jdmd/compiler/src/dmd/res
+DC_FLAGS += -Jbin -Jdmd -Jdmd/compiler/src/dmd/res -Jdocs/examples
 override DMD_FLAGS += $(DFLAGS) -w -release -O -od${OBJ_DIR}
 override LDC_FLAGS += $(DFLAGS) -O5 -release -oq
 override GDC_FLAGS += $(DFLAGS) -O3 -frelease -fall-instantiations
 
 override GDC_TEST_FLAGS += -fall-instantiations
 
-DC_TEST_FLAGS += -g -Jbin -Jdmd -Jdmd/compiler/src/dmd/res
+DC_TEST_FLAGS += -g -Jbin -Jdmd -Jdmd/compiler/src/dmd/res -Jdocs/examples
 override DMD_TEST_FLAGS += -w
 
-DC_DEBUG_FLAGS := -g -Jbin -Jdmd -Jdmd/compiler/src/dmd/res
+DC_DEBUG_FLAGS := -g -Jbin -Jdmd -Jdmd/compiler/src/dmd/res -Jdocs/examples
 
 ifeq ($(DC), $(filter $(DC), dmd ldmd2 gdmd))
 	VERSIONS := $(DMD_VERSIONS)
@@ -158,7 +162,7 @@ ${GITHASH}:
 	mkdir -p bin && ${GIT} describe --tags --always > ${GITHASH}
 
 debug: ${GITHASH}
-	${DC} -w -g -Jbin -ofdsc ${VERSIONS} ${DEBUG_VERSIONS} ${INCLUDE_PATHS} ${SRC}
+	${DC} -w -g -Jbin -Jdocs/examples -ofdsc ${VERSIONS} ${DEBUG_VERSIONS} ${INCLUDE_PATHS} ${SRC}
 
 # compile the dependencies separately, s.t. their unittests don't get executed
 ${UT_DSCANNER_LIB}: ${LIB_SRC} | ${UT_DSCANNER_LIB_DIR}

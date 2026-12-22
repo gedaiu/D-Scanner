@@ -18,8 +18,8 @@ if %githashsize% == 0 (
 	move /y bin\githash_.txt bin\githash.txt
 )
 
-set DFLAGS=-O -release -version=StdLoggerDisableWarning -version=CallbackAPI -version=DMDLIB -version=MARS -version=NoBackend -version=NoMain -Jbin -Jdmd -Jdmd\compiler\src\dmd\res %MFLAGS%
-set TESTFLAGS=-g -w -version=StdLoggerDisableWarning -version=CallbackAPI -version=DMDLIB -version=MARS -version=NoBackend -version=NoMain -Jbin -Jdmd -Jdmd\compiler\src\dmd\res
+set DFLAGS=-O -release -version=StdLoggerDisableWarning -version=CallbackAPI -version=DMDLIB -version=MARS -version=NoBackend -version=NoMain -Jbin -Jdmd -Jdmd\compiler\src\dmd\res -Jdocs\examples %MFLAGS%
+set TESTFLAGS=-g -w -version=StdLoggerDisableWarning -version=CallbackAPI -version=DMDLIB -version=MARS -version=NoBackend -version=NoMain -Jbin -Jdmd -Jdmd\compiler\src\dmd\res -Jdocs\examples
 set CORE=
 set LIBDPARSE=
 set STD=
@@ -78,6 +78,8 @@ for %%x in (libdparse\src\std\experimental\*.d) do set LIBDPARSE=!LIBDPARSE! %%x
 for %%x in (libddoc\src\ddoc\*.d) do set LIBDDOC=!LIBDDOC! %%x
 for %%x in (libddoc\common\source\ddoc\*.d) do set LIBDDOC=!LIBDDOC! %%x
 for %%x in (inifiled\source\*.d) do set INIFILED=!INIFILED! %%x
+for %%x in (dyaml\source\dyaml\*.d) do set DYAML=!DYAML! %%x
+for %%x in (tinyendian\source\*.d) do set DYAML=!DYAML! %%x
 for %%x in (DCD\dsymbol\src\dsymbol\*.d) do set DSYMBOL=!DSYMBOL! %%x
 for %%x in (DCD\dsymbol\src\dsymbol\builtin\*.d) do set DSYMBOL=!DSYMBOL! %%x
 for %%x in (DCD\dsymbol\src\dsymbol\conversion\*.d) do set DSYMBOL=!DSYMBOL! %%x
@@ -94,6 +96,7 @@ if "%1" == "test" goto test_cmd
 	%LIBDDOC%^
 	%ANALYSIS%^
 	%INIFILED%^
+	%DYAML%^
 	%DSYMBOL%^
 	%CONTAINERS%^
 	%DMD_FRONTEND_SRC%^
@@ -115,6 +118,7 @@ set TESTNAME="bin\dscanner-unittest"
 	%LIBDPARSE%^
 	%LIBDDOC%^
 	%INIFILED%^
+	%DYAML%^
 	%DSYMBOL%^
 	%CONTAINERS%^
 	%DMD_FRONTEND_SRC%^
@@ -133,6 +137,8 @@ if exist %TESTNAME%.lib %DC% %MFLAGS%^
 	%TESTNAME%.lib^
 	-I"src"^
 	-I"inifiled\source"^
+	-I"dyaml\source"^
+	-I"tinyendian\source"^
 	-I"libdparse\src"^
 	-I"DCD\dsymbol\src"^
 	-I"containers\src"^

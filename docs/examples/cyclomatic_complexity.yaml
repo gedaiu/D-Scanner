@@ -1,0 +1,4 @@
+checks:
+  cyclomatic_complexity:
+    enabled: true
+    max: 3

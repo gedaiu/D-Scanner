@@ -94,7 +94,7 @@ for COMMAND in "" "lint"; do
 		echo "dscanner $COMMAND succeeded without a dscanner.ini"
 		false
 	fi
-	grep -F "No dscanner.ini found in $PROJECT_DIR/project/source or any of its parent folders." "$PROJECT_DIR/error.txt"
+	grep -F "No dscanner.yaml or dscanner.ini found in $PROJECT_DIR/project/source or any of its parent folders." "$PROJECT_DIR/error.txt"
 done
 
 # check that bare `dscanner` lints every subfolder of the current folder with the dscanner.ini of a parent
@@ -103,4 +103,39 @@ cp dscanner.ini "$PROJECT_DIR/project/dscanner.ini"
 EXPECTED="::warning file=./nested/singleissue.d,line=1,endLine=1,col=5,endColumn=20,title=Warning (style_check)::Variable name 'NonMatchingName' does not match style guidelines."
 diff <(echo "$EXPECTED") <(cd "$PROJECT_DIR/project/source" && "$DSCANNER" -f github)
 grep -F "nested/singleissue.d(1:5)" <(cd "$PROJECT_DIR/project/source" && "$DSCANNER")
+
+# check that `dscanner --convertConfig` needs a dscanner.ini and never overwrites a dscanner.yaml
+section "Test convertConfig refuses a missing dscanner.ini and an existing dscanner.yaml"
+mkdir "$PROJECT_DIR/empty"
+if (cd "$PROJECT_DIR/empty" && "$DSCANNER" --convertConfig 2> "$PROJECT_DIR/error.txt"); then
+	echo "dscanner --convertConfig succeeded without a dscanner.ini"
+	false
+fi
+grep -F "No dscanner.ini found in $PROJECT_DIR/empty or any of its parent folders." "$PROJECT_DIR/error.txt"
+(cd "$PROJECT_DIR/project/source" && "$DSCANNER" --convertConfig) | grep -F "Wrote $PROJECT_DIR/project/dscanner.yaml."
+if (cd "$PROJECT_DIR/project/source" && "$DSCANNER" --convertConfig 2> "$PROJECT_DIR/error.txt"); then
+	echo "dscanner --convertConfig overwrote a dscanner.yaml"
+	false
+fi
+grep -F "$PROJECT_DIR/project/dscanner.yaml already exists." "$PROJECT_DIR/error.txt"
+
+# check that the converted dscanner.yaml reports what the dscanner.ini reported
+section "Test the converted dscanner.yaml lints like the dscanner.ini"
+rm "$PROJECT_DIR/project/dscanner.ini"
+diff <(echo "$EXPECTED") <(cd "$PROJECT_DIR/project/source" && "$DSCANNER" -f github)
+
+# check that a dscanner.yaml wins over a dscanner.ini and that its mistakes are reported with a position
+section "Test dscanner.yaml wins over dscanner.ini and reports unknown checks"
+cp dscanner.ini "$PROJECT_DIR/project/dscanner.ini"
+printf 'checks:\n  style:\n    enabled: false\n' > "$PROJECT_DIR/project/dscanner.yaml"
+if grep -F "style_check" <(cd "$PROJECT_DIR/project/source" && "$DSCANNER" -f github); then
+	echo "dscanner.ini was used although a dscanner.yaml disables style"
+	false
+fi
+printf 'checks:\n  stile:\n    enabled: false\n' > "$PROJECT_DIR/project/dscanner.yaml"
+if (cd "$PROJECT_DIR/project/source" && "$DSCANNER" 2> "$PROJECT_DIR/error.txt"); then
+	echo "dscanner accepted the unknown check stile"
+	false
+fi
+grep -F "$PROJECT_DIR/project/dscanner.yaml(2:3): unknown check \`stile\`" "$PROJECT_DIR/error.txt"
 rm -r "$PROJECT_DIR"

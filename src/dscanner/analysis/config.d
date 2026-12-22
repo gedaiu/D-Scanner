@@ -25,6 +25,27 @@ enum Check: string
 	skipTests   = "skip-unittest"
 }
 
+/// Places a setting inside the block of a check in dscanner.yaml, under a name of its own.
+struct YamlOption
+{
+	/// The dscanner.yaml name of the check that reads the setting
+	string check;
+	/// The name of the setting inside that check's block
+	string name;
+	/// Whether the comma-separated value is written as a YAML list
+	bool isList;
+}
+
+/// Places a setting in the `format` block of dscanner.yaml.
+struct YamlFormat
+{
+	/// The name of the setting inside the `format` block
+	string name;
+}
+
+/// Marks a check that has no effect, which dscanner.yaml does not accept.
+enum YamlAbsent;
+
 /// Applies the --skipTests switch, allowing to call Dscanner without config
 /// and less noise related to the unittests.
 void enabled2SkipTests(ref StaticAnalysisConfig config)
@@ -63,6 +84,7 @@ struct StaticAnalysisConfig
 	string style_check = Check.enabled;
 
 	@INI("Regular expression that every module and package name must match for style_check")
+	@YamlOption("style", "module_name_regex")
 	string module_name_regex = `^[\p{Ll}_\d]+$`;
 
 	@INI("Check for array literals that cause unnecessary allocation")
@@ -75,6 +97,7 @@ struct StaticAnalysisConfig
 	string delete_check = Check.enabled;
 
 	@INI("Has no effect, the old floating point operators were removed from D")
+	@YamlAbsent
 	string float_operator_check = Check.enabled;
 
 	@INI("Check number literals for readability")
@@ -102,6 +125,7 @@ struct StaticAnalysisConfig
 	string unused_parameter_check = Check.enabled;
 
 	@INI("Has no effect, dmd reports duplicate attributes")
+	@YamlAbsent
 	string duplicate_attribute = Check.enabled;
 
 	@INI("Checks that opEquals and toHash are both defined or neither are defined")
@@ -126,6 +150,7 @@ struct StaticAnalysisConfig
 	string function_attribute_check = Check.enabled;
 
 	@INI("Has no effect, dmd reports using the result of a comma expression")
+	@YamlAbsent
 	string comma_expression_check = Check.enabled;
 
 	@INI("Checks for local imports that are too broad. Only accurate when checking code used with D versions older than 2.071.0")
@@ -135,6 +160,7 @@ struct StaticAnalysisConfig
 	string could_be_immutable_check = Check.enabled;
 
 	@INI("Has no effect, the redundant if check is not ported to dmd yet")
+	@YamlAbsent
 	string redundant_if_check = Check.enabled;
 
 	@INI("Checks for redundant parenthesis")
@@ -150,6 +176,7 @@ struct StaticAnalysisConfig
 	string long_line_check = Check.enabled;
 
 	@INI("The maximum line length used in `long_line_check`.")
+	@YamlFormat("max_line_length")
 	int max_line_length = 120;
 
 	@INI("Checks for assignment to auto-ref function parameters")
@@ -200,7 +227,8 @@ struct StaticAnalysisConfig
 	@INI("Check for classes that are neither final nor abstract and are not extended in their module")
 	string non_final_class_check = Check.disabled;
 
-	@INI("Comma separated class names that are meant to be extended, for non_final_class_check")
+	@INI("Class names that are meant to be extended, for non_final_class_check")
+	@YamlOption("non_final_class", "extensible", true)
 	string non_final_class_extensible = "";
 
 	@INI("Check for functions not marked @nogc, skipping those whose attributes are inferred")
@@ -209,10 +237,12 @@ struct StaticAnalysisConfig
 	@INI("Check for range algorithms called with a lambda that a plain loop can replace")
 	string raw_loop_check = Check.disabled;
 
-	@INI("Comma separated range functions reported by raw_loop_check")
+	@INI("Range functions reported by raw_loop_check")
+	@YamlOption("raw_loop", "functions", true)
 	string raw_loop_functions = RAW_LOOP_FUNCTIONS;
 
 	@INI("Maximum number of else if branches in a chain that only picks a value")
+	@YamlOption("else_if_chain", "max")
 	int max_else_if = 1;
 
 	@INI("Check for loops nested inside other loops")
@@ -225,6 +255,7 @@ struct StaticAnalysisConfig
 	string max_boolean_operators_check = Check.disabled;
 
 	@INI("Maximum number of && and || operators in a condition")
+	@YamlOption("max_boolean_operators", "max")
 	int max_boolean_operators = 2;
 
 	@INI("Check for if statements that only throw, which could use enforce")
@@ -237,33 +268,40 @@ struct StaticAnalysisConfig
 	string polymorphism_check = Check.disabled;
 
 	@INI("Minimum number of branches on a tag field before polymorphism_check warns")
+	@YamlOption("polymorphism", "min_branches")
 	int min_polymorphism_branches = 3;
 
-	@INI("Comma-separated enums whose dispatch polymorphism_check ignores, such as library tags like Json.Type")
+	@INI("Enums whose dispatch polymorphism_check ignores, such as library tags like Json.Type")
+	@YamlOption("polymorphism", "ignored_enums", true)
 	string polymorphism_ignored_enums = "";
 
 	@INI("Check for long member access chains (Law of Demeter)")
 	string member_chain_check = Check.disabled;
 
 	@INI("Maximum number of dots in a member access chain")
+	@YamlOption("member_chain", "max")
 	int max_member_chain = 2;
 
-	@INI("Comma-separated member names that act on the value, such as exec,array,front, and are not counted as links")
+	@INI("Member names that act on the value, such as exec, array or front, and are not counted as links")
+	@YamlOption("member_chain", "value_steps", true)
 	string member_chain_value_steps = "";
 
 	@INI("Check for vague names such as data, temp or obj")
 	string vague_names_check = Check.disabled;
 
-	@INI("Comma-separated list of names vague_names_check reports")
+	@INI("Names vague_names_check reports")
+	@YamlOption("vague_names", "names", true)
 	string vague_names = "data,temp,tmp,obj,x,foo,bar,stuff,thing,info";
 
-	@INI("Comma-separated type-name suffixes vague_names_check reports, such as Manager or Helper")
+	@INI("Type-name suffixes vague_names_check reports, such as Manager or Helper")
+	@YamlOption("vague_names", "type_suffixes", true)
 	string vague_type_suffixes = "Manager,Helper,Util,Utils,Processor,Handler";
 
 	@INI("Check for negatively phrased names such as isNotReady")
 	string negative_names_check = Check.disabled;
 
-	@INI("Comma-separated names the negative_names check accepts")
+	@INI("Names the negative_names check accepts")
+	@YamlOption("negative_names", "allowed", true)
 	string negative_names_allowed = "";
 
 	@INI("Check for auto return types on functions whose return type can be named")
@@ -272,7 +310,8 @@ struct StaticAnalysisConfig
 	@INI("Check for bool parameters and bare true or false arguments")
 	string flag_params_check = Check.disabled;
 
-	@INI("Comma separated function names whose bool parameters and arguments are values, not flags, for flag_params_check")
+	@INI("Function names whose bool parameters and arguments are values, not flags, for flag_params_check")
+	@YamlOption("flag_params", "ignored_calls", true)
 	string flag_params_ignored_calls = "";
 
 	@INI("Check for assignments to function parameters")
@@ -285,27 +324,34 @@ struct StaticAnalysisConfig
 	string declare_near_use_check = Check.disabled;
 
 	@INI("Maximum number of lines between a local variable declaration and its first use")
+	@YamlOption("declare_near_use", "max_distance")
 	int max_declaration_distance = 5;
 
 	@INI("Check for comments longer than the limit set for their kind")
 	string max_comment_lines_check = Check.disabled;
 
 	@INI("Maximum number of lines in a // comment run; -1 means unlimited")
+	@YamlOption("max_comment_lines", "line")
 	int max_line_comment_lines = 5;
 
 	@INI("Maximum number of lines in a /* */ comment; -1 means unlimited")
+	@YamlOption("max_comment_lines", "block")
 	int max_block_comment_lines = 5;
 
 	@INI("Maximum number of lines in a /+ +/ comment; -1 means unlimited")
+	@YamlOption("max_comment_lines", "nesting")
 	int max_nesting_comment_lines = 5;
 
 	@INI("Maximum number of lines in a /// comment run; -1 means unlimited")
+	@YamlOption("max_comment_lines", "doc_line")
 	int max_doc_line_comment_lines = -1;
 
 	@INI("Maximum number of lines in a /** */ comment; -1 means unlimited")
+	@YamlOption("max_comment_lines", "doc_block")
 	int max_doc_block_comment_lines = -1;
 
 	@INI("Maximum number of lines in a /++ +/ comment; -1 means unlimited")
+	@YamlOption("max_comment_lines", "doc_nesting")
 	int max_doc_nesting_comment_lines = -1;
 
 	@INI("Check for comments that contain D code")
@@ -323,34 +369,41 @@ struct StaticAnalysisConfig
 	@INI("Check for imports of modules listed in forbidden_imports")
 	string forbidden_imports_check = Check.disabled;
 
-	@INI("Comma-separated list of modules or packages that must not be imported")
+	@INI("Modules or packages that must not be imported")
+	@YamlOption("forbidden_imports", "imports", true)
 	string forbidden_imports = "";
 
 	@INI("Check that imports follow the module layering declared in layers.json")
 	string cross_layer_import_check = Check.disabled;
 
 	@INI("Path to the layers.json for cross_layer_import_check; empty searches upward from each file")
+	@YamlOption("cross_layer_import", "layers_file")
 	string layers_file = "";
 
 	@INI("Check for parameter groups shared by several functions and for runs of same-typed primitive parameters")
 	string parameter_clump_check = Check.disabled;
 
 	@INI("Smallest group of parameters, in any order, that parameter_clump_check reports when two functions share it")
+	@YamlOption("parameter_clump", "min_size")
 	int parameter_clump_min_size = 3;
 
 	@INI("Smallest number of same-typed primitive parameters that parameter_clump_check reports")
+	@YamlOption("parameter_clump", "min_same_primitive")
 	int parameter_clump_min_same_primitive = 3;
 
 	@INI("Check for methods that use another object's members more than their own")
 	string feature_envy_check = Check.disabled;
 
 	@INI("Smallest number of uses of one other object that feature_envy_check reports")
+	@YamlOption("feature_envy", "min_accesses")
 	int feature_envy_min_accesses = 5;
 
 	@INI("How many times more a method must use the other object than its own members before feature_envy_check reports it")
+	@YamlOption("feature_envy", "ratio")
 	int feature_envy_ratio = 2;
 
-	@INI("Comma-separated types feature_envy_check ignores, such as library types the code cannot extend")
+	@INI("Types feature_envy_check ignores, such as library types the code cannot extend")
+	@YamlOption("feature_envy", "ignored_types", true)
 	string feature_envy_ignored_types = "";
 
 	@INI("Check for selective or renamed imports whose names are never used")
@@ -360,9 +413,11 @@ struct StaticAnalysisConfig
 	string duplicate_code_check = Check.disabled;
 
 	@INI("Smallest subtree or statement window, in AST nodes, that duplicate_code_check reports")
+	@YamlOption("duplicate_code", "min_nodes")
 	int min_clone_nodes = 25;
 
 	@INI("Treat copies that differ only in literal values as duplicates")
+	@YamlOption("duplicate_code", "ignore_literals")
 	bool clone_ignore_literals = false;
 
 	@INI("Check for exactly one blank line around declarations with a body, and at most one elsewhere")
@@ -384,6 +439,7 @@ struct StaticAnalysisConfig
 	string max_asserts_check = Check.disabled;
 
 	@INI("Maximum number of asserts in one unittest block")
+	@YamlOption("max_asserts", "max")
 	int max_asserts = 10;
 
 	@INI("Check for wall-clock time and unseeded randomness in unittest blocks")
@@ -450,6 +506,7 @@ struct StaticAnalysisConfig
 	string cyclomatic_complexity = Check.disabled;
 
 	@INI("Maximum cyclomatic complexity after which to issue warnings")
+	@YamlOption("cyclomatic_complexity", "max")
 	int max_cyclomatic_complexity = 50;
 
 	@INI("Check for function bodies on disabled functions")
@@ -459,15 +516,19 @@ struct StaticAnalysisConfig
 	ModuleFilters filters;
 
 	@INI("Formatting brace style for automatic fixes (allman, otbs, stroustrup, knr)")
+	@YamlFormat("brace_style")
 	string brace_style = "allman";
 
 	@INI("Formatting indentation style for automatic fixes (tab, space)")
+	@YamlFormat("indentation")
 	string indentation_style = "tab";
 
 	@INI("Formatting indentation width for automatic fixes (space count, otherwise how wide a tab is)")
+	@YamlFormat("indentation_width")
 	int indentation_width = 4;
 
 	@INI("Formatting line ending character (lf, cr, crlf)")
+	@YamlFormat("eol")
 	string eol_style = "lf";
 
 	auto getAutoFixFormattingConfig() const

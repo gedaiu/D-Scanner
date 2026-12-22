@@ -1,0 +1,3 @@
+void startTimer() {}
+
+void stopTimer() {}

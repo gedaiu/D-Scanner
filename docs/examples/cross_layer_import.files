@@ -1,0 +1,11 @@
+analysed: source/shop/web/routes.d
+--- layers.json
+{
+	"layers": {
+		"shop": {
+			"shop.core": [],
+			"shop.jobs": ["shop.core"],
+			"shop.web": ["shop.core"]
+		}
+	}
+}

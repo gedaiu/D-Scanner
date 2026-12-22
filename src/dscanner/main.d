@@ -31,6 +31,9 @@ import dscanner.outliner;
 import dscanner.symbol_finder;
 import dscanner.analysis.run;
 import dscanner.analysis.config;
+import dscanner.analysis.config_reference : CATEGORIES, CHECKS_FOLDER, categoryPage,
+	referenceText = configReference, withReference;
+import dscanner.analysis.config_yaml : iniConfigToYaml, parseYamlConfig, toYaml, yamlDefaultConfig;
 import dscanner.analysis.autofix : listAutofixes;
 import dscanner.dscanner_version;
 import dscanner.utils;
@@ -63,6 +66,8 @@ else
 	bool tokenDump;
 	bool styleCheck;
 	bool defaultConfig;
+	bool convertConfig;
+	bool configReference;
 	bool report;
 	bool skipTests;
 	bool applySingleFixes;
@@ -102,6 +107,8 @@ else
 				"tokenDump", &tokenDump,
 				"styleCheck|S", &styleCheck,
 				"defaultConfig", &defaultConfig,
+				"convertConfig", &convertConfig,
+				"configReference", &configReference,
 				"declaration|d", &symbolName,
 				"config", &configLocation,
 				"report", &report,
@@ -208,7 +215,7 @@ else
 
 	immutable optionCount = count!"a"([sloc, highlight, ctags, tokenCount,
 			syntaxCheck, ast, imports, outline, tokenDump, styleCheck,
-			defaultConfig, report, autofix, resolveMessage.length,
+			defaultConfig, convertConfig, configReference, report, autofix, resolveMessage.length,
 			symbolName !is null, etags, etagsAll, recursiveImports,
 	]);
 	if (optionCount > 1)
@@ -233,7 +240,7 @@ else
 
 	if (needsProjectConfig && configLocation is null && tryFindConfigurationLocation() is null)
 	{
-		stderr.writefln("No %s found in %s or any of its parent folders.", CONFIG_FILE_NAME, getcwd());
+		stderr.writefln("No dscanner.yaml or dscanner.ini found in %s or any of its parent folders.", getcwd());
 		return 1;
 	}
 
@@ -282,11 +289,27 @@ else
 	StringCache cache = StringCache(StringCache.defaultBucketCount);
 	if (defaultConfig)
 	{
-		string s = getConfigurationLocation();
-		mkdirRecurse(findSplitBefore(s, "dscanner.ini")[0]);
-		StaticAnalysisConfig saConfig = defaultStaticAnalysisConfig();
+		string s = buildPath(dirName(getConfigurationLocation()), CONFIG_FILE_NAMES[0]);
+		mkdirRecurse(dirName(s));
 		writeln("Writing default config file to ", s);
-		writeINIFile(saConfig, s);
+		std.file.write(s, toYaml(yamlDefaultConfig()));
+	}
+	else if (convertConfig)
+	{
+		return convertIniConfig(configLocation) ? 0 : 1;
+	}
+	else if (configReference && args.length > 1)
+	{
+		std.file.write(args[1], withReference(readText(args[1])));
+		const folder = buildPath(dirName(args[1]), CHECKS_FOLDER);
+		mkdirRecurse(folder);
+
+		foreach (category; CATEGORIES)
+			std.file.write(buildPath(folder, category.file ~ ".md"), categoryPage(category));
+	}
+	else if (configReference)
+	{
+		writeln(referenceText());
 	}
 	else if (tokenDump || highlight)
 	{
@@ -336,8 +359,16 @@ else
 	{
 		StaticAnalysisConfig config = defaultStaticAnalysisConfig();
 		string s = configLocation is null ? getConfigurationLocation() : configLocation;
-		if (s.exists())
-			readINIFile(config, s);
+		try
+		{
+			if (s.exists())
+				config = readConfigFile(s);
+		}
+		catch (Exception error)
+		{
+			stderr.writeln(error.msg);
+			return 1;
+		}
 		if (skipTests)
 			config.enabled2SkipTests;
 
@@ -576,7 +607,18 @@ Options:
         $HOME/.config/dscanner/dscanner.ini
 
     --defaultConfig
-        Generates a default configuration file for the static analysis checks,
+        Generates a default dscanner.yaml for the static analysis checks, next
+        to the configuration file in use.
+
+    --configReference <file>
+        Prints the reference of every dscanner.yaml setting as Markdown. With
+        a file, such as README.md, rewrites the part of that file between its
+        config-reference marker lines and the files in docs/checks beside it.
+
+    --convertConfig
+        Writes a dscanner.yaml that behaves like the dscanner.ini of the
+        current folder or of its nearest parent, next to that file. Use
+        --config to convert a dscanner.ini somewhere else.
 
     --skipTests
         Does not analyze code in unittests. Only works if --styleCheck
@@ -593,7 +635,60 @@ private void doNothing(string, size_t, size_t, string, bool)
 {
 }
 
-private enum CONFIG_FILE_NAME = "dscanner.ini";
+private enum CONFIG_FILE_NAMES = ["dscanner.yaml", "dscanner.yml", "dscanner.ini"];
+
+/// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
+private string configFileIn(string folder)
+{
+	foreach (name; CONFIG_FILE_NAMES)
+		if (exists(buildPath(folder, name)))
+			return buildPath(folder, name);
+
+	return null;
+}
+
+/// Reads a dscanner.yaml, or a dscanner.ini when the file has another extension
+private auto readConfigFile(string path)
+{
+	if ([".yaml", ".yml"].canFind(path.extension))
+		return parseYamlConfig(readText(path), path);
+
+	auto config = defaultStaticAnalysisConfig();
+	readINIFile(config, path);
+	return config;
+}
+
+/// Writes the dscanner.yaml of a dscanner.ini next to it, and reports whether it did
+private bool convertIniConfig(string iniPath)
+{
+	auto folders = pathSplitter(getcwd()).array;
+
+	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini")))
+		folders.popBack();
+
+	if (iniPath is null && folders.length)
+		iniPath = buildPath(buildPath(folders), "dscanner.ini");
+
+	if (iniPath is null || !exists(iniPath))
+	{
+		stderr.writefln("No dscanner.ini found in %s or any of its parent folders.", getcwd());
+		return false;
+	}
+
+	const yamlPath = buildPath(dirName(iniPath), CONFIG_FILE_NAMES[0]);
+
+	if (exists(yamlPath))
+	{
+		stderr.writefln("%s already exists.", yamlPath);
+		return false;
+	}
+
+	auto config = defaultStaticAnalysisConfig();
+	readINIFile(config, iniPath);
+	std.file.write(yamlPath, iniConfigToYaml(config));
+	writefln("Wrote %s. It now takes precedence over %s, which you can delete.", yamlPath, iniPath);
+	return true;
+}
 version (linux) version = useXDG;
 version (BSD) version = useXDG;
 version (FreeBSD) version = useXDG;
@@ -602,10 +697,8 @@ version (NetBSD) version = useXDG;
 version (DragonflyBSD) version = useXDG;
 version (OSX) version = useXDG;
 
-/**
- * Locates the default configuration file
- */
-string getDefaultConfigurationLocation()
+/// The folder of the configuration file that is used when a project has none
+private string defaultConfigurationFolder()
 {
 	import std.process : environment;
 	import std.exception : enforce;
@@ -616,19 +709,29 @@ string getDefaultConfigurationLocation()
 		{
 			configDir = environment.get("HOME", null);
 			enforce(configDir !is null, "Both $XDG_CONFIG_HOME and $HOME are unset");
-			configDir = buildPath(configDir, ".config", "dscanner", CONFIG_FILE_NAME);
+			configDir = buildPath(configDir, ".config", "dscanner");
 		}
 		else
-			configDir = buildPath(configDir, "dscanner", CONFIG_FILE_NAME);
+			configDir = buildPath(configDir, "dscanner");
 		return configDir;
 	}
 	else version (Windows)
 	{
 		string configDir = environment.get("APPDATA", null);
 		enforce(configDir !is null, "%APPDATA% is unset");
-		configDir = buildPath(configDir, "dscanner", CONFIG_FILE_NAME);
+		configDir = buildPath(configDir, "dscanner");
 		return configDir;
 	}
+}
+
+/**
+ * Locates the default configuration file, which is a dscanner.yaml unless only a dscanner.ini exists
+ */
+string getDefaultConfigurationLocation()
+{
+	const folder = defaultConfigurationFolder();
+	const existing = configFileIn(folder);
+	return existing is null ? buildPath(folder, CONFIG_FILE_NAMES[0]) : existing;
 }
 
 /**
@@ -641,9 +744,9 @@ string tryFindConfigurationLocation()
 
 	while (!path.empty)
 	{
-		result = buildPath(buildPath(path), CONFIG_FILE_NAME);
+		result = configFileIn(buildPath(path));
 
-		if (exists(result))
+		if (result !is null)
 			break;
 
 		path.popBack();

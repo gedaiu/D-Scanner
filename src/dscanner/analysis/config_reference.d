@@ -1,0 +1,456 @@
+module dscanner.analysis.config_reference;
+
+import dscanner.analysis.config;
+import dscanner.analysis.config_yaml;
+import std.algorithm : canFind, endsWith, findSplit, map, sort, startsWith;
+import std.array : array, join, replace;
+import std.format : format;
+import std.string : indexOf, splitLines, strip, stripRight;
+
+/// The line of README.md after which the generated reference starts
+enum string REFERENCE_START = "<!-- config-reference:start -->";
+
+/// The line of README.md before which the generated reference ends
+enum string REFERENCE_END = "<!-- config-reference:end -->";
+
+/// A group of checks that shares one file under `docs/checks`
+struct CheckCategory
+{
+	/// The name of the file, without `.md`
+	string file;
+	/// The heading of the group
+	string title;
+	/// What the checks of the group have in common
+	string description;
+	/// The dscanner.yaml names of the checks, in alphabetical order
+	string[] checks;
+}
+
+/// Every check belongs to exactly one of these groups
+immutable CheckCategory[] CATEGORIES = [
+	CheckCategory("bugs", "Bugs and suspicious code", "Code that is likely wrong or that behaves differently from how it reads.", [
+		"asm_style", "auto_function", "auto_ref_assignment", "backwards_range", "body_on_disabled_func",
+		"builtin_property_names", "catch_control_flow", "constructor", "delete", "exception",
+		"http_timeout", "if_else_same", "incorrect_infinite_range", "label_var_same_name", "lambda_return",
+		"length_subtraction", "logical_precedence", "mismatched_args", "object_const", "opequals_tohash",
+		"static_if_else", "trust_too_much", "unused_result", "useless_assert", "vcall_in_ctor"
+	]),
+	CheckCategory("unused", "Unused and redundant code", "Code that can be removed without changing what the program does.", [
+		"could_be_immutable", "final_attribute", "redundant_attributes", "redundant_parens", "redundant_storage_classes",
+		"unused_imports", "unused_label", "unused_parameter", "unused_variable", "useless_initializer"
+	]),
+	CheckCategory("formatting", "Formatting and layout", "Where braces, blank lines, attributes and declarations go.", [
+		"alias_syntax", "allman_braces", "always_curly", "attribute_line", "call_wrap",
+		"callee_below_caller", "declaration_spacing", "declare_near_use", "function_attribute", "if_constraints_indent",
+		"imports_sortedness", "local_import", "long_line", "number_style", "statement_spacing"
+	]),
+	CheckCategory("naming", "Naming", "Names of modules, types, functions and variables.", [
+		"module_name_matches_file", "negative_names", "style", "vague_names"
+	]),
+	CheckCategory("complexity", "Complexity and control flow", "Functions that branch, nest or chain more than a reader can follow.", [
+		"cyclomatic_complexity", "early_return", "else_if_chain", "enforce", "max_boolean_operators",
+		"member_chain", "nested_if", "nested_loop", "param_mutation", "polymorphism"
+	]),
+	CheckCategory("design", "Design and structure", "How modules, types and parameters are divided.", [
+		"cross_layer_import", "duplicate_code", "explicit_return_type", "feature_envy", "flag_params",
+		"forbidden_imports", "forwarding_class", "hidden_concept", "hybrid_class", "parameter_clump",
+		"public_import_only_module"
+	]),
+	CheckCategory("tests", "Tests", "How unit tests are named, written and annotated.", [
+		"assert_without_msg", "explicitly_annotated_unittests", "max_asserts", "nondeterministic_tests", "test_conditionals",
+		"test_imports_subject", "test_loops", "test_name_should", "unittest_string_name"
+	]),
+	CheckCategory("documentation", "Documentation and comments", "Doc comments on public declarations and the comments inside the code.", [
+		"closing_brace_comment", "commented_code", "has_public_example", "max_comment_lines", "properly_documented_public_functions",
+		"undocumented_declaration"
+	]),
+	CheckCategory("performance", "Performance", "Hidden allocations and indirection in code that has to be fast.", [
+		"append_in_loop", "array_iteration", "enum_array_literal", "missing_nogc", "non_final_class",
+		"raw_loop"
+	]),
+];
+
+/// The folder of the generated check files, relative to README.md
+enum string CHECKS_FOLDER = "docs/checks";
+
+/// The example of a check, read from `docs/examples/<check>.flagged.d`, `.fixed.d`, `.yaml` and `.files`
+struct CheckExample
+{
+	/// The path the example is analysed at and the files beside it, or null when any path works
+	string files;
+	/// Code the check reports, with a `/+ ^^^ [warn]: message +/` marker under every reported range
+	string flagged;
+	/// The same code written so that the check reports nothing
+	string fixed;
+	/// The dscanner.yaml the example needs, or null when enabling the check is enough
+	string yaml;
+}
+
+private template exampleFile(string name)
+{
+	static if (__traits(compiles, import(name)))
+		enum string exampleFile = import(name);
+	else
+		enum string exampleFile = null;
+}
+
+/// The example of the check with the given dscanner.yaml name
+CheckExample exampleOf(string check)
+{
+	switch (check)
+	{
+		static foreach (info; CHECKS)
+		{
+	case info.name:
+			return CheckExample(exampleFile!(info.name ~ ".files"), exampleFile!(info.name ~ ".flagged.d"),
+				exampleFile!(info.name ~ ".fixed.d"), exampleFile!(info.name ~ ".yaml"));
+		}
+	default:
+		assert(false, check);
+	}
+}
+
+/// The configuration that runs only the given check, with the settings of its example
+StaticAnalysisConfig exampleConfig(const CheckInfo check, const CheckExample example)
+{
+	auto config = example.yaml.length ? parseYamlConfig(example.yaml, check.name ~ ".yaml") : yamlDefaultConfig();
+
+	foreach (other; CHECKS)
+		if (other.name != check.name)
+			setField(config, other.field, Check.disabled);
+
+	if (!example.yaml.length)
+		setField(config, check.field, Check.enabled);
+
+	return config;
+}
+
+/// Where an example is analysed: its own path and the contents of the files that exist beside it
+struct ExampleFiles
+{
+	/// The path of the example, relative to the project root
+	string analysed;
+	/// The other files of the project, by path
+	string[string] companions;
+}
+
+/**
+ * Reads a `.files` description: a first line `analysed: <path>`, then for every companion file a line
+ * `--- <path>` followed by its contents.
+ */
+ExampleFiles exampleFiles(string check, string description)
+{
+	auto files = ExampleFiles(check ~ "_example.d");
+	string companion;
+
+	foreach (line; description.splitLines)
+	{
+		if (line.startsWith("analysed: "))
+			files.analysed = line["analysed: ".length .. $].strip;
+		else if (line.startsWith("--- "))
+		{
+			companion = line["--- ".length .. $].strip;
+			files.companions[companion] = "";
+		}
+		else if (companion.length)
+			files.companions[companion] ~= line ~ "\n";
+	}
+
+	return files;
+}
+
+/// Turns every `/+ ^^^ [warn]: message +/` marker into a `// warning: message` line under the reported code
+string readableExample(string flagged)
+{
+	string[] lines;
+	string indentation;
+	bool insideMarker;
+
+	foreach (line; flagged.splitLines)
+	{
+		const warning = line.findSplit("[warn]: ");
+		const trailing = line.findSplit(" // [warn]: ");
+
+		if (!insideMarker && trailing[1].length)
+		{
+			const code = trailing[0].stripRight;
+			lines ~= [code, code[0 .. $ - code.strip.length] ~ "// warning: " ~ trailing[2].strip];
+			continue;
+		}
+
+		if (!insideMarker && line.stripRight.endsWith("/+"))
+		{
+			insideMarker = true;
+			const code = line.stripRight[0 .. $ - 2].stripRight;
+			indentation = code[0 .. $ - code.strip.length];
+			lines ~= code;
+			continue;
+		}
+
+		if (!insideMarker)
+		{
+			lines ~= line;
+			continue;
+		}
+
+		if (warning[1].length)
+			lines ~= indentation ~ "// warning: " ~ warning[2].replace("+/", "").strip;
+
+		insideMarker = !line.canFind("+/");
+	}
+
+	return lines.join("\n").strip;
+}
+
+private string tableCell(string text)
+{
+	return text.replace("|", "\\|");
+}
+
+/// A description that names checks the way dscanner.yaml does and ends with a full stop
+private string sentence(string description)
+{
+	import std.regex : ctRegex, replaceAll;
+
+	const text = description.replaceAll(ctRegex!`\b(\w+)_check\b`, "$1").strip;
+	return [".", "!", "?", ")"].canFind(text[$ - 1 .. $]) ? text : text ~ ".";
+}
+
+private string settingsTable(const CheckInfo check)
+{
+	const defaults = yamlDefaultConfig();
+	const level = getField(defaults, check.field);
+
+	string[] rows = [
+		"| Setting | Type | Default | Description |",
+		"|---|---|---|---|",
+		"| `enabled` | bool | `%s` | Runs the check |".format(level != Check.disabled),
+		"| `skip_tests` | bool | `%s` | Leaves unittest code out of the check |".format(level == Check.skipTests),
+		"| `include` | list | `[]` | Runs the check only in modules whose name contains one of these |",
+		"| `exclude` | list | `[]` | Leaves out modules whose name contains one of these |",
+	];
+
+	foreach (option; check.options)
+		rows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
+			yamlValue(getField(defaults, option.field), option.type).tableCell,
+			option.description.sentence.tableCell);
+
+	return rows.join("\n");
+}
+
+private string checkSection(const CheckInfo check)
+{
+	const example = exampleOf(check.name);
+	string[] parts = ["## `%s`".format(check.name), check.description.sentence, settingsTable(check)];
+
+	if (example.yaml.length)
+		parts ~= "The example uses this configuration:\n\n```yaml\n%s\n```".format(example.yaml.strip);
+
+	auto files = exampleFiles(check.name, example.files);
+
+	if (example.files.length)
+		parts ~= "The example is the file `%s`.".format(files.analysed);
+
+	foreach (path; sort(files.companions.keys))
+		parts ~= "The project also holds `%s`:\n\n```%s\n%s\n```".format(path,
+			path.endsWith(".json") ? "json" : "d", files.companions[path].strip);
+
+	if (example.flagged.length)
+		parts ~= "Reported:\n\n```d\n%s\n```".format(readableExample(example.flagged));
+
+	if (example.fixed.length)
+		parts ~= "Accepted:\n\n```d\n%s\n```".format(example.fixed.strip);
+
+	return parts.join("\n\n");
+}
+
+private immutable(CheckInfo) checkNamed(string name)
+{
+	foreach (check; CHECKS)
+		if (check.name == name)
+			return check;
+
+	assert(false, name);
+}
+
+/// The Markdown file of a group: its checks with their settings and examples
+string categoryPage(const CheckCategory category)
+{
+	return [
+		"# " ~ category.title,
+		category.description,
+		"This file is generated with `dscanner --configReference README.md`. Every example in it is run by "
+			~ "the unit tests. [Back to the configuration reference](../../README.md#configuration-reference).",
+		category.checks.map!(name => "[`%s`](#%s)".format(name, name)).join(" · "),
+		category.checks.map!(name => checkSection(checkNamed(name))).join("\n\n"),
+	].join("\n\n") ~ "\n";
+}
+
+/// The part of README.md that documents the `format` block and links every check to the file of its group
+string configReference()
+{
+	const defaults = yamlDefaultConfig();
+	string[] formatRows = ["| Setting | Type | Default | Description |", "|---|---|---|---|"];
+
+	foreach (option; FORMAT_OPTIONS)
+		formatRows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
+			yamlValue(getField(defaults, option.field), option.type).tableCell,
+			option.description.sentence.tableCell);
+
+	string[] groups;
+
+	foreach (category; CATEGORIES)
+		groups ~= "#### [%s](%s/%s.md)\n\n%s\n\n%s".format(category.title, CHECKS_FOLDER, category.file,
+			category.description, category.checks.map!(name => "[`%s`](%s/%s.md#%s)".format(name,
+			CHECKS_FOLDER, category.file, name)).join(" · "));
+
+	return [
+		"### The `format` block",
+		formatRows.join("\n"),
+		"### The `checks` block",
+		"Every check is a block with an `enabled` setting. A check that the file leaves out keeps its default. "
+			~ "The checks are grouped below, and each group has a file that lists the settings of its checks, "
+			~ "with an example of the code each check reports and of the code it accepts.",
+		groups.join("\n\n"),
+	].join("\n\n");
+}
+
+/// The text of README.md with the generated reference put between its two marker lines
+string withReference(string readme)
+{
+	const start = readme.indexOf(REFERENCE_START);
+	const end = readme.indexOf(REFERENCE_END);
+	assert(start != -1 && end > start, "README.md needs the config-reference marker lines");
+
+	return readme[0 .. start + REFERENCE_START.length] ~ "\n" ~ configReference() ~ "\n" ~ readme[end .. $];
+}
+
+/// Every check is in exactly one group, and every group lists its checks in alphabetical order
+unittest
+{
+	import std.algorithm : isSorted;
+
+	string[] grouped;
+
+	foreach (category; CATEGORIES)
+	{
+		assert(category.checks.isSorted, category.file ~ " is not in alphabetical order");
+		grouped ~= category.checks;
+	}
+
+	string[] known;
+
+	foreach (check; CHECKS)
+		known ~= check.name;
+
+	assert(grouped.sort.array == known.sort.array, "CATEGORIES must list every check exactly once");
+}
+
+/// A marker under `int x;` becomes a warning comment with the indentation of the code
+unittest
+{
+	const flagged = "void f()\n{\n\tint x; /+\n\t    ^ [warn]: Name `x` is vague. +/\n}\n";
+
+	assert(readableExample(flagged) == "void f()\n{\n\tint x;\n\t// warning: Name `x` is vague.\n}");
+}
+
+/// A trailing `// [warn]:` comment becomes a warning line under the code
+unittest
+{
+	assert(readableExample("void run()\n{\n\tif ((ready)) // [warn]: Redundant parenthesis.\n\t\tstart();\n}\n")
+		== "void run()\n{\n\tif ((ready))\n\t// warning: Redundant parenthesis.\n\t\tstart();\n}");
+}
+
+/// A description with one companion gives the analysed path and the contents of the companion
+unittest
+{
+	auto files = exampleFiles("demo", "analysed: tests/app.d\n--- source/app.d\nmodule app;\n");
+
+	assert(files.analysed == "tests/app.d");
+	assert(files.companions == ["source/app.d": "module app;\n"]);
+}
+
+/// A check without a description is analysed as `<check>_example.d` with no companions
+unittest
+{
+	auto files = exampleFiles("demo", null);
+
+	assert(files.analysed == "demo_example.d");
+	assert(files.companions.length == 0);
+}
+
+/// Two markers in one comment become two warning lines
+unittest
+{
+	const flagged = "int x, temp; /+\n    ^ [warn]: first\n       ^^^^ [warn]: second +/";
+
+	assert(readableExample(flagged) == "int x, temp;\n// warning: first\n// warning: second");
+}
+
+/// Every check has a flagged and a fixed example
+unittest
+{
+	string[] missing;
+
+	foreach (check; CHECKS)
+	{
+		const example = exampleOf(check.name);
+
+		if (!example.flagged.length || !example.fixed.length)
+			missing ~= check.name;
+	}
+
+	assert(!missing.length, "Checks without docs/examples files: " ~ missing.join(", "));
+}
+
+/// Every flagged example is reported exactly where it says, and every fixed example is accepted
+unittest
+{
+	import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+	import core.exception : AssertError;
+
+	string[] failures;
+
+	foreach (check; CHECKS)
+	{
+		const example = exampleOf(check.name);
+
+		if (!example.flagged.length || !example.fixed.length)
+			continue;
+
+		const config = exampleConfig(check, example);
+
+		if (!example.flagged.canFind("[warn]: "))
+			failures ~= "%s.flagged.d has no [warn] marker".format(check.name);
+
+		auto files = exampleFiles(check.name, example.files);
+
+		foreach (kind, code; ["flagged": example.flagged, "fixed": example.fixed])
+			try
+				assertAnalyzerWarningsDMDAt(files.analysed, code, config, false, files.companions);
+			catch (AssertError error)
+				failures ~= "%s.%s.d: %s".format(check.name, kind, error.msg);
+	}
+
+	assert(!failures.length, failures.join("\n\n"));
+}
+
+/// README.md holds the reference that the configuration generates
+unittest
+{
+	import std.file : readText;
+
+	import std.path : buildPath;
+
+	enum hint = " is out of date; run `dscanner --configReference README.md`";
+	const readme = readText("README.md");
+
+	assert(readme == withReference(readme), "README.md" ~ hint);
+
+	foreach (category; CATEGORIES)
+	{
+		const path = buildPath(CHECKS_FOLDER, category.file ~ ".md");
+
+		assert(readText(path) == categoryPage(category), path ~ hint);
+	}
+}

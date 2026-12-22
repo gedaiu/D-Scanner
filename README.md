@@ -67,9 +67,9 @@ inside a project to view a human readable list of issues for every `.d` and
 `.di` file in the current folder and all of its subfolders. Hidden folders such
 as `.dub` and `.git` are skipped.
 
-The checks come from the `dscanner.ini` file in the current folder or the
+The checks come from the `dscanner.yaml` file in the current folder or the
 nearest parent folder that has one, so the command works from any subfolder of
-a project. If no `dscanner.ini` is found, D-Scanner prints an error and exits
+a project. If no `dscanner.yaml` is found, D-Scanner prints an error and exits
 with status 1.
 
 To lint only some files or folders, pass them to the `lint` command:
@@ -82,9 +82,8 @@ dscanner lint source/
 at a configuration file somewhere else.
 
 Diagnostic types can be enabled/disabled using a configuration file, check out
-the `--config` argument / `dscanner.ini` file for more info. Tip: some IDEs that
-integrate D-Scanner may have helpers to configure the diagnostics or help
-generate the dscanner.ini file.
+the `--config` argument / `dscanner.yaml` file under
+[Configuration](#configuration) for more info.
 <!--
 IDE list for overview:
 code-d has an "insert default dscanner.ini content" command + proprietary
@@ -224,73 +223,131 @@ a templatized function can be instantiated by inference of the type of this vari
 To avoid these cases, it's possible to pass the "--skipTests" option.
 
 #### Configuration
-By default all checks are enabled. Individual checks can be enabled or disabled
-by using a configuration file. Such a file can be placed, for example, is the root directory of your project.
-Running `dscanner --defaultConfig` will generate a default configuration file and print the file's location.
-You can also specify the path to a configuration file by using the "--config" option if
-you want to override the default or the local settings.
+Checks are configured in a `dscanner.yaml` file, placed for example in the root
+directory of your project. D-Scanner uses the `dscanner.yaml` of the working
+directory or of its nearest parent. The `--config` option points at a file
+somewhere else.
 
-For each check, three values are possible:
-* `"disabled"`: the check is not performed.
-* `"enabled"`: the check is performed.
-* `"skip-unittest"`: the check is performed but not in the unit tests.
+```yaml
+format:
+  indentation: space
+  indentation_width: 2
+  brace_style: otbs
 
-Any other value deactivates a check.
+checks:
+  style:
+    enabled: true
 
-Note that the "--skipTests" option is the equivalent of changing each
-`"enabled"` check by a `"skip-unittest"` check.
+  long_line:
+    enabled: true
+    skip_tests: true
 
-#### Implemented checks
-* Old alias syntax (i.e "alias a b;" should be replaced with "alias b = a;").
-* Implicit concatenation of string literals.
-* Complex number literals (e.g. "1.23i").
-* Empty declarations (i.e. random ";" characters).
-* enum array literals in struct/class bodies.
-* Avoid Pokémon exception handling.
-* opCmp or opEquals, or toHash not declared "const".
-* Format numbers for readability.
-* *delete* keyword is deprecated.
-* "fish operators" (floating point operators) are deprecated.
-* Left side of a *foreach* or *foreach\_reverse* range expression is larger than the right.
-* Left side of a slice expression is larger than the right.
-* Variable, struct, class, union, module, package, and interface names that do not comply with Phobos style guidelines.
-* Struct constructors that have a single parameter that has a default argument.
-* Assign expressions where the left side of the '=' operator is the same as the right.
-* 'if' statements where the 'else' block is the same as the 'if' block.
-* ||, &&, and == expressions where the left and right sides of the operator are identical.
-* && and || expressions where the order of operations is confusing.
-* Unused variables.
-* Unused parameters (check is skipped if function is marked "override").
-* Duplicate attributes.
-* Declaring opEquals without toHash.
-* Undocumented public declarations.
-* Subtraction from .length properties. (These may be unsigned and could lead to integer underflow)
-* Class, struct, and union member variables whose names conflict with built-in type properties.
-* Confusing asm syntax.
-* Placement of const, immutable, or inout before a function return type instead of after the parameters.
-* Functions in interface declarations redundantly marked 'abstract'.
-* Declaring a variable with the same name as a label.
-* Variables that could have been declared const or immutable (experimental)
-* Redundant parenthesis.
-* Unused labels.
-* Lines longer than `max_line_length` characters.
-* Incorrect infinite range definitions.
-* Some assertions that check conditions that will always be true.
-* Auto functions without return statement. The compiler doesn't see an omission and it infers 'void' as return type.
-* `final` attribute is used but in this context it's a noop.
-* Check for properly documented public functions ("Returns" and "Params" sections). Initially implemented to lint Phobos. By default disabled.
-* Check for explicitly annotated unittests (_@system_ or _@safe_). Initially implemented to lint Phobos. By default disabled.
-* Check for that imports are sorted. Initially implemented to lint Phobos. By default disabled.
-* Virtual calls inside classes constructors.
-* Useless initializers.
-* Allman brace style
-* Redundant visibility attributes
-* Public declarations without a documented unittest. By default disabled.
-* Asserts without an explanatory message. By default disabled.
-* Indentation of if constraints
-* Check that `@trusted` is not applied to a whole scope. Trusting a whole scope can be a problem when new declarations are added and if they are not verified manually to be trustable.
-* Redundant storage class attributes
-* Cyclomatic complexity threshold per function and unittest (starts at 1, increased by 1 at each `if`, switch `case`, loop, `&&`, `||`, `?:`, `throw`, `catch`, `return`, `break`, `continue`, `goto` and function literal)
+  raw_loop:
+    enabled: true
+    functions: [map, filter, each]
+    include: [geo.algo.]
+    exclude: [geo.algo.clipper2.]
+```
+
+Every check is a block with an `enabled` setting. `skip_tests: true` runs the
+check everywhere except in unittest code, which is useful because checks in unit
+tests can produce irrelevant warnings: it is legit, for example, to declare an
+unused variable to verify that a template can be instantiated. The "--skipTests"
+option does the same for every enabled check.
+
+`include` and `exclude` select the modules a check runs in. Each item matches
+any module whose name contains it, so `std.` matches every module of `std` and
+`.bar` matches `foo.bar`. A check with an `include` list runs only in the
+matching modules, and `exclude` takes precedence over `include`.
+
+A check that the file leaves out keeps its default, and so does every setting
+that a block leaves out. A setting or check that D-Scanner does not know is an
+error, reported with its line and column.
+
+Running `dscanner --defaultConfig` writes a `dscanner.yaml` with every check and
+setting at its default and prints the location of the file.
+
+##### Projects with a dscanner.ini
+A `dscanner.ini` still works: D-Scanner reads it when the folder has no
+`dscanner.yaml`. Running `dscanner --convertConfig` writes the `dscanner.yaml`
+that behaves like the `dscanner.ini` of the working directory or of its nearest
+parent, next to that file. A `dscanner.ini` keeps the formatting defaults it
+always had (tabs, width 4, `allman`), and the converted file states them.
+
+#### Configuration reference
+This reference and the files it links to are generated from the D-Scanner
+sources with `dscanner --configReference README.md`, and every example in those
+files is run by the unit tests.
+
+<!-- config-reference:start -->
+### The `format` block
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `max_line_length` | int | `120` | The maximum line length used in `long_line`. |
+| `brace_style` | string | `otbs` | Formatting brace style for automatic fixes (allman, otbs, stroustrup, knr) |
+| `indentation` | string | `space` | Formatting indentation style for automatic fixes (tab, space) |
+| `indentation_width` | int | `2` | Formatting indentation width for automatic fixes (space count, otherwise how wide a tab is) |
+| `eol` | string | `lf` | Formatting line ending character (lf, cr, crlf) |
+
+### The `checks` block
+
+Every check is a block with an `enabled` setting. A check that the file leaves out keeps its default. The checks are grouped below, and each group has a file that lists the settings of its checks, with an example of the code each check reports and of the code it accepts.
+
+#### [Bugs and suspicious code](docs/checks/bugs.md)
+
+Code that is likely wrong or that behaves differently from how it reads.
+
+[`asm_style`](docs/checks/bugs.md#asm_style) · [`auto_function`](docs/checks/bugs.md#auto_function) · [`auto_ref_assignment`](docs/checks/bugs.md#auto_ref_assignment) · [`backwards_range`](docs/checks/bugs.md#backwards_range) · [`body_on_disabled_func`](docs/checks/bugs.md#body_on_disabled_func) · [`builtin_property_names`](docs/checks/bugs.md#builtin_property_names) · [`catch_control_flow`](docs/checks/bugs.md#catch_control_flow) · [`constructor`](docs/checks/bugs.md#constructor) · [`delete`](docs/checks/bugs.md#delete) · [`exception`](docs/checks/bugs.md#exception) · [`http_timeout`](docs/checks/bugs.md#http_timeout) · [`if_else_same`](docs/checks/bugs.md#if_else_same) · [`incorrect_infinite_range`](docs/checks/bugs.md#incorrect_infinite_range) · [`label_var_same_name`](docs/checks/bugs.md#label_var_same_name) · [`lambda_return`](docs/checks/bugs.md#lambda_return) · [`length_subtraction`](docs/checks/bugs.md#length_subtraction) · [`logical_precedence`](docs/checks/bugs.md#logical_precedence) · [`mismatched_args`](docs/checks/bugs.md#mismatched_args) · [`object_const`](docs/checks/bugs.md#object_const) · [`opequals_tohash`](docs/checks/bugs.md#opequals_tohash) · [`static_if_else`](docs/checks/bugs.md#static_if_else) · [`trust_too_much`](docs/checks/bugs.md#trust_too_much) · [`unused_result`](docs/checks/bugs.md#unused_result) · [`useless_assert`](docs/checks/bugs.md#useless_assert) · [`vcall_in_ctor`](docs/checks/bugs.md#vcall_in_ctor)
+
+#### [Unused and redundant code](docs/checks/unused.md)
+
+Code that can be removed without changing what the program does.
+
+[`could_be_immutable`](docs/checks/unused.md#could_be_immutable) · [`final_attribute`](docs/checks/unused.md#final_attribute) · [`redundant_attributes`](docs/checks/unused.md#redundant_attributes) · [`redundant_parens`](docs/checks/unused.md#redundant_parens) · [`redundant_storage_classes`](docs/checks/unused.md#redundant_storage_classes) · [`unused_imports`](docs/checks/unused.md#unused_imports) · [`unused_label`](docs/checks/unused.md#unused_label) · [`unused_parameter`](docs/checks/unused.md#unused_parameter) · [`unused_variable`](docs/checks/unused.md#unused_variable) · [`useless_initializer`](docs/checks/unused.md#useless_initializer)
+
+#### [Formatting and layout](docs/checks/formatting.md)
+
+Where braces, blank lines, attributes and declarations go.
+
+[`alias_syntax`](docs/checks/formatting.md#alias_syntax) · [`allman_braces`](docs/checks/formatting.md#allman_braces) · [`always_curly`](docs/checks/formatting.md#always_curly) · [`attribute_line`](docs/checks/formatting.md#attribute_line) · [`call_wrap`](docs/checks/formatting.md#call_wrap) · [`callee_below_caller`](docs/checks/formatting.md#callee_below_caller) · [`declaration_spacing`](docs/checks/formatting.md#declaration_spacing) · [`declare_near_use`](docs/checks/formatting.md#declare_near_use) · [`function_attribute`](docs/checks/formatting.md#function_attribute) · [`if_constraints_indent`](docs/checks/formatting.md#if_constraints_indent) · [`imports_sortedness`](docs/checks/formatting.md#imports_sortedness) · [`local_import`](docs/checks/formatting.md#local_import) · [`long_line`](docs/checks/formatting.md#long_line) · [`number_style`](docs/checks/formatting.md#number_style) · [`statement_spacing`](docs/checks/formatting.md#statement_spacing)
+
+#### [Naming](docs/checks/naming.md)
+
+Names of modules, types, functions and variables.
+
+[`module_name_matches_file`](docs/checks/naming.md#module_name_matches_file) · [`negative_names`](docs/checks/naming.md#negative_names) · [`style`](docs/checks/naming.md#style) · [`vague_names`](docs/checks/naming.md#vague_names)
+
+#### [Complexity and control flow](docs/checks/complexity.md)
+
+Functions that branch, nest or chain more than a reader can follow.
+
+[`cyclomatic_complexity`](docs/checks/complexity.md#cyclomatic_complexity) · [`early_return`](docs/checks/complexity.md#early_return) · [`else_if_chain`](docs/checks/complexity.md#else_if_chain) · [`enforce`](docs/checks/complexity.md#enforce) · [`max_boolean_operators`](docs/checks/complexity.md#max_boolean_operators) · [`member_chain`](docs/checks/complexity.md#member_chain) · [`nested_if`](docs/checks/complexity.md#nested_if) · [`nested_loop`](docs/checks/complexity.md#nested_loop) · [`param_mutation`](docs/checks/complexity.md#param_mutation) · [`polymorphism`](docs/checks/complexity.md#polymorphism)
+
+#### [Design and structure](docs/checks/design.md)
+
+How modules, types and parameters are divided.
+
+[`cross_layer_import`](docs/checks/design.md#cross_layer_import) · [`duplicate_code`](docs/checks/design.md#duplicate_code) · [`explicit_return_type`](docs/checks/design.md#explicit_return_type) · [`feature_envy`](docs/checks/design.md#feature_envy) · [`flag_params`](docs/checks/design.md#flag_params) · [`forbidden_imports`](docs/checks/design.md#forbidden_imports) · [`forwarding_class`](docs/checks/design.md#forwarding_class) · [`hidden_concept`](docs/checks/design.md#hidden_concept) · [`hybrid_class`](docs/checks/design.md#hybrid_class) · [`parameter_clump`](docs/checks/design.md#parameter_clump) · [`public_import_only_module`](docs/checks/design.md#public_import_only_module)
+
+#### [Tests](docs/checks/tests.md)
+
+How unit tests are named, written and annotated.
+
+[`assert_without_msg`](docs/checks/tests.md#assert_without_msg) · [`explicitly_annotated_unittests`](docs/checks/tests.md#explicitly_annotated_unittests) · [`max_asserts`](docs/checks/tests.md#max_asserts) · [`nondeterministic_tests`](docs/checks/tests.md#nondeterministic_tests) · [`test_conditionals`](docs/checks/tests.md#test_conditionals) · [`test_imports_subject`](docs/checks/tests.md#test_imports_subject) · [`test_loops`](docs/checks/tests.md#test_loops) · [`test_name_should`](docs/checks/tests.md#test_name_should) · [`unittest_string_name`](docs/checks/tests.md#unittest_string_name)
+
+#### [Documentation and comments](docs/checks/documentation.md)
+
+Doc comments on public declarations and the comments inside the code.
+
+[`closing_brace_comment`](docs/checks/documentation.md#closing_brace_comment) · [`commented_code`](docs/checks/documentation.md#commented_code) · [`has_public_example`](docs/checks/documentation.md#has_public_example) · [`max_comment_lines`](docs/checks/documentation.md#max_comment_lines) · [`properly_documented_public_functions`](docs/checks/documentation.md#properly_documented_public_functions) · [`undocumented_declaration`](docs/checks/documentation.md#undocumented_declaration)
+
+#### [Performance](docs/checks/performance.md)
+
+Hidden allocations and indirection in code that has to be fast.
+
+[`append_in_loop`](docs/checks/performance.md#append_in_loop) · [`array_iteration`](docs/checks/performance.md#array_iteration) · [`enum_array_literal`](docs/checks/performance.md#enum_array_literal) · [`missing_nogc`](docs/checks/performance.md#missing_nogc) · [`non_final_class`](docs/checks/performance.md#non_final_class) · [`raw_loop`](docs/checks/performance.md#raw_loop)
+<!-- config-reference:end -->
 
 #### Wishlist
 
@@ -381,17 +438,19 @@ outline of the file's declarations to stdout.
 
 ### Configuration
 
-If a `dscanner.ini` file is located in the working directory or any of its
-parents, it overrides any other configuration files.
+If a `dscanner.yaml` file is located in the working directory or any of its
+parents, it overrides any other configuration files. A folder that has no
+`dscanner.yaml` may hold a `dscanner.ini`, which is used the same way.
 
 `dscanner` and `dscanner lint` require such a file, or the `--config` option,
 and fail when there is none.
 
 The other commands, such as `--styleCheck` and `--report`, fall back to the
-configuration file given in `$HOME/.config/dscanner/dscanner.ini`. Run
-`--defaultConfig` to regenerate it.
+configuration file in `$HOME/.config/dscanner`. Run `--defaultConfig` to
+generate it.
 
-The `--config` option allows one to use a custom configuration file path.
+The `--config` option allows one to use a custom configuration file path. See
+[Configuration](#configuration) for the settings.
 
 ### AST Dump
 The "--ast" or "--xml" options will dump the complete abstract syntax tree of
@@ -488,7 +547,8 @@ using its formatting switch.
 Selecting modules for a specific check
 --------------------------------------
 
-It is possible to create a new section `analysis.config.ModuleFilters` in the `dscanner.ini`.
+In a `dscanner.yaml`, the `include` and `exclude` settings of a check select its modules.
+In a `dscanner.ini`, it is possible to create a new section `analysis.config.ModuleFilters`.
 In this optional section a comma-separated list of inclusion and exclusion selectors can
 be specified for every check on which selective filtering should be applied.
 These given selectors match on the module name and partial matches (`std.` or `.foo.`) are possible.
