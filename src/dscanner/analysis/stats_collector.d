@@ -112,7 +112,6 @@ extern (C++) class StatsCollector(AST) : BaseAnalyzerDmd
 unittest
 {
 	import std.file : exists, remove;
-	import std.path : dirName;
 	import std.stdio : File, stderr;
 	import dscanner.analysis.rundmd : parseDmdModule;
 	import dmd.astcodegen : ASTCodegen;

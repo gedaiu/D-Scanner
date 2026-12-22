@@ -27,8 +27,10 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.ExpStatement statement)
 	{
 		auto call = statement.exp is null ? null : statement.exp.isCallExp();
-		if (call !is null)
+
+		if (call !is null) {
 			checkCall(call);
+		}
 
 		super.visit(statement);
 	}
@@ -41,12 +43,16 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		import std.string : strip;
 
 		auto member = call.e1.isDotIdExp();
-		if (member is null)
+
+		if (member is null) {
 			return;
+		}
 
 		AST.Expression receiver = member.e1;
-		while (receiver.isDotIdExp() !is null)
+
+		while (receiver.isDotIdExp() !is null) {
 			receiver = receiver.isDotIdExp().e1;
+		}
 
 		const receiverExtent = extentOf(source, receiver);
 		const chainStart = receiverExtent[1];
@@ -56,8 +62,10 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		const arguments = source[argumentsStart + 1 .. argumentsEnd - 1];
 		const isWrappedInsideArguments = arguments.canFind('\n') && !arguments.strip.canFind('\n')
 			&& !chain.canFind('\n') && !chain.canFind('!') && !source[receiverExtent[0] .. chainStart].canFind('\n');
-		if (!isWrappedInsideArguments)
+
+		if (!isWrappedInsideArguments) {
 			return;
+		}
 
 		addErrorMessage([chainStart, argumentsEnd], KEY, MESSAGE, [AutoFix.replacement(chainStart, argumentsEnd,
 			rewrapped(receiverExtent[0], chainStart, argumentsStart, argumentsEnd), FIX_NAME)]);
@@ -75,13 +83,17 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		const call = (chain.strip ~ "(" ~ arguments.strip ~ ")").idup;
 		const tail = restOfLine(argumentsEnd).stripRight;
 		const receiverLine = source[lineStartOf(source, receiverStart) .. chainStart];
-		if (visualLength(receiverLine ~ call ~ tail) <= maxLineLength)
+
+		if (visualLength(receiverLine ~ call ~ tail) <= maxLineLength) {
 			return call;
+		}
 
 		const indent = indentAt(source, receiverStart) ~ indentUnit(source, indentAt(source, receiverStart));
 		const lineEnding = lineEndingOf(source);
-		if (visualLength(indent ~ call ~ tail) <= maxLineLength)
+
+		if (visualLength(indent ~ call ~ tail) <= maxLineLength) {
 			return (lineEnding ~ indent ~ call).idup;
+		}
 
 		return (lineEnding ~ indent ~ chain.strip ~ lineEnding ~ indent ~ "(" ~ arguments.strip ~ ")").idup;
 	}
@@ -89,8 +101,11 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 	extern (D) private const(char)[] restOfLine(size_t offset)
 	{
 		size_t end = offset;
-		while (end < source.length && source[end] != '\n' && source[end] != '\r')
+
+		while (end < source.length && source[end] != '\n' && source[end] != '\r') {
 			end++;
+		}
+
 		return source[offset .. end];
 	}
 

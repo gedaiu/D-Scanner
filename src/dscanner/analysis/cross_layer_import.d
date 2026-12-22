@@ -1,7 +1,7 @@
 module dscanner.analysis.cross_layer_import;
 
 import dscanner.analysis.base;
-import std.algorithm : all, any, canFind, filter, map, sort, startsWith;
+import std.algorithm : all, any, filter, map, sort, startsWith;
 import std.array : array, join, split;
 import std.format : format;
 import std.json : JSONType, JSONValue, parseJSON;
@@ -35,6 +35,7 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 			isGoverned = layers.packageOf(moduleName).length > 0;
 			moduleScope = isGoverned ? layers.scopeFor(moduleName) : LayerScope.init;
 		}
+
 		super.visit(moduleDeclaration);
 	}
 
@@ -57,37 +58,50 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void visitDeclarations(AST.Dsymbols* declarations)
 	{
-		if (declarations)
-			foreach (declaration; (*declarations)[])
+		if (declarations) {
+			foreach (declaration; (*declarations)[]) {
 				declaration.accept(this);
+		}
+			}
 	}
 
 	override void visit(AST.Import imported)
 	{
 		import dscanner.analysis.source_range : qualifiedNameEnd;
 
-		if (!isGoverned)
+		if (!isGoverned) {
 			return;
+		}
 
 		string[] path;
-		foreach (package_; imported.packages)
+
+		foreach (package_; imported.packages) {
 			path ~= package_.toString().idup;
+		}
+
 		const target = (path ~ imported.id.toString().idup).join(".");
 		const message = violationMessage(target);
-		if (message.length)
+
+		if (message.length) {
 			addErrorMessage([imported.loc.fileOffset, qualifiedNameEnd(source, imported.loc.fileOffset)], KEY, message);
+		}
 	}
 
 	extern (D) private string violationMessage(string target)
 	{
-		if (!layers.isFirstParty(target))
+		if (!layers.isFirstParty(target)) {
 			return null;
-		if (moduleScope.layer is null)
+		}
+
+		if (moduleScope.layer is null) {
 			return UNLISTED_MESSAGE.format(moduleScope.moduleName);
+		}
 
 		auto allowed = moduleScope.allowed(testDepth > 0);
-		if (isWithin(target, moduleScope.layer) || allowed.any!(entry => isWithin(target, entry)))
+
+		if (isWithin(target, moduleScope.layer) || allowed.any!(entry => isWithin(target, entry))) {
 			return null;
+		}
 
 		return NOT_ALLOWED_MESSAGE.format(moduleScope.layer, target, allowed.length ? allowed.join(", ") : "nothing");
 	}
@@ -121,9 +135,12 @@ struct Layers
 	/// The governed package root containing `moduleName`, or null
 	string packageOf(string moduleName) const
 	{
-		foreach (root; packages.byKey)
-			if (isWithin(moduleName, root))
+		foreach (root; packages.byKey) {
+			if (isWithin(moduleName, root)) {
 				return root;
+		}
+			}
+
 		return null;
 	}
 
@@ -138,8 +155,10 @@ struct Layers
 		const entries = packages[packageOf(moduleName)];
 		auto moduleSegments = moduleName.split(".");
 		auto matching = entries.keys.filter!(pattern => segmentsMatch(pattern.split("."), moduleSegments)).array;
-		if (matching.length == 0)
+
+		if (matching.length == 0) {
 			return LayerScope(moduleName);
+		}
 
 		auto best = matching.sort!((a, b) => specificity(a) > specificity(b)).front;
 		return LayerScope(moduleName, boundLayer(best, moduleSegments), LayerEntry(entries[best].imports.dup, entries[best].tests.dup));
@@ -148,12 +167,16 @@ struct Layers
 
 private bool segmentsMatch(string[] patternSegments, string[] moduleSegments)
 {
-	if (patternSegments.length > moduleSegments.length)
+	if (patternSegments.length > moduleSegments.length) {
 		return false;
+	}
 
-	foreach (index, segment; patternSegments)
-		if (segment != "*" && segment != moduleSegments[index])
+	foreach (index, segment; patternSegments) {
+		if (segment != "*" && segment != moduleSegments[index]) {
 			return false;
+		}
+	}
+
 	return true;
 }
 
@@ -166,9 +189,13 @@ private long specificity(string pattern)
 private string boundLayer(string pattern, string[] moduleSegments)
 {
 	auto segments = pattern.split(".");
-	foreach (index, ref segment; segments)
-		if (segment == "*")
+
+	foreach (index, ref segment; segments) {
+		if (segment == "*") {
 			segment = moduleSegments[index];
+	}
+		}
+
 	return segments.join(".");
 }
 
@@ -178,39 +205,16 @@ bool isWithin(string name, string base)
 	return name == base || name.startsWith(base ~ ".");
 }
 
-/// Parses layers.json, throwing on any shape that would silently check less than it says
-Layers parseLayers(string json, string file = "layers.json")
-{
-	import std.exception : enforce;
-
-	auto document = parseJSON(json);
-	enforce(document.type == JSONType.object, file ~ ": expected an object at the top level");
-	auto unknownKeys = document.object.keys.filter!(key => key != "layers").array;
-	enforce(unknownKeys.length == 0, format!"%s: unknown top-level key(s) %-(%s, %); only `layers` is read"(file, unknownKeys));
-
-	Layers layers;
-	auto packages = "layers" in document.object;
-	if (packages is null)
-		return layers;
-
-	enforce(packages.type == JSONType.object, file ~ ": `layers` must map package roots to their layers");
-	foreach (root, entries; packages.object)
-	{
-		enforce(entries.type == JSONType.object, format!"%s: `layers.%s` must map module patterns to entries"(file, root));
-		LayerEntry[string] parsed;
-		foreach (pattern, entry; entries.object)
-			parsed[pattern] = parseEntry(entry, format!"%s: `layers.%s.%s`"(file, root, pattern));
-		layers.packages[root] = parsed;
-	}
-	return layers;
+turn layers;
 }
 
 private LayerEntry parseEntry(JSONValue entry, string where)
 {
 	import std.exception : enforce;
 
-	if (entry.type == JSONType.array)
+	if (entry.type == JSONType.array) {
 		return LayerEntry(stringList(entry, where));
+	}
 
 	enforce(entry.type == JSONType.object, where ~ " must be a list, or an object with `imports`/`tests`");
 	auto unknownKeys = entry.object.keys.filter!(key => key != "imports" && key != "tests").array;
@@ -238,14 +242,21 @@ string findLayersFile(string fileName)
 	import std.path : absolutePath, buildPath, dirName;
 
 	auto directory = fileName.absolutePath.dirName;
+
 	while (true)
 	{
 		const candidate = buildPath(directory, "layers.json");
-		if (candidate.exists)
+
+		if (candidate.exists) {
 			return candidate;
+		}
+
 		const parent = directory.dirName;
-		if (parent == directory)
+
+		if (parent == directory) {
 			return null;
+		}
+
 		directory = parent;
 	}
 }
@@ -255,11 +266,43 @@ private Layers loadLayers(string file)
 	import std.file : readText;
 
 	__gshared Layers[string] cache;
-	if (file is null)
+
+	if (file is null) {
 		return Layers.init;
-	if (auto cached = file in cache)
+	}
+
+	if (auto cached = file in cache) {
 		return *cached;
+	}
+
 	return cache[file] = parseLayers(readText(file), file);
+}
+
+/// Parses layers.json, throwing on any shape that would silently check less than it says
+Layers parseLayers(string json, string file = "layers.json")
+{
+	import std.exception : enforce;
+
+	auto document = parseJSON(json);
+	enforce(document.type == JSONType.object, file ~ ": expected an object at the top level");
+	auto unknownKeys = document.object.keys.filter!(key => key != "layers").array;
+	enforce(unknownKeys.length == 0, format!"%s: unknown top-level key(s) %-(%s, %); only `layers` is read"(file, unknownKeys));
+
+	Layers layers;
+	auto packages = "layers" in document.object;
+	if (packages is null)
+		return layers;
+
+	enforce(packages.type == JSONType.object, file ~ ": `layers` must map package roots to their layers");
+	foreach (root, entries; packages.object)
+	{
+		enforce(entries.type == JSONType.object, format!"%s: `layers.%s` must map module patterns to entries"(file, root));
+		LayerEntry[string] parsed;
+		foreach (pattern, entry; entries.object)
+			parsed[pattern] = parseEntry(entry, format!"%s: `layers.%s.%s`"(file, root, pattern));
+		layers.packages[root] = parsed;
+	}
+	return layers;
 }
 
 unittest

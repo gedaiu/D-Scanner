@@ -62,8 +62,10 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement cs)
 	{
-		if (inCurlyStatement)
+		if (inCurlyStatement) {
 			hasCurlyBraces = true;
+		}
+
 		super.visit(cs);
 	}
 
@@ -79,8 +81,9 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 		hasCurlyBraces = oldHasCurlyBraces;
 		inCurlyStatement = oldInCurlyStatement;
 
-		foreach (catchStatement; *tryCatchStatement.catches)
+		foreach (catchStatement; *tryCatchStatement.catches) {
 			visit(catchStatement);
+		}
 	}
 
 	override void visit(AST.TryFinallyStatement tryFinallyStatement)
@@ -121,8 +124,10 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 		const start = statement.loc.fileOffset;
 		size_t gapStart = start;
-		while (gapStart > 0 && isWhite(source[gapStart - 1]))
+
+		while (gapStart > 0 && isWhite(source[gapStart - 1])) {
 			gapStart--;
+		}
 
 		const indent = indentAt(source, gapStart);
 		const lineEnding = lineEndingOf(source);
@@ -137,22 +142,37 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 	{
 		import dscanner.analysis.source_range : balancedEnd, statementEnd;
 
-		if (auto ifStatement = statement.isIfStatement())
+		if (auto ifStatement = statement.isIfStatement()) {
 			return endOf(ifStatement.elsebody is null ? ifStatement.ifbody : ifStatement.elsebody);
-		if (auto loop = statement.isForStatement())
+		}
+
+		if (auto loop = statement.isForStatement()) {
 			return endOf(loop._body);
-		if (auto loop = statement.isForeachStatement())
+		}
+
+		if (auto loop = statement.isForeachStatement()) {
 			return endOf(loop._body);
-		if (auto loop = statement.isForeachRangeStatement())
+		}
+
+		if (auto loop = statement.isForeachRangeStatement()) {
 			return endOf(loop._body);
-		if (auto loop = statement.isWhileStatement())
+		}
+
+		if (auto loop = statement.isWhileStatement()) {
 			return endOf(loop._body);
-		if (auto switchStatement = statement.isSwitchStatement())
+		}
+
+		if (auto switchStatement = statement.isSwitchStatement()) {
 			return endOf(switchStatement._body);
-		if (auto tryFinally = statement.isTryFinallyStatement())
+		}
+
+		if (auto tryFinally = statement.isTryFinallyStatement()) {
 			return endOf(tryFinally.finalbody);
-		if (auto tryCatch = statement.isTryCatchStatement())
+		}
+
+		if (auto tryCatch = statement.isTryCatchStatement()) {
 			return endOf((*tryCatch.catches)[$ - 1].handler);
+		}
 
 		const start = statement.loc.fileOffset;
 		return isBlock(statement) ? balancedEnd(source, start, start) : statementEnd(source, start);

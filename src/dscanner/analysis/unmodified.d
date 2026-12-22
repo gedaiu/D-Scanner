@@ -38,16 +38,18 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
 	{
-		if (shouldIgnoreDecl(userAttribute, KEY))
+		if (shouldIgnoreDecl(userAttribute, KEY)) {
 			return;
+		}
 
 		super.visit(userAttribute);
 	}
 
 	override void visit(AST.Module mod)
 	{
-		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY))
+		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY)) {
 			return;
+		}
 
 		super.visit(mod);
 	}
@@ -81,8 +83,9 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 		super.visit(varDeclaration);
 
-		if (varDeclaration.ident is null)
+		if (varDeclaration.ident is null) {
 			return;
+		}
 
 		string varName = cast(string) varDeclaration.ident.toString();
 		bool isConst = varDeclaration.storage_class & STC.const_ || varDeclaration.storage_class & STC.immutable_
@@ -96,12 +99,15 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 	/// Iterating a range pops it; without types, an inferred non-literal or a named type may be one, an array type is not
 	private static bool mayBeRange(AST.VarDeclaration varDeclaration)
 	{
-		if (varDeclaration.type !is null)
+		if (varDeclaration.type !is null) {
 			return varDeclaration.type.isTypeIdentifier() !is null || varDeclaration.type.isTypeInstance() !is null;
+		}
 
 		auto initExpr = varDeclaration._init ? varDeclaration._init.isExpInitializer() : null;
-		if (initExpr is null)
+
+		if (initExpr is null) {
 			return false;
+		}
 
 		auto value = initExpr.exp;
 		return value.isArrayLiteralExp() is null && value.isAssocArrayLiteralExp() is null && value.isStringExp() is null;
@@ -112,33 +118,40 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		super.visit(foreachStatement);
 
 		auto aggregate = foreachStatement.aggr ? foreachStatement.aggr.isIdentifierExp() : null;
-		if (aggregate && aggregate.ident)
+
+		if (aggregate && aggregate.ident) {
 			markRangeAsIterated(cast(string) aggregate.ident.toString());
+		}
 	}
 
 	private bool isConstType(AST.Type type)
 	{
 		import dmd.astenums : MODFlags;
 
-		if (type is null)
+		if (type is null) {
 			return false;
+		}
 
 		bool isConst = type.mod & MODFlags.const_ || type.mod & MODFlags.immutable_;
 
-		if (auto typePtr = type.isTypePointer())
+		if (auto typePtr = type.isTypePointer()) {
 			isConst = isConst || typePtr.next.mod & MODFlags.const_ || typePtr.next.mod & MODFlags.immutable_;
+		}
 
 		return isConst;
 	}
 
 	private bool isFromCastOrNew(AST.Initializer initializer)
 	{
-		if (initializer is null)
+		if (initializer is null) {
 			return false;
+		}
 
 		auto initExpr = initializer.isExpInitializer();
-		if (initExpr is null)
+
+		if (initExpr is null) {
 			return false;
+		}
 
 		return initExpr.exp.isNewExp() !is null || initExpr.exp.isCastExp() !is null;
 	}
@@ -148,12 +161,16 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		super.visit(intervalExp);
 
 		auto identifier1 = intervalExp.lwr.isIdentifierExp();
-		if (identifier1 && identifier1.ident)
+
+		if (identifier1 && identifier1.ident) {
 			markAsUsed(cast(string) identifier1.ident.toString());
+		}
 
 		auto identifier2 = intervalExp.upr.isIdentifierExp();
-		if (identifier2 && identifier2.ident)
+
+		if (identifier2 && identifier2.ident) {
 			markAsUsed(cast(string) identifier2.ident.toString());
+		}
 	}
 
 	override void visit(AST.IndexExp indexExpression)
@@ -161,12 +178,16 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		super.visit(indexExpression);
 
 		auto identifier1 = indexExpression.e1.isIdentifierExp();
-		if (identifier1 && identifier1.ident)
+
+		if (identifier1 && identifier1.ident) {
 			markAsUsed(cast(string) identifier1.ident.toString());
+		}
 
 		auto identifier2 = indexExpression.e2.isIdentifierExp();
-		if (identifier2 && identifier2.ident)
+
+		if (identifier2 && identifier2.ident) {
 			markAsUsed(cast(string) identifier2.ident.toString());
+		}
 	}
 
 	/// The value leaves through a mutable slot: appended into a container or handed back to the caller
@@ -187,15 +208,19 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 	{
 		super.visit(lambda);
 		auto returned = lambda.fbody ? lambda.fbody.isReturnStatement() : null;
-		if (returned)
+
+		if (returned) {
 			markIdentifierAsUsed(returned.exp);
+		}
 	}
 
 	private extern (D) void markIdentifierAsUsed(AST.Expression expression)
 	{
 		auto identifier = expression ? expression.isIdentifierExp() : null;
-		if (identifier && identifier.ident)
+
+		if (identifier && identifier.ident) {
 			markAsUsed(cast(string) identifier.ident.toString());
+		}
 	}
 
 	mixin VisitAssignNode!(AST.AssignExp);
@@ -211,12 +236,15 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		{
 			super.visit(node);
 
-			if (node.e1 is null)
+			if (node.e1 is null) {
 				return;
+			}
 
 			auto identifier = indexedBase(node.e1).isIdentifierExp();
-			if (identifier && identifier.ident)
+
+			if (identifier && identifier.ident) {
 				markAsUsed(cast(string) identifier.ident.toString());
+			}
 		}
 	}
 
@@ -225,10 +253,12 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 	{
 		for (;;)
 		{
-			if (auto array = expression.isArrayExp())
+			if (auto array = expression.isArrayExp()) {
 				expression = array.e1;
-			else if (auto index = expression.isIndexExp())
+			}
+			else if (auto index = expression.isIndexExp()) {
 				expression = index.e1;
+			}
 			else
 				return expression;
 		}
@@ -243,14 +273,17 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		{
 			super.visit(node);
 
-			if (node.arguments is null)
+			if (node.arguments is null) {
 				return;
+			}
 
 			foreach (arg; *node.arguments)
 			{
 				auto identifier = arg.isIdentifierExp();
-				if (identifier && identifier.ident)
+
+				if (identifier && identifier.ident) {
 					markAsUsed(cast(string) arg.isIdentifierExp().ident.toString());
+				}
 			}
 		}
 	}
@@ -264,8 +297,10 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 		{
 			super.visit(node);
 			auto identifierExp = indexedBase(node.e1).isIdentifierExp();
-			if (identifierExp && identifierExp.ident)
+
+			if (identifierExp && identifierExp.ident) {
 				markAsUsed(cast(string) identifierExp.ident.toString());
+			}
 		}
 	}
 

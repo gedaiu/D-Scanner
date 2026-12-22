@@ -28,16 +28,22 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 		import dscanner.analysis.source_range : extentOf, findIdentifier;
 
 		const name = call.ti.name.toString();
-		if (isListed(name))
+
+		if (isListed(name)) {
 			report(findIdentifier(source, extentOf(source, call.e1)[1], name).start, name);
+		}
+
 		super.visit(call);
 	}
 
 	override void visit(AST.ScopeExp scope_)
 	{
 		auto instance = scope_.sds is null ? null : scope_.sds.isTemplateInstance();
-		if (instance !is null && isListed(instance.name.toString()))
+
+		if (instance !is null && isListed(instance.name.toString())) {
 			report(scope_.loc.fileOffset, instance.name.toString());
+		}
+
 		super.visit(scope_);
 	}
 

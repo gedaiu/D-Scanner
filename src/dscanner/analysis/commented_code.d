@@ -21,9 +21,12 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.Module)
 	{
 		const skipped = skipTests ? unittestExtents(source) : null;
-		foreach (comment; commentsIn(source))
-			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start))
+
+		foreach (comment; commentsIn(source)) {
+			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start)) {
 				addErrorMessage([comment.start, comment.firstLineEnd], KEY, MESSAGE);
+		}
+			}
 	}
 }
 
@@ -42,23 +45,30 @@ private Comment[] commentsIn(const(char)[] source)
 	import std.string : chomp, lineSplitter, startsWith;
 
 	Comment[] comments;
+
 	foreach (token; tokensFrom(source, 0, true).filter!(token => token.value == TOK.comment))
 	{
 		const raw = source[token.start .. token.end].chomp;
-		if (isDocumentation(raw))
+
+		if (isDocumentation(raw)) {
 			continue;
+		}
+
 		const end = token.start + raw.length;
 		const isRun = raw.startsWith("//") && isAloneOnLine(source, token.start);
 		const continuesRun = isRun && comments.length && comments[$ - 1].isLineRun
 			&& isOnNextLine(source[comments[$ - 1].end .. token.start]);
+
 		if (continuesRun)
 		{
 			comments[$ - 1].text ~= "\n" ~ contentOf(raw);
 			comments[$ - 1].end = end;
 			continue;
 		}
+
 		comments ~= Comment(token.start, end, token.start + raw.lineSplitter.front.length, contentOf(raw).idup, isRun);
 	}
+
 	return comments;
 }
 
@@ -97,8 +107,10 @@ private const(char)[] contentOf(const(char)[] raw)
 	import std.array : join;
 	import std.string : chompPrefix, lineSplitter, startsWith, stripLeft;
 
-	if (raw.startsWith("//"))
+	if (raw.startsWith("//")) {
 		return raw[2 .. $];
+	}
+
 	const decoration = raw.startsWith("/+") ? "+" : "*";
 	return raw[2 .. $ - 2].lineSplitter.map!(line => line.stripLeft.chompPrefix(decoration)).join("\n");
 }
@@ -203,9 +215,11 @@ version (unittest)
 
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd(fileName, parsed, "test", config)[].map!(message => message.startLine).array;
-		if (warnedLines != expectedLines)
+
+		if (warnedLines != expectedLines) {
 			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
 				file, line);
+		}
 	}
 }
 

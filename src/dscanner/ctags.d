@@ -31,6 +31,7 @@ void printCtags(File output, string[] fileNames)
 	TTree!string tags;
 	LexerConfig config;
 	StringCache cache = StringCache(StringCache.defaultBucketCount);
+
 	foreach (fileName; fileNames)
 	{
 		RollbackAllocator rba;
@@ -46,11 +47,13 @@ void printCtags(File output, string[] fileNames)
 			while (true)
 			{
 				auto dataRead = f.rawRead(buffer[$ - stepSize .. $]);
+
 				if (dataRead.length < stepSize)
 				{
 					bytes = buffer[0 .. $ - (stepSize - dataRead.length)];
 					break;
 				}
+
 				buffer.length += stepSize;
 			}
 		}
@@ -58,8 +61,9 @@ void printCtags(File output, string[] fileNames)
 		{
 			File f = File(fileName);
 
-			if (f.size == 0)
+			if (f.size == 0) {
 				continue;
+			}
 
 			bytes = uninitializedArray!(ubyte[])(to!size_t(f.size));
 			f.rawRead(bytes);
@@ -72,6 +76,7 @@ void printCtags(File output, string[] fileNames)
 		printer.fileName = fileName;
 		printer.visit(m);
 	}
+
 	output.write("!_TAG_FILE_FORMAT\t2\n" ~ "!_TAG_FILE_SORTED\t1\n" ~ "!_TAG_FILE_AUTHOR\tBrian Schott\n"
 			~ "!_TAG_PROGRAM_URL\thttps://github.com/dlang-community/D-Scanner/\n");
 	tags[].copy(output.lockingTextWriter);
@@ -139,6 +144,7 @@ final class CTagsPrinter : ASTVisitor
 			dec.accept(this);
 			return;
 		}
+
 		tagLines.insert("%s\t%s\t%d;\"\ts\tline:%d%s%s\n".format(dec.name.text,
 				fileName, dec.name.line, dec.name.line, context.c, context.access));
 		immutable c = context;
@@ -208,6 +214,7 @@ final class CTagsPrinter : ASTVisitor
 			dec.accept(this);
 			return;
 		}
+
 		tagLines.insert("%s\t%s\t%d;\"\tu\tline:%d%s\n".format(dec.name.text,
 				fileName, dec.name.line, dec.name.line, context.c));
 		immutable c = context;
@@ -235,6 +242,7 @@ final class CTagsPrinter : ASTVisitor
 			tagLines.insert("%s\t%s\t%d;\"\tv\tline:%d%s%s\n".format(d.name.text,
 					fileName, d.name.line, d.name.line, context.c, context.access));
 		}
+
 		dec.accept(this);
 	}
 
@@ -245,6 +253,7 @@ final class CTagsPrinter : ASTVisitor
 			tagLines.insert("%s\t%s\t%d;\"\tv\tline:%d%s%s\n".format(i.text,
 					fileName, i.line, i.line, context.c, context.access));
 		}
+
 		dec.accept(this);
 	}
 
@@ -307,6 +316,7 @@ final class CTagsPrinter : ASTVisitor
 		case Keep:
 			break;
 		}
+
 		accessSt = AccessState.Reset;
 	}
 
@@ -330,6 +340,7 @@ final class CTagsPrinter : ASTVisitor
 						fileName, i.line, i.line, context.c, context.access));
 			}
 		}
+
 		dec.accept(this);
 	}
 

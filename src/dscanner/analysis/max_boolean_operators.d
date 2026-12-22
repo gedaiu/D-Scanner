@@ -54,6 +54,7 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 			tokens.popFront();
 			reportIfTooMany(operatorsIn(stmt.condition), conditionRange(tokens, TOK.semicolon));
 		}
+
 		super.visit(stmt);
 	}
 
@@ -69,8 +70,10 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.array : array;
 
-		if (allTokens.length == 0)
+		if (allTokens.length == 0) {
 			allTokens = tokensFrom(source, 0).array;
+		}
+
 		return allTokens;
 	}
 
@@ -84,8 +87,9 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportIfTooMany(BooleanOperatorCounter!AST operators, size_t[2] range)
 	{
-		if (operators.count > maxOperators)
+		if (operators.count > maxOperators) {
 			addErrorMessage(range, KEY, format!MESSAGE(operators.count, maxOperators));
+		}
 	}
 }
 
@@ -135,8 +139,11 @@ private size_t conditionStart(const SourceToken[] allTokens, size_t leftmostOffs
 
 	size_t[] starts = [leftmostOffset];
 	auto index = allTokens.assumeSorted!"a.start < b.start".lowerBound(SourceToken(TOK.init, leftmostOffset)).length;
-	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--)
+
+	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--) {
 		starts ~= allTokens[index - 1].start;
+	}
+
 	auto balanced = starts.retro.find!(start => isBalanced(source, start, questionOffset));
 	return balanced.empty ? leftmostOffset : balanced.front;
 }
@@ -145,12 +152,16 @@ private bool isBalanced(const(char)[] source, size_t from, size_t until)
 {
 	auto tokens = tokensFrom(source, from);
 	int depth;
+
 	for (; !tokens.empty && tokens.front.start < until; tokens.popFront())
 	{
 		depth += nestingChange(tokens.front.value);
-		if (depth < 0)
+
+		if (depth < 0) {
 			return false;
+		}
 	}
+
 	return depth == 0;
 }
 
@@ -159,14 +170,19 @@ private size_t[2] conditionRange(Tokens)(ref Tokens tokens, TOK terminator)
 {
 	size_t[2] range = [tokens.front.start, tokens.front.start];
 	int depth;
+
 	for (; !tokens.empty; tokens.popFront())
 	{
 		const token = tokens.front;
-		if (depth == 0 && token.value == terminator)
+
+		if (depth == 0 && token.value == terminator) {
 			break;
+		}
+
 		depth += nestingChange(token.value);
 		range[1] = token.end;
 	}
+
 	return range;
 }
 
@@ -176,17 +192,22 @@ private size_t lastParenthesisOpeningBefore(const(char)[] source, size_t from, s
 	auto tokens = tokensFrom(source, from);
 	size_t[] openings;
 	size_t lastClosedOpening;
+
 	for (; !tokens.empty && tokens.front.start < until; tokens.popFront())
 	{
 		const token = tokens.front;
-		if (token.value == TOK.leftParenthesis)
+
+		if (token.value == TOK.leftParenthesis) {
 			openings ~= token.start;
+		}
+
 		if (token.value == TOK.rightParenthesis)
 		{
 			lastClosedOpening = openings[$ - 1];
 			openings.length--;
 		}
 	}
+
 	return lastClosedOpening;
 }
 

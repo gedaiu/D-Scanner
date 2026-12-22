@@ -53,18 +53,21 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (scd.stc & STC.static_)
+		if (scd.stc & STC.static_) {
 			_blockStatic = true;
+		}
 
 		scope (exit) _blockStatic = false;
 
-		if (scd.stc & STC.final_)
+		if (scd.stc & STC.final_) {
 			_blockFinal = true;
+		}
 
 		scope (exit) _blockFinal = false;
 
-		if (!scd.decl)
+		if (!scd.decl) {
 			return;
+		}
 
 		foreach (member; *scd.decl)
 		{
@@ -72,16 +75,19 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 			auto ud = member.isUnionDeclaration();
 
 			const finalTokenOffset = (scd.stc & STC.final_) ? ownFinalOffset(member.loc.fileOffset) : size_t.max;
+
 			if (finalTokenOffset != size_t.max)
 			{
 
 				AutoFix fix = AutoFix.replacement(finalTokenOffset, finalTokenOffset + 6, "", "Remove final attribute");
 
-				if (!ud && sd)
+				if (!ud && sd) {
 					addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.struct_i), [fix]);
+				}
 
-				if (ud)
+				if (ud) {
 					addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.union_i), [fix]);
+				}
 			}
 
 			member.accept(this);
@@ -92,24 +98,28 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (!td.members)
+		if (!td.members) {
 			return;
+		}
 
 		foreach (member; *td.members)
         {
 			auto fd = member.isFuncDeclaration();
 
 			const finalTokenOffset = fd && (fd.storage_class & STC.final_) ? ownFinalOffset(fd.loc.fileOffset) : size_t.max;
+
 			if (finalTokenOffset != size_t.max)
 			{
 
 				AutoFix fix = AutoFix.replacement(finalTokenOffset, finalTokenOffset + 6, "", "Remove final attribute");
 
-				if (_parent == Parent.class_)
+				if (_parent == Parent.class_) {
 					addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.class_t), [fix]);
+				}
 
-				if (_parent == Parent.interface_)
+				if (_parent == Parent.interface_) {
 					addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.interface_t), [fix]);
+				}
 			}
 		}
 
@@ -117,10 +127,13 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration cd)
 	{
-		if (_blockFinal && !_inFinalClass)
+		if (_blockFinal && !_inFinalClass) {
 			_inFinalClass = true;
-		else if (_inFinalClass)
+		}
+		else if (_inFinalClass) {
 			_inFinalClass = false;
+		}
+
 		_blockStatic = false;
 
 		mixin (pushPopPrivate);
@@ -141,11 +154,15 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokensFrom(source, declarationStart(source, offset)))
 		{
-			if (token.start >= offset)
+			if (token.start >= offset) {
 				break;
-			if (token.value == TOK.final_)
+			}
+
+			if (token.value == TOK.final_) {
 				return token.start;
+			}
 		}
+
 		return size_t.max;
 	}
 
@@ -154,29 +171,37 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 		import dmd.astenums : STC;
 
 		const finalTokenOffset = (fd.storage_class & STC.final_) ? ownFinalOffset(fd.loc.fileOffset) : size_t.max;
+
 		if (finalTokenOffset != size_t.max)
 		{
 
 			AutoFix fix = AutoFix.replacement(finalTokenOffset, finalTokenOffset + 6, "", "Remove final attribute");
 
-			if (_parent == Parent.class_ && _private)
+			if (_parent == Parent.class_ && _private) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.class_p), [fix]);
-			else if (fd.storage_class & STC.static_ || _blockStatic)
+			}
+			else if (fd.storage_class & STC.static_ || _blockStatic) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.class_s), [fix]);
-			else if (_parent == Parent.class_ && _inFinalClass)
-					addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.class_f), [fix]);
+			}
+			else if (_parent == Parent.class_ && _inFinalClass) {
+				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.class_f), [fix]);
+			}
 
-			if (_parent == Parent.struct_)
+			if (_parent == Parent.struct_) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.struct_f), [fix]);
+			}
 
-			if (_parent == Parent.union_)
+			if (_parent == Parent.union_) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.union_f), [fix]);
+			}
 
-			if (_parent == Parent.module_)
+			if (_parent == Parent.module_) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.func_g), [fix]);
+			}
 
-			if (_parent == Parent.function_)
+			if (_parent == Parent.function_) {
 				addErrorMessage([finalTokenOffset, finalTokenOffset + 5], KEY, MSGB.format(FinalAttributeChecker.MESSAGE.func_n), [fix]);
+			}
 		}
 
 		_blockStatic = false;
@@ -219,8 +244,9 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VisibilityDeclaration vd)
 	{
-		if (vd.visibility.kind == Visibility.Kind.private_)
+		if (vd.visibility.kind == Visibility.Kind.private_) {
 			_private = true;
+		}
 		else
 			_private = false;
 		
@@ -230,6 +256,7 @@ extern (C++) class FinalAttributeChecker(AST) : BaseAnalyzerDmd
 
 	enum KEY = "dscanner.useless.final";
 	enum string MSGB = "Useless final attribute, %s";
+
 	extern(D) static struct MESSAGE
 	{
 		static immutable struct_i    = "structs cannot be subclassed";

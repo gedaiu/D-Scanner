@@ -17,6 +17,53 @@ struct SourceToken
 	size_t start, end;
 }
 
+/**
+ * `[start, end)` of the type written before the declaration name at
+ * `nameOffset`, without leading attributes such as `public`, `static` or
+ * `@safe`.
+ */
+size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
+{
+	import std.algorithm : canFind;
+
+	static immutable attributes = [TOK.public_, TOK.private_, TOK.protected_, TOK.package_,
+		TOK.export_, TOK.static_, TOK.final_, TOK.override_, TOK.abstract_, TOK.synchronized_,
+		TOK.deprecated_, TOK.pure_, TOK.nothrow_, TOK.extern_, TOK.at];
+
+	size_t[2] type = [size_t.max, nameOffset];
+	auto tokens = tokensFrom(source, declarationStart(source, nameOffset));
+
+	while (!tokens.empty && tokens.front.start < nameOffset)
+	{
+		const token = tokens.front;
+
+		if (type[0] == size_t.max && attributes.canFind(token.value))
+		{
+			tokens.popFront();
+
+			// `@name`, `@name(args)` and `extern(C)`
+			if (token.value == TOK.at && !tokens.empty) {
+				tokens.popFront();
+			}
+
+			if (!tokens.empty && tokens.front.value == TOK.leftParenthesis) {
+				tokens = tokensFrom(source, balancedEnd(source, tokens.front.start, tokens.front.start));
+			}
+
+			continue;
+		}
+
+		if (type[0] == size_t.max) {
+			type[0] = token.start;
+		}
+
+		type[1] = token.end;
+		tokens.popFront();
+	}
+
+	return type;
+}
+
 /// Lazily lexes `source` starting at `offset`, ending before the end of file.
 /// Comments are skipped unless `includeComments` is set, which yields them as `TOK.comment`.
 auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = false)
@@ -64,14 +111,6 @@ auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = fals
 	return tokens;
 }
 
-/// dmd leaves a line comment ended by U+2028 or U+2029 pointing at the last byte of the separator
-private size_t endOfToken(const(char)[] source, size_t end)
-{
-	const isInsideSeparator = end >= 2 && (source.ptr[end] == 0xA8 || source.ptr[end] == 0xA9)
-		&& source[end - 1] == 0x80 && source[end - 2] == 0xE2;
-	return isInsideSeparator ? end - 2 : end;
-}
-
 /// Creating a lexer reserves a source location range as long as the source in a table that is never
 /// freed, so the lexers are kept for the last source instead of one being created per call.
 private Lexer lexerFor(const(char)[] source, bool includeComments)
@@ -88,24 +127,21 @@ private Lexer lexerFor(const(char)[] source, bool includeComments)
 		cachedBase = source.ptr;
 		cachedLength = source.length;
 	}
-	if (!lexers[includeComments])
+
+	if (!lexers[includeComments]) {
 		lexers[includeComments] = new Lexer(null, source.ptr, 0, source.length, false, includeComments,
 			new ErrorSinkNull, null);
+	}
+
 	return lexers[includeComments];
 }
 
-/// The token starting at `offset`.
-SourceToken tokenAt(const(char)[] source, size_t offset)
+/// dmd leaves a line comment ended by U+2028 or U+2029 pointing at the last byte of the separator
+private size_t endOfToken(const(char)[] source, size_t end)
 {
-	return tokensFrom(source, offset).front;
-}
-
-/// The token following the one starting at `offset`.
-SourceToken tokenAfter(const(char)[] source, size_t offset)
-{
-	auto tokens = tokensFrom(source, offset);
-	tokens.popFront();
-	return tokens.front;
+	const isInsideSeparator = end >= 2 && (source.ptr[end] == 0xA8 || source.ptr[end] == 0xA9)
+		&& source[end - 1] == 0x80 && source[end - 2] == 0xE2;
+	return isInsideSeparator ? end - 2 : end;
 }
 
 /**
@@ -121,40 +157,10 @@ size_t declarationStart(const(char)[] source, size_t nameOffset)
 	return tokenAt(source, separator + 1).start;
 }
 
-/**
- * `[start, end)` of the type written before the declaration name at
- * `nameOffset`, without leading attributes such as `public`, `static` or
- * `@safe`.
- */
-size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
+/// The token starting at `offset`.
+SourceToken tokenAt(const(char)[] source, size_t offset)
 {
-	import std.algorithm : canFind;
-
-	static immutable attributes = [TOK.public_, TOK.private_, TOK.protected_, TOK.package_,
-		TOK.export_, TOK.static_, TOK.final_, TOK.override_, TOK.abstract_, TOK.synchronized_,
-		TOK.deprecated_, TOK.pure_, TOK.nothrow_, TOK.extern_, TOK.at];
-
-	size_t[2] type = [size_t.max, nameOffset];
-	auto tokens = tokensFrom(source, declarationStart(source, nameOffset));
-	while (!tokens.empty && tokens.front.start < nameOffset)
-	{
-		const token = tokens.front;
-		if (type[0] == size_t.max && attributes.canFind(token.value))
-		{
-			tokens.popFront();
-			// `@name`, `@name(args)` and `extern(C)`
-			if (token.value == TOK.at && !tokens.empty)
-				tokens.popFront();
-			if (!tokens.empty && tokens.front.value == TOK.leftParenthesis)
-				tokens = tokensFrom(source, balancedEnd(source, tokens.front.start, tokens.front.start));
-			continue;
-		}
-		if (type[0] == size_t.max)
-			type[0] = token.start;
-		type[1] = token.end;
-		tokens.popFront();
-	}
-	return type;
+	return tokensFrom(source, offset).front;
 }
 
 /// End offset of the qualified name `a.b.c` starting at `offset`.
@@ -162,22 +168,21 @@ size_t qualifiedNameEnd(const(char)[] source, size_t offset)
 {
 	size_t end = offset;
 	bool expectIdentifier = true;
+
 	foreach (token; tokensFrom(source, offset))
 	{
-		if (token.value != (expectIdentifier ? TOK.identifier : TOK.dot))
+		if (token.value != (expectIdentifier ? TOK.identifier : TOK.dot)) {
 			break;
-		if (expectIdentifier)
+		}
+
+		if (expectIdentifier) {
 			end = token.end;
+		}
+
 		expectIdentifier = !expectIdentifier;
 	}
-	return end;
-}
 
-/// The first token of kind `value` at or after `offset`, or a token of kind
-/// `TOK.endOfFile` when there is none.
-SourceToken findToken(const(char)[] source, size_t offset, TOK value)
-{
-	return firstToken(source, offset, (SourceToken token) => token.value == value);
+	return end;
 }
 
 /// The first identifier spelled `name` at or after `offset`, or a token of
@@ -190,9 +195,12 @@ SourceToken findIdentifier(const(char)[] source, size_t offset, const(char)[] na
 
 private SourceToken firstToken(const(char)[] source, size_t offset, scope bool delegate(SourceToken) matches)
 {
-	foreach (token; tokensFrom(source, offset))
-		if (matches(token))
+	foreach (token; tokensFrom(source, offset)) {
+		if (matches(token)) {
 			return token;
+	}
+		}
+
 	return SourceToken(TOK.endOfFile, source.length, source.length);
 }
 
@@ -204,16 +212,21 @@ private SourceToken firstToken(const(char)[] source, size_t offset, scope bool d
 size_t balancedEnd(const(char)[] source, size_t start, size_t lastTokenStart)
 {
 	size_t depth;
+
 	foreach (token; tokensFrom(source, start))
 	{
-		if (isOpening(token.value))
+		if (isOpening(token.value)) {
 			depth++;
-		else if (isClosing(token.value) && depth > 0)
+		}
+		else if (isClosing(token.value) && depth > 0) {
 			depth--;
+		}
 
-		if (token.start >= lastTokenStart && depth == 0)
+		if (token.start >= lastTokenStart && depth == 0) {
 			return token.end;
+		}
 	}
+
 	return source.length;
 }
 
@@ -232,16 +245,28 @@ size_t[2][] unittestExtents(const(char)[] source)
 {
 	size_t[2][] extents;
 	TOK previous;
+
 	foreach (token; tokensFrom(source, 0))
 	{
 		const isCondition = previous == TOK.leftParenthesis;
 		previous = token.value;
-		if (token.value != TOK.unittest_ || isCondition)
+
+		if (token.value != TOK.unittest_ || isCondition) {
 			continue;
+		}
+
 		const opening = findToken(source, token.end, TOK.leftCurly).start;
 		extents ~= [token.start, balancedEnd(source, opening, opening)];
 	}
+
 	return extents;
+}
+
+/// The first token of kind `value` at or after `offset`, or a token of kind
+/// `TOK.endOfFile` when there is none.
+SourceToken findToken(const(char)[] source, size_t offset, TOK value)
+{
+	return firstToken(source, offset, (SourceToken token) => token.value == value);
 }
 
 /// Whether `offset` lies inside one of `extents`.
@@ -262,20 +287,25 @@ struct SourcePositions
 SourcePositions positionsOf(const(char)[] source, size_t[2] offsets)
 {
 	SourcePositions positions;
+
 	foreach (i, offset; offsets)
 	{
 		positions.lines[i] = lineBreaksBefore(source, offset) + 1;
 		positions.columns[i] = offset - lineStartOf(source, offset) + 1;
 	}
+
 	return positions;
 }
 
 /// Offset where the line containing `offset` starts. A line ends with `\n`, `\r`, `\r\n`, U+2028 or U+2029.
 size_t lineStartOf(const(char)[] source, size_t offset)
 {
-	foreach_reverse (i; 0 .. offset)
-		if (endsLineBreak(source, i))
+	foreach_reverse (i; 0 .. offset) {
+		if (endsLineBreak(source, i)) {
 			return i + 1;
+	}
+		}
+
 	return 0;
 }
 
@@ -296,12 +326,13 @@ const(char)[] indentUnit(const(char)[] source, const(char)[] ownerIndent)
 	import std.algorithm : filter, map, minElement;
 	import std.string : lineSplitter, stripLeft;
 
-	if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
+	if (ownerIndent.length > 0 && ownerIndent[0] == '\t') {
 		return "\t";
+	}
 
 	auto spaceIndents = source.lineSplitter
 		.filter!(line => line.length > 0 && line[0] == ' ' && line.stripLeft.length > 0)
-		.map!(line => line.length - line.stripLeft.length);
+		.map!(line => cast(ptrdiff_t) line.length - line.stripLeft.length);
 	return spaceIndents.empty ? "\t" : "          "[0 .. spaceIndents.minElement];
 }
 
@@ -317,17 +348,26 @@ string lineEndingOf(const(char)[] source)
 size_t statementEnd(const(char)[] source, size_t offset)
 {
 	size_t depth;
+
 	foreach (token; tokensFrom(source, offset))
 	{
-		if (depth == 0 && token.value == TOK.semicolon)
+		if (depth == 0 && token.value == TOK.semicolon) {
 			return token.end;
-		if (isOpening(token.value))
+		}
+
+		if (isOpening(token.value)) {
 			depth++;
-		if (isClosing(token.value) && depth == 0)
+		}
+
+		if (isClosing(token.value) && depth == 0) {
 			return token.start;
-		if (isClosing(token.value))
+		}
+
+		if (isClosing(token.value)) {
 			depth--;
+		}
 	}
+
 	return source.length;
 }
 
@@ -367,35 +407,56 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 		override void visit(Expression e)
 		{
 			// literals dmd adds itself, such as the 1 of `i++`, have no location
-			if (!e.loc.isValid)
+			if (!e.loc.isValid) {
 				return;
+			}
 
 			const offset = e.loc.fileOffset;
-			if (offset < first)
+
+			if (offset < first) {
 				first = offset;
+			}
+
 			const lastOffset = lastTokenStart(e, offset);
-			if (lastOffset > last)
+
+			if (lastOffset > last) {
 				last = lastOffset;
+			}
 		}
 
 		/// Where the last token of `e` itself starts, when it is not at `e.loc`.
 		extern (D) size_t lastTokenStart(Expression e, size_t offset)
 		{
 			// the identifier of `a.b` has no location of its own
-			if (auto dotId = e.isDotIdExp())
+			if (auto dotId = e.isDotIdExp()) {
 				return tokenAfter(source, findToken(source, extentOf(source, dotId.e1)[1], TOK.dot).start).start;
+			}
+
 			// the operator of `i++` follows its operand
-			if (auto post = e.isPostExp())
+			if (auto post = e.isPostExp()) {
 				return tokenAt(source, extentOf(source, post.e1)[1]).start;
+			}
+
 			return offset;
 		}
 	}
 
 	scope bounds = new LocationBounds(source);
 	walkPostorder(expression, bounds);
-	if (bounds.first == size_t.max)
+
+	if (bounds.first == size_t.max) {
 		return [0, 0];
+	}
+
 	return [bounds.first, balancedEnd(source, bounds.first, bounds.last)];
+}
+
+/// The token following the one starting at `offset`.
+SourceToken tokenAfter(const(char)[] source, size_t offset)
+{
+	auto tokens = tokensFrom(source, offset);
+	tokens.popFront();
+	return tokens.front;
 }
 
 unittest
@@ -431,16 +492,22 @@ unittest
 
 	enum source = "void f(bool a) { if (a) {} if (a) {} }";
 	const before = nextLocationIndex();
-	foreach (offset; 0 .. 50)
+
+	foreach (offset; 0 .. 50) {
 		tokenAt(source, offset % source.length);
+	}
+
 	assert(nextLocationIndex() - before <= 2 * (source.length + 1) + 1);
 }
 
 unittest
 {
 	enum source = "int\nvalue;";
-	foreach (i; 0 .. 1000)
+
+	foreach (i; 0 .. 1000) {
 		tokenAfter(source, 0);
+	}
+
 	assert(lexerFor(source, false).baseLoc.lines.length <= 2);
 }
 

@@ -82,13 +82,15 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
-		if (!shouldNotPushScope)
+		if (!shouldNotPushScope) {
 			pushScope();
+		}
 
 		super.visit(compoundStatement);
 
-		if (!shouldNotPushScope)
+		if (!shouldNotPushScope) {
 			popScope();
+		}
 	}
 
 	override void visit(AST.VarDeclaration varDeclaration)
@@ -137,8 +139,9 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IdentifierExp identifierExp)
 	{
-		if (identifierExp.ident)
+		if (identifierExp.ident) {
 			markAsUsed(cast(string) identifierExp.ident.toString());
+		}
 
 		super.visit(identifierExp);
 	}
@@ -158,8 +161,9 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StringExp stringExp)
 	{
-		if (!inMixin)
+		if (!inMixin) {
 			return;
+		}
 
 		import std.algorithm.iteration : joiner;
 
@@ -176,14 +180,16 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 		auto oldShouldIgnoreDecls = shouldIgnoreDecls;
 
-		if (cast(string) traitsExp.ident.toString() == "compiles")
+		if (cast(string) traitsExp.ident.toString() == "compiles") {
 			shouldIgnoreDecls = true;
+		}
 
 		super.visit(traitsExp);
 		shouldIgnoreDecls = oldShouldIgnoreDecls;
 
-		if (traitsExp.args is null)
+		if (traitsExp.args is null) {
 			return;
+		}
 
 		(*traitsExp.args).opSlice().map!(arg => isType(arg))
 			.filter!(type => type !is null)
@@ -203,15 +209,16 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.TemplateInstance templateInstance)
 	{
 		import dmd.dtemplate : isExpression, isType;
-		import dmd.mtype : Type;
 
 		super.visit(templateInstance);
 
-		if (templateInstance.name)
+		if (templateInstance.name) {
 			markAsUsed(cast(string) templateInstance.name.toString());
+		}
 
-		if (templateInstance.tiargs is null)
+		if (templateInstance.tiargs is null) {
 			return;
+		}
 
 		auto argSlice = (*templateInstance.tiargs).opSlice();
 

@@ -60,22 +60,25 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		foreach (member; *templateDecl.members)
+		foreach (member; *templateDecl.members) {
 			member.accept(this);
+		}
 	}
 
 	override void visit(AST.FuncDeclaration funDecl)
 	{
-		if (funDecl.fbody is null)
+		if (funDecl.fbody is null) {
 			return;
+		}
 
 		analyzeFunctionBody(funDecl.fbody, funDecl.loc);
 	}
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (skipTests) {
 			return;
+		}
 
 		analyzeFunctionBody(unitTestDecl.fbody, unitTestDecl.loc);
 	}
@@ -98,14 +101,17 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void testComplexity(size_t[2] range)
 	{
 		auto complexity = complexityStack[$ - 1];
-		if (complexity > maxCyclomaticComplexity)
+
+		if (complexity > maxCyclomaticComplexity) {
 			addErrorMessage(range, KEY, format!MESSAGE(complexity));
+		}
 	}
 
 	override void visit(AST.FuncExp funcExp)
 	{
-		if (funcExp.fd is null)
+		if (funcExp.fd is null) {
 			return;
+		}
 
 		complexityStack[$ - 1]++;
 		funcExp.fd.accept(this);
@@ -143,8 +149,9 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.BreakStatement breakStatement)
 	{
-		if (inLoop[$ - 1])
+		if (inLoop[$ - 1]) {
 			complexityStack[$ - 1]++;
+		}
 	}
 
 	override void visit(AST.TryCatchStatement tryCatchStatement)

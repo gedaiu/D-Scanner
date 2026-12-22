@@ -3,12 +3,10 @@ module dscanner.analysis.autofix;
 import std.algorithm : filter, findSplit;
 import std.conv : to;
 import std.file : exists, remove;
-import std.functional : toDelegate;
 import std.stdio;
 
-import dscanner.analysis.base : AutoFix, AutoFixFormatting, BaseAnalyzerDmd, Message;
+import dscanner.analysis.base : AutoFix, Message;
 import dscanner.analysis.config : StaticAnalysisConfig;
-import dscanner.analysis.run : analyze, doNothing;
 import dscanner.analysis.rundmd;
 import dscanner.utils : getModuleName, readFile, readStdin;
 
@@ -33,8 +31,10 @@ void listAutofixes(
 
 	RequestedLocation req;
 	bool isBytes = resolveMessage[0] == 'b';
-	if (isBytes)
+
+	if (isBytes) {
 		req.bytes = resolveMessage[1 .. $].to!ulong;
+	}
 	else
 	{
 		auto parts = resolveMessage.findSplit(":");
@@ -51,6 +51,7 @@ void listAutofixes(
 	}
 
 	ubyte[] code;
+
 	if (usingStdin)
 	{
 		code = readStdin();
@@ -71,6 +72,7 @@ void listAutofixes(
 	with (stdout.lockingTextWriter)
 	{
 		put("[");
+
 		foreach (message; messages[].filter!matchesCursor)
 		{
 			foreach (i, autofix; message.autofixes)
@@ -79,6 +81,7 @@ void listAutofixes(
 				put("\t{\n");
 				put(format!"\t\t\"name\": %s,\n"(JSONValue(autofix.name)));
 				put("\t\t\"replacements\": [");
+
 				foreach (j, replacement; autofix.expectReplacements)
 				{
 					put(j == 0 ? "\n" : ",\n");
@@ -87,13 +90,16 @@ void listAutofixes(
 						replacement.range[1],
 						JSONValue(replacement.newText)));
 				}
+
 				put("\n");
 				put("\t\t]\n");
 				put("\t}");
 			}
 		}
+
 		put("\n]");
 	}
+
 	stdout.flush();
 
 	if (usingStdin)
@@ -112,15 +118,17 @@ ubyte[] applyReplacements(const(ubyte)[] code, AutoFix.CodeReplacement[] changes
 	changes.sort!((a, b) => a.range[0] != b.range[0] ? a.range[0] < b.range[0] : a.range[1] < b.range[1]);
 	improveAutoFixWhitespace(cast(const(char)[]) code, changes);
 	ubyte[] result = code.dup;
-	foreach_reverse (change; changes)
+
+	foreach_reverse (change; changes) {
 		result = result[0 .. change.range[0]] ~ cast(const(ubyte)[]) change.newText ~ result[change.range[1] .. $];
+	}
+
 	return result;
 }
 
 void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[] replacements)
 {
 	import std.algorithm : endsWith, startsWith;
-	import std.ascii : isWhite;
 	import std.string : strip;
 	import std.utf : stride, strideBack;
 
@@ -131,8 +139,10 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 
 	WS getWS(size_t i)
 	{
-		if (cast(ptrdiff_t) i < 0 || i >= code.length)
+		if (cast(ptrdiff_t) i < 0 || i >= code.length) {
 			return WS.newline;
+		}
+
 		switch (code[i])
 		{
 			case '\n':
@@ -157,19 +167,23 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 		void growRight()
 		{
 			// this is basically: replacement.range[1]++;
-			if (code[replacement.range[1] .. $].startsWith("\r\n"))
+			if (code[replacement.range[1] .. $].startsWith("\r\n")) {
 				replacement.range[1] += 2;
-			else if (replacement.range[1] < code.length)
+			}
+			else if (replacement.range[1] < code.length) {
 				replacement.range[1] += code.stride(replacement.range[1]);
+			}
 		}
 
 		void growLeft()
 		{
 			// this is basically: replacement.range[0]--;
-			if (code[0 .. replacement.range[0]].endsWith("\r\n"))
+			if (code[0 .. replacement.range[0]].endsWith("\r\n")) {
 				replacement.range[0] -= 2;
-			else if (replacement.range[0] > 0)
+			}
+			else if (replacement.range[0] > 0) {
 				replacement.range[0] -= code.strideBack(replacement.range[0]);
+			}
 		}
 
 		if (replacement.newText.strip.length)
@@ -178,25 +192,32 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 			{
 				// we insert with leading space, but there is a space/NL/SOF before
 				// remove to-be-inserted space
-				if (getWS(replacement.range[0] - 1))
+				if (getWS(replacement.range[0] - 1)) {
 					replacement.newText = replacement.newText[1 .. $];
+				}
 			}
+
 			if (replacement.newText.startsWith("]", ")"))
 			{
 				// when inserting `)`, consume regular space before
-				if (getWS(replacement.range[0] - 1) == WS.space)
+				if (getWS(replacement.range[0] - 1) == WS.space) {
 					growLeft();
+				}
 			}
+
 			if (replacement.newText.endsWith(" "))
 			{
 				// we insert with trailing space, but there is a space/NL/EOF after, chomp off
-				if (getWS(replacement.range[1]))
+				if (getWS(replacement.range[1])) {
 					replacement.newText = replacement.newText[0 .. $ - 1];
+				}
 			}
+
 			if (replacement.newText.endsWith("[", "("))
 			{
-				if (getWS(replacement.range[1]))
+				if (getWS(replacement.range[1])) {
 					growRight();
+				}
 			}
 		}
 		else if (!replacement.newText.length)
@@ -222,14 +243,17 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 						default:
 							break;
 					}
+
 					break;
 				case WS.space:
 				case WS.tab:
 				// for NL ~ space, SOF ~ space, space ~ space, tab ~ space,
 				// for NL ~ tab, SOF ~ tab, space ~ tab, tab ~ tab
 				// remove right space/tab
-					if (getWS(replacement.range[0] - 1))
+					if (getWS(replacement.range[0] - 1)) {
 						growRight();
+					}
+
 					break;
 				default:
 					break;
@@ -251,8 +275,11 @@ unittest
 	{
 		replacements.sort!"a.range[0] < b.range[0]";
 		improveAutoFixWhitespace(code, replacements);
-		foreach_reverse (r; replacements)
+
+		foreach_reverse (r; replacements) {
 			code = code[0 .. r.range[0]] ~ r.newText ~ code[r.range[1] .. $];
+		}
+
 		return code;
 	}
 

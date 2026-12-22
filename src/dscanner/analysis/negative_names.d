@@ -3,6 +3,32 @@ module dscanner.analysis.negative_names;
 import dscanner.analysis.base;
 import std.format : format;
 
+).array;
+}
+
+private bool isNegation(string word)
+{
+	return word == "not" || word == "no";
+}
+
+private bool isBooleanPrefix(string word)
+{
+	import std.algorithm.searching : canFind;
+
+	return ["is", "has", "can", "should", "was", "were", "will", "does", "did", "are", "may", "must"].canFind(word);
+}
+
+private bool isNegativeName(string name)
+{
+	const words = nameWords(name);
+
+	if (words.length == 0) {
+		return false;
+	}
+
+	return isNegation(words[0]) || words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]);
+}
+
 private string[] nameWords(string name)
 {
 	import std.algorithm.iteration : filter, map, splitter;
@@ -23,26 +49,6 @@ private string[] nameWords(string name)
 		words ~= segment[wordStart .. $];
 	}
 	return words.map!(word => word.toLower).array;
-}
-
-private bool isNegation(string word)
-{
-	return word == "not" || word == "no";
-}
-
-private bool isBooleanPrefix(string word)
-{
-	import std.algorithm.searching : canFind;
-
-	return ["is", "has", "can", "should", "was", "were", "will", "does", "did", "are", "may", "must"].canFind(word);
-}
-
-private bool isNegativeName(string name)
-{
-	const words = nameWords(name);
-	if (words.length == 0)
-		return false;
-	return isNegation(words[0]) || words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]);
 }
 
 /// Checks for declared names phrased negatively, such as `isNotReady`, which lead to double negatives.
@@ -80,6 +86,7 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 			const name = conditional.param.ident.toString();
 			reportIfNegative(name, identifierRange(conditional.param.loc.fileOffset, name));
 		}
+
 		super.visit(conditional);
 	}
 
@@ -99,8 +106,11 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-		if (func !is null && func.ident == templ.ident)
+
+		if (func !is null && func.ident == templ.ident) {
 			reportIfNegativeDeclaration(func);
+		}
+
 		super.visit(templ);
 	}
 
@@ -111,6 +121,7 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		reportIfNegative(func.ident.toString(), nameRange(func));
 		auto parameterList = func.type.isTypeFunction().parameterList;
 		auto parameters = parameterList.parameters is null ? null : (*parameterList.parameters)[];
+
 		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
 		{
 			const name = parameter.ident.toString();
@@ -122,8 +133,9 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : canFind;
 
-		if (isNegativeName(name.idup) && !allowedNames.canFind(name))
+		if (isNegativeName(name.idup) && !allowedNames.canFind(name)) {
 			addErrorMessage(range, KEY, format!MESSAGE(name));
+		}
 	}
 }
 

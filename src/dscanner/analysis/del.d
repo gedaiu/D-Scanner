@@ -34,10 +34,13 @@ extern(C++) class DeleteCheck(AST) : BaseAnalyzerDmd
 		import dscanner.analysis.source_range : tokensFrom;
 
 		auto previous = SourceToken(TOK.semicolon);
+
 		foreach (token; tokensFrom(source, 0))
 		{
-			if (startsStatement(previous.value) && source[token.start .. token.end] == "delete")
+			if (startsStatement(previous.value) && source[token.start .. token.end] == "delete") {
 				reportDelete(token);
+			}
+
 			previous = token;
 		}
 	}
@@ -48,14 +51,20 @@ extern(C++) class DeleteCheck(AST) : BaseAnalyzerDmd
 		import std.range : drop;
 
 		size_t depth, operandEnd = deleteToken.end;
+
 		foreach (token; tokensFrom(source, deleteToken.start).drop(1))
 		{
-			if (token.value == TOK.semicolon && depth == 0)
+			if (token.value == TOK.semicolon && depth == 0) {
 				break;
-			if (token.value == TOK.leftParenthesis || token.value == TOK.leftBracket)
+			}
+
+			if (token.value == TOK.leftParenthesis || token.value == TOK.leftBracket) {
 				depth++;
-			else if (token.value == TOK.rightParenthesis || token.value == TOK.rightBracket)
+			}
+			else if (token.value == TOK.rightParenthesis || token.value == TOK.rightBracket) {
 				depth--;
+			}
+
 			operandEnd = token.end;
 		}
 

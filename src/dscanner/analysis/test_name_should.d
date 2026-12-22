@@ -29,25 +29,31 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 
 		auto tokens = tokensFrom(source, 0, true).array;
 		SourceToken[] docComments;
+
 		foreach (index, token; tokens)
 		{
 			if (token.value == TOK.comment)
 			{
-				if (isDocComment(source[token.start .. token.end]))
+				if (isDocComment(source[token.start .. token.end])) {
 					docComments ~= token;
+				}
+
 				continue;
 			}
 
 			if (token.value == TOK.unittest_ && !follows(tokens, index, TOK.leftParenthesis))
 			{
-				foreach (comment; docComments)
+				foreach (comment; docComments) {
 					checkName(comment);
+				}
 			}
-			else if (isTestCallName(tokens, index))
+			else if (isTestCallName(tokens, index)) {
 				checkName(tokens[index + 2]);
+			}
 
-			if (endsDeclaration(token.value))
+			if (endsDeclaration(token.value)) {
 				docComments = null;
+			}
 		}
 	}
 
@@ -65,8 +71,10 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 	{
 		const text = source[name.start .. name.end];
 		auto rewrite = shouldRewrite(text);
-		if (rewrite.shouldStart < 0)
+
+		if (rewrite.shouldStart < 0) {
 			return;
+		}
 
 		const shouldStart = name.start + rewrite.shouldStart;
 		AutoFix[] fixes = rewrite.replacement is null ? null : [AutoFix.replacement(name.start + rewrite.range[0],
@@ -117,6 +125,7 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 	static bare = regex(`\b[Ss]hould\b`);
 
 	auto found = matchFirst(text, phrase);
+
 	if (found.empty)
 	{
 		auto alone = matchFirst(text, bare);
@@ -129,14 +138,19 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 	const adverb = found[4].length ? found[4] ~ " " : "";
 	const verb = found[5].toLower;
 	const isAbility = verb == "be" && found[6].length > 0;
-	if (["the", "a", "an", "this", "that", "these", "those", "its"].canFind(verb))
+
+	if (["the", "a", "an", "this", "that", "these", "those", "its"].canFind(verb)) {
 		return ShouldRewrite(shouldStart);
+	}
 
 	string outcome;
-	if (isAbility)
+
+	if (isAbility) {
 		outcome = isNegated ? "cannot" : "can";
-	else if (verb == "be")
+	}
+	else if (verb == "be") {
 		outcome = (isNegated ? "is not " : "is ") ~ adverb.idup;
+	}
 	else
 		outcome = isNegated ? ("does not " ~ adverb ~ verb).idup : adverb.idup ~ thirdPerson(verb);
 
@@ -164,10 +178,15 @@ private string thirdPerson(const(char)[] verb)
 	import std.string : indexOf;
 
 	const isConsonantY = verb.length > 1 && verb.endsWith("y") && "aeiou".indexOf(verb[$ - 2]) < 0;
-	if (isConsonantY)
+
+	if (isConsonantY) {
 		return (verb[0 .. $ - 1] ~ "ies").idup;
-	if (verb.endsWith("s", "x", "z", "ch", "sh", "o"))
+	}
+
+	if (verb.endsWith("s", "x", "z", "ch", "sh", "o")) {
 		return (verb ~ "es").idup;
+	}
+
 	return (verb ~ "s").idup;
 }
 

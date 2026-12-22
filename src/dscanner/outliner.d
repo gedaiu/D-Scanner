@@ -45,6 +45,7 @@ class Outliner : ASTVisitor
 	override void visit(const AnonymousEnumMember enumMem)
 	{
 		printIndentation();
+
 		if (enumMem.type !is null)
 		{
 			auto app = appender!(char[])();
@@ -54,6 +55,7 @@ class Outliner : ASTVisitor
 		}
 		else
 			output.writeln("enum ", enumMem.name.text, " : ", enumMem.name.line);
+
 		finish();
 	}
 
@@ -67,14 +69,22 @@ class Outliner : ASTVisitor
 	override void visit(const FunctionDeclaration functionDec)
 	{
 		printIndentation();
-		if (functionDec.hasAuto)
+
+		if (functionDec.hasAuto) {
 			output.write("auto ");
-		if (functionDec.hasRef)
+		}
+
+		if (functionDec.hasRef) {
 			output.write("ref ");
+		}
+
 		auto app = appender!(char[])();
 		auto f = new Formatter!(typeof(app))(app);
-		if (functionDec.returnType !is null)
+
+		if (functionDec.returnType !is null) {
 			f.format(functionDec.returnType);
+		}
+
 		app.put(" ");
 		app.put(functionDec.name.text);
 		f.format(functionDec.parameters);
@@ -117,11 +127,17 @@ class Outliner : ASTVisitor
 
 	//dfmt off
 	override void visit(const StaticConstructor s) {}
+
 	override void visit(const StaticDestructor s) {}
+
 	override void visit(const SharedStaticConstructor s) {}
+
 	override void visit(const SharedStaticDestructor s) {}
+
 	override void visit(const Constructor c) {}
+
 	override void visit(const Unittest u) {}
+
 	// dfmt on
 
 	override void visit(const UnionDeclaration unionDeclaration)
@@ -140,13 +156,16 @@ class Outliner : ASTVisitor
 		{
 			printIndentation();
 			auto app = appender!(char[])();
+
 			if (variableDeclaration.type !is null)
 			{
 				auto f = new Formatter!(typeof(app))(app);
 				f.format(variableDeclaration.type);
 			}
+
 			output.writeln(app.data, " ", d.name.text, " : ", d.name.line);
 		}
+
 		finish();
 	}
 
@@ -154,14 +173,16 @@ private:
 
 	void finish()
 	{
-		if (indentLevel == 0)
+		if (indentLevel == 0) {
 			output.writeln();
+		}
 	}
 
 	void printIndentation()
 	{
-		foreach (i; 0 .. indentLevel)
+		foreach (i; 0 .. indentLevel) {
 			output.write("    ");
+		}
 	}
 
 	void indent()

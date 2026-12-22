@@ -26,8 +26,10 @@ string withDigitGroups(string digits) pure @safe
 
 private string groupedFromRight(string digits, size_t groupSize) pure @safe
 {
-	if (digits.length <= groupSize)
+	if (digits.length <= groupSize) {
 		return digits;
+	}
+
 	return groupedFromRight(digits[0 .. $ - groupSize], groupSize) ~ "_" ~ digits[$ - groupSize .. $];
 }
 
@@ -59,8 +61,10 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 		bytes = bytes[intExpr.loc.fileOffset .. $];
 
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
 		auto tokenValue = lexer.nextToken();
@@ -77,17 +81,22 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 			tokenValue = lexer.nextToken();
 		}
 
-		if (!isInt)
+		if (!isInt) {
 			return;
+		}
 
 		auto tokenText = to!string(lexer.token.ptr);
 
-		if (matchFirst(tokenText, badDecimalRegex).empty && matchFirst(tokenText, badBinaryRegex).empty)
+		if (matchFirst(tokenText, badDecimalRegex).empty && matchFirst(tokenText, badBinaryRegex).empty) {
 			return;
+		}
 
 		const literalStart = intExpr.loc.fileOffset + (lexer.token.ptr - cast(const(char)*) bytes.ptr);
-		if (literalStart in reportedLiteralStarts)
+
+		if (literalStart in reportedLiteralStarts) {
 			return;
+		}
+
 		reportedLiteralStarts[literalStart] = true;
 		const digits = leadingDigits(tokenText);
 		const isFixable = digits.length < tokenText.length ? tokenText[digits.length] != '_' : true;

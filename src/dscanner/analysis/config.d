@@ -6,6 +6,7 @@
 module dscanner.analysis.config;
 
 import inifiled;
+import std.exception : enforce;
 
 /// Returns: A default configuration.
 StaticAnalysisConfig defaultStaticAnalysisConfig()
@@ -30,8 +31,10 @@ struct YamlOption
 {
 	/// The dscanner.yaml name of the check that reads the setting
 	string check;
+
 	/// The name of the setting inside that check's block
 	string name;
+
 	/// Whether the comma-separated value is written as a YAML list
 	bool isList;
 }
@@ -55,8 +58,9 @@ void enabled2SkipTests(ref StaticAnalysisConfig config)
 		static if (is(typeof(__traits(getMember, StaticAnalysisConfig, mem))))
 			static if (is(typeof(__traits(getMember, config, mem)) == string))
 		{
-			if (__traits(getMember, config, mem) == Check.enabled)
+			if (__traits(getMember, config, mem) == Check.enabled) {
 				__traits(getMember, config, mem) = Check.skipTests;
+			}
 		}
 	}
 }
@@ -68,12 +72,14 @@ enum RAW_LOOP_FUNCTIONS = "map,filter,each,reduce,fold,any,all,count,countUntil,
 StaticAnalysisConfig disabledConfig()
 {
 	StaticAnalysisConfig config;
+
 	foreach (mem; __traits(allMembers, StaticAnalysisConfig))
 	{
 		static if (is(typeof(__traits(getMember, StaticAnalysisConfig, mem))))
 		static if (is(typeof(__traits(getMember, config, mem)) == string))
 			__traits(getMember, config, mem) = Check.disabled;
 	}
+
 	return config;
 }
 
@@ -538,8 +544,8 @@ struct StaticAnalysisConfig
 		import std.conv : to;
 		import std.range : repeat;
 
-		if (indentation_width < 0)
-			throw new Exception("invalid negative indentation_width");
+		enforce(!(indentation_width < 0), "invalid negative indentation_width"););
+		}
 
 		AutoFixFormatting ret;
 		ret.braceStyle = brace_style.to!(AutoFixFormatting.BraceStyle);
@@ -552,10 +558,13 @@ struct StaticAnalysisConfig
 			break;
 		case "space":
 			static immutable string someSpaces = "                ";
-			if (indentation_width < someSpaces.length)
+
+			if (indentation_width < someSpaces.length) {
 				ret.indentation = someSpaces[0 .. indentation_width];
+			}
 			else
 				ret.indentation = ' '.repeat(indentation_width).array;
+
 			break;
 		default:
 			throw new Exception("invalid indentation_style: '" ~ indentation_style ~ "' (expected tab or space)");
@@ -587,9 +596,11 @@ private template ModuleFiltersMixin(A)
 {
 	const string ModuleFiltersMixin = () {
 		string s;
-		foreach (mem; __traits(allMembers, StaticAnalysisConfig))
+
+		foreach (mem; __traits(allMembers, StaticAnalysisConfig)) {
 			static if (is(typeof(__traits(getMember, StaticAnalysisConfig, mem)) == string))
 				s ~= `@INI("Exclude/Import modules") string[] ` ~ mem ~ ";\n";
+		}
 
 		return s;
 	}();

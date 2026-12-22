@@ -40,20 +40,28 @@ html  { background-color: %s; color: %s; }
 	{
 		auto t = tokens.front;
 		tokens.popFront();
-		if (isBasicType(t.type))
+
+		if (isBasicType(t.type)) {
 			writeSpan("type", str(t.type));
-		else if (isKeyword(t.type))
+		}
+		else if (isKeyword(t.type)) {
 			writeSpan("kwrd", str(t.type));
-		else if (t.type == tok!"comment")
+		}
+		else if (t.type == tok!"comment") {
 			writeSpan("com", t.text);
-		else if (isStringLiteral(t.type) || t.type == tok!"characterLiteral")
+		}
+		else if (isStringLiteral(t.type) || t.type == tok!"characterLiteral") {
 			writeSpan("str", t.text);
-		else if (isNumberLiteral(t.type))
+		}
+		else if (isNumberLiteral(t.type)) {
 			writeSpan("num", t.text);
-		else if (isOperator(t.type))
+		}
+		else if (isOperator(t.type)) {
 			writeSpan("op", str(t.type));
-		else if (t.type == tok!"specialTokenSequence" || t.type == tok!"scriptLine")
+		}
+		else if (t.type == tok!"specialTokenSequence" || t.type == tok!"scriptLine") {
 			writeSpan("cons", t.text.replace("<", "&lt;"));
+		}
 		else
 		{
 			version (Windows)
@@ -68,6 +76,7 @@ html  { background-color: %s; color: %s; }
 		}
 
 	}
+
 	stdout.writeln("</pre>\n</body></html>");
 }
 
@@ -108,9 +117,11 @@ immutable(Theme)* getTheme(string themeName)
 	];
 
 	immutable(Theme)* theme = themeName in themes;
+
 	// Default theme
-	if (theme is null)
+	if (theme is null) {
 		theme = &themes["solarized"];
+	}
 
 	return theme;
 }

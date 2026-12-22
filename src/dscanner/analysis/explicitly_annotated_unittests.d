@@ -25,11 +25,13 @@ extern (C++) class ExplicitlyAnnotatedUnittestCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (skipTests)
+		if (skipTests) {
 			return;
+		}
 
 		const keyword = findToken(source, d.loc.fileOffset, TOK.unittest_);
-		if (!(d.storage_class & STC.safe || d.storage_class & STC.system))
+
+		if (!(d.storage_class & STC.safe || d.storage_class & STC.system)) {
 			addErrorMessage(
 				[keyword.start, keyword.end], KEY, MESSAGE,
 				[
@@ -37,6 +39,7 @@ extern (C++) class ExplicitlyAnnotatedUnittestCheck(AST) : BaseAnalyzerDmd
 					AutoFix.insertionAt(d.loc.fileOffset, "@system ")
 				]
 			);
+		}
 
 		super.visit(d);
 	}
@@ -51,7 +54,6 @@ unittest
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, assertAutoFix;
 	import std.stdio : stderr;
-	import std.format : format;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.explicitly_annotated_unittests = Check.enabled;

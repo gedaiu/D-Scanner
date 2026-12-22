@@ -5,8 +5,6 @@
 
 module dscanner.analysis.run;
 
-import core.memory : GC;
-
 import dparse.ast;
 import dparse.lexer;
 import dparse.parser;
@@ -20,9 +18,8 @@ import std.functional : toDelegate;
 import std.path : dirName;
 import std.range;
 import std.stdio;
-import std.typecons : scoped;
 
-import dscanner.analysis.autofix : applyReplacements, improveAutoFixWhitespace;
+import dscanner.analysis.autofix : applyReplacements;
 import dscanner.analysis.config;
 import dscanner.analysis.base;
 import dscanner.analysis.rundmd;
@@ -78,12 +75,10 @@ import dscanner.analysis.body_on_disabled_funcs;
 import dscanner.analysis.duplicate_code : CloneCollector;
 import dscanner.reports : DScannerJsonReporter, SonarQubeGenericIssueDataReporter;
 import dscanner.utils;
-
-import dmd.astbase : ASTBase;
 import dmd.astcodegen;
 import dmd.frontend;
 import dmd.globals : global;
-import dmd.parse : Parser;
+import std.exception : enforce;
 
 bool first = true;
 
@@ -101,12 +96,15 @@ immutable string defaultErrorFormat = "{filepath}({line}:{column})[{type}]: {mes
 string[string] errorFormatMap()
 {
 	static string[string] ret;
-	if (ret is null)
+
+	if (ret is null) {
 		ret = [
 			"github": "::{type2} file={filepath},line={line},endLine={endLine},col={column},endColumn={endColumn},title={Type2} ({name})::{message}",
 			"pretty": "\x1B[1m{filepath}({line}:{column}): {Type2}: \x1B[0m{message} \x1B[2m({name})\x1B[0m{context}{supplemental}",
 			"digitalmars": "{filepath}({line},{column}): {Type2}: {message}",
 		];
+	}
+
 	return ret;
 }
 
@@ -131,29 +129,44 @@ private string formatContext(Message.Diagnostic diagnostic, scope const(char)[] 
 
 	if (diagnostic.startIndex >= diagnostic.endIndex || diagnostic.endIndex > code.length
 		|| diagnostic.startColumn >= diagnostic.endColumn || diagnostic.endColumn == 0
-		|| diagnostic.startColumn == 0)
-		return null;
+		|| diagnostic.startColumn == 0) {
+			return null;
+		}
 
 	auto lineStart = code.lastIndexOf('\n', diagnostic.startIndex) + 1;
 	auto lineEnd = code.indexOf('\n', diagnostic.endIndex);
-	if (lineEnd == -1)
+
+	if (lineEnd == -1) {
 		lineEnd = code.length;
+	}
 
 	auto ret = appender!string;
 	ret.reserve((lineEnd - lineStart) + diagnostic.endColumn + (color ? 30 : 10));
 	ret ~= '\n';
-	if (color)
-		ret ~= "\x1B[m"; // reset
+
+	if (color) {
+		ret ~= "\x1B[m";
+	} // reset
+
 	ret ~= code[lineStart .. lineEnd].replace('\t', ' ');
 	ret ~= '\n';
-	if (color)
-		ret ~= "\x1B[0;33m"; // reset, yellow
-	foreach (_; 0 .. diagnostic.startColumn - 1)
+
+	if (color) {
+		ret ~= "\x1B[0;33m";
+	} // reset, yellow
+
+	foreach (_; 0 .. diagnostic.startColumn - 1) {
 		ret ~= ' ';
-	foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn)
+	}
+
+	foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn) {
 		ret ~= '^';
-	if (color)
-		ret ~= "\x1B[m"; // reset
+	}
+
+	if (color) {
+		ret ~= "\x1B[m";
+	} // reset
+
 	return ret.data;
 }
 
@@ -165,22 +178,39 @@ void enableColoredOutput()
 		SetConsoleMode, STD_OUTPUT_HANDLE;
 
 	static bool enabledColor = false;
-	if (enabledColor)
+
+	if (enabledColor) {
 		return;
+	}
+
 	enabledColor = true;
 
 	// Set output mode to handle virtual terminal sequences
 	HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-	if (hOut == INVALID_HANDLE_VALUE)
+
+	if (hOut == INVALID_HANDLE_VALUE) {
 		return;
+	}
 
 	DWORD dwMode;
-	if (!GetConsoleMode(hOut, &dwMode))
+
+	if (!GetConsoleMode(hOut, &dwMode)) {
 		return;
+	}
 
 	dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-	if (!SetConsoleMode(hOut, dwMode))
+
+	if (!SetConsoleMode(hOut, dwMode)) {
 		return;
+	}
+}
+
+ s);
+}
+
+void messageFunction(Message message, bool isError)
+{
+	messageFunctionFormat(defaultErrorFormat, message, isError);
 }
 
 void messageFunctionFormat(string format, Message message, bool isError, scope const(ubyte)[] code = null)
@@ -227,11 +257,6 @@ void messageFunctionFormat(string format, Message message, bool isError, scope c
 	writefln("%s", s);
 }
 
-void messageFunction(Message message, bool isError)
-{
-	messageFunctionFormat(defaultErrorFormat, message, isError);
-}
-
 void messageFunctionJSON(string fileName, size_t line, size_t column, string message, bool)
 {
 	writeJSON(Message(Message.Diagnostic.from(fileName, [0, 0], line, [column, column], message), "dscanner.syntax"));
@@ -239,14 +264,19 @@ void messageFunctionJSON(string fileName, size_t line, size_t column, string mes
 
 void writeJSON(Message message)
 {
-	if (!first)
+	if (!first) {
 		writeln(",");
+	}
 	else
 		first = false;
+
 	writeln("    {");
 	writeln(`      "key": "`, message.key, `",`);
-	if (message.checkName !is null)
+
+	if (message.checkName !is null) {
 		writeln(`      "name": "`, message.checkName, `",`);
+	}
+
 	writeln(`      "fileName": "`, message.fileName.replace("\\", "\\\\").replace(`"`, `\"`), `",`);
 	writeln(`      "line": `, message.startLine, `,`);
 	writeln(`      "column": `, message.startColumn, `,`);
@@ -255,30 +285,43 @@ void writeJSON(Message message)
 	writeln(`      "endColumn": `, message.endColumn, `,`);
 	writeln(`      "endIndex": `, message.endIndex, `,`);
 	writeln(`      "message": "`, message.message.replace("\\", "\\\\").replace(`"`, `\"`), `",`);
+
 	if (message.supplemental.length)
 	{
 		writeln(`      "supplemental": [`);
+
 		foreach (i, suppl; message.supplemental)
 		{
-			if (i != 0)
+			if (i != 0) {
 				writeln(",");
+			}
+
 			writeln(`        {`);
-			if (message.fileName != suppl.fileName)
+
+			if (message.fileName != suppl.fileName) {
 				writeln(`          "fileName": `, suppl.fileName, `,`);
-			if (suppl.message.length)
+			}
+
+			if (suppl.message.length) {
 				writeln(`          "message": `, suppl.message, `,`);
+			}
+
 			writeln(`          "line": `, suppl.startLine, `,`);
 			writeln(`          "column": `, suppl.startColumn, `,`);
 			writeln(`          "endLine": `, suppl.endLine, `,`);
 			writeln(`          "endColumn": `, suppl.endColumn);
 			write(`        }`);
 		}
-		if (message.supplemental.length)
+
+		if (message.supplemental.length) {
 			writeln();
+		}
+
 		writeln(`      ]`);
 	}
 	else
 		writeln(`      "supplemental": []`);
+
 	write("    }");
 }
 
@@ -327,8 +370,9 @@ private enum stdinFileName = "stdin.d";
 /// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
 private ubyte[] readSourceOrSkip(ref string fileName)
 {
-	if (fileName != "stdin")
+	if (fileName != "stdin") {
 		return readFileOrSkip(fileName);
+	}
 
 	auto code = readStdin();
 	fileName = stdinFileName;
@@ -342,8 +386,9 @@ private void removeStdinFile(const string[] fileNames)
 {
 	import std.file : exists, remove;
 
-	if (fileNames.canFind("stdin") && exists(stdinFileName))
+	if (fileNames.canFind("stdin") && exists(stdinFileName)) {
 		remove(stdinFileName);
+	}
 }
 
 void generateReport(string[] fileNames, const StaticAnalysisConfig config, string reportFile = "")
@@ -356,22 +401,29 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 
 	scope (exit)
 		removeStdinFile(fileNames);
+
 	foreach (fileName; fileNames)
 	{
 		auto code = readSourceOrSkip(fileName);
+
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0)
+		if (code.length == 0) {
 			continue;
+		}
+
 		lineOfCodeCount += countLinesOfCode(fileName, code);
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 		dmdModule.accept(statsCollector);
 		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
-	foreach (messageSet; cloneCollector.messageSets)
+
+	foreach (messageSet; cloneCollector.messageSets) {
 		reporter.addMessageSet(messageSet);
+	}
 
 	string reportFileContent = reporter.getContent(statsCollector, lineOfCodeCount);
+
 	if (reportFile == "")
 	{
 		writeln(reportFileContent);
@@ -391,20 +443,27 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 
 	scope (exit)
 		removeStdinFile(fileNames);
+
 	foreach (fileName; fileNames)
 	{
 		auto code = readSourceOrSkip(fileName);
+
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0)
+		if (code.length == 0) {
 			continue;
+		}
+
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
-	foreach (messageSet; cloneCollector.messageSets)
+
+	foreach (messageSet; cloneCollector.messageSets) {
 		reporter.addMessageSet(messageSet);
+	}
 
 	string reportFileContent = reporter.getContent();
+
 	if (reportFile == "")
 	{
 		writeln(reportFileContent);
@@ -427,31 +486,44 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 	auto cloneCollector = new CloneCollector;
 	scope (exit)
 		removeStdinFile(fileNames);
+
 	foreach (fileName; fileNames)
 	{
 		auto code = readSourceOrSkip(fileName);
+
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0)
+		if (code.length == 0) {
 			continue;
+		}
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
-		if (global.errors > 0 || global.warnings > 0)
+
+		if (global.errors > 0 || global.warnings > 0) {
 			hasErrors = true;
+		}
+
 		MessageSet results = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
 
-		if (results is null)
+		if (results is null) {
 			continue;
+		}
 
 		hasErrors = hasErrors || !results.empty;
-		foreach (result; results[])
+
+		foreach (result; results[]) {
 			messageFunctionFormat(errorFormat, result, false, code);
+		}
 	}
+
 	foreach (results; cloneCollector.messageSets)
 	{
 		hasErrors = true;
-		foreach (result; results[])
+
+		foreach (result; results[]) {
 			messageFunctionFormat(errorFormat, result, false, readFile(result.fileName));
+		}
 	}
+
 	return hasErrors;
 }
 
@@ -467,23 +539,32 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 	bool hasErrors;
 	scope (exit)
 		removeStdinFile(fileNames);
+
 	foreach (fileName; fileNames)
 	{
 		auto code = readSourceOrSkip(fileName);
+
 		// Skip files that could not be read and continue with the rest
-		if (code.length == 0)
+		if (code.length == 0) {
 			continue;
+		}
+
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
-		if (global.errors > 0)
+
+		if (global.errors > 0) {
 			hasErrors = true;
+		}
 
 		MessageSet results = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
-		if (results is null)
+
+		if (results is null) {
 			continue;
+		}
 
 		AutoFix.CodeReplacement[] changes;
 		size_t index;
 		auto numAutofixes = results[].filter!(a => a.autofixes.length > (autoApplySingle ? 1 : 0)).count;
+
 		foreach (result; results[])
 		{
 			if (autoApplySingle && result.autofixes.length == 1)
@@ -499,6 +580,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 				UserSelect selector;
 				selector.addSpecial(-1, "Skip", "0", "n", "s");
 				auto item = selector.show(result.autofixes.map!"a.name");
+
 				switch (item)
 				{
 				case -1:
@@ -509,6 +591,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 				}
 			}
 		}
+
 		if (changes.length)
 		{
 			code = applyReplacements(code, changes);
@@ -516,6 +599,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 			writeFileSafe(fileName, code);
 		}
 	}
+
 	return hasErrors;
 }
 
@@ -543,11 +627,15 @@ private struct UserSelect
 	{
 		// TODO: implement interactive preview
 		// TODO: implement apply/skip all occurrences (per file or globally)
-		foreach (special; specialActions)
+		foreach (special; specialActions) {
 			writefln("%s) %s", special.shorthands[0], special.title);
+		}
+
 		size_t i;
-		foreach (autofix; regularItems)
+
+		foreach (autofix; regularItems) {
 			writefln("%d) %s", ++i, autofix);
+		}
 
 		while (true)
 		{
@@ -556,19 +644,24 @@ private struct UserSelect
 				write(" > ");
 				stdout.flush();
 				string input = readln().strip;
+
 				if (!input.length)
 				{
 					writeln();
 					return -1;
 				}
 
-				foreach (special; specialActions)
-					if (special.shorthands.canFind(input))
+				foreach (special; specialActions) {
+					if (special.shorthands.canFind(input)) {
 						return special.id;
+				}
+					}
 
 				int item = input.to!int - 1;
-				if (item < 0 || item >= regularItems.length)
-					throw new Exception("Selected option number out of range.");
+
+				enforce(!(item < 0 || item >= regularItems.length), "Selected option number out of range."););
+				}
+
 				return item;
 			}
 			catch (Exception e)
@@ -590,8 +683,10 @@ const(Module) parseModule(string fileName, ubyte[] code, RollbackAllocator* p,
 	config.fileName = fileName;
 	config.stringBehavior = StringBehavior.source;
 	tokens = getTokensForParser(code, config, &cache);
-	if (linesOfCode !is null)
+
+	if (linesOfCode !is null) {
 		(*linesOfCode) += count!(a => isLineOfCode(a.type))(tokens);
+	}
 
 	return dparse.parser.parseModule(tokens, fileName, p, dlgMessage, errorCount, warningCount);
 }
@@ -768,15 +863,19 @@ version (unittest) version (Posix)
 		import std.json : JSONValue, parseJSON;
 
 		string[] locations;
+
 		foreach (issue; parseJSON(reportContent)["issues"].array)
 		{
 			JSONValue stripped = issue;
 			stripped.object.remove("fileName");
 			stripped.object.remove("primaryLocation");
 			locations ~= stripped.toString();
-			if (auto location = "primaryLocation" in issue.object)
+
+			if (auto location = "primaryLocation" in issue.object) {
 				locations ~= (*location)["textRange"].toString();
+			}
 		}
+
 		return locations;
 	}
 
@@ -791,16 +890,19 @@ version (unittest) version (Posix)
 		auto reportFile = buildPath(dir, "report.json");
 		void run()
 		{
-			if (sonar)
+			if (sonar) {
 				generateSonarQubeGenericIssueDataReport(inputs, defaultStaticAnalysisConfig(), reportFile);
+			}
 			else
 				generateReport(inputs, defaultStaticAnalysisConfig(), reportFile);
 		}
 
-		if (stdinContent is null)
+		if (stdinContent is null) {
 			run();
+		}
 		else
 			withStdin(stdinContent, &run);
+
 		return readText(reportFile);
 	}
 

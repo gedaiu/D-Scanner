@@ -7,7 +7,6 @@ module dscanner.analysis.unused_parameter;
 import dscanner.analysis.base;
 import dmd.astenums : STC;
 import std.algorithm : all, canFind, each, filter, map;
-import std.conv : to;
 
 /**
  * Checks for unused function parameters.
@@ -45,10 +44,12 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 		super.visit(funcDeclaration);
 
 		bool shouldIgnoreWarns = funcDeclaration.fbody is null || funcDeclaration.storage_class & STC.override_;
-		if (!shouldIgnoreWarns)
+
+		if (!shouldIgnoreWarns) {
 			currentScope.byValue
 				.filter!(param => !param.isUsed)
 				.each!(param => addErrorMessage(param.range, KEY, MSG.format(param.name)));
+		}
 
 		popScope();
 	}
@@ -57,14 +58,17 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : TY;
 
-		if (parameter.ident is null)
+		if (parameter.ident is null) {
 			return;
+		}
 
 		auto varName = cast(string) parameter.ident.toString();
 		bool shouldBeIgnored = varName.all!(c => c == '_') || parameter.storageClass & STC.ref_
 			|| parameter.storageClass & STC.out_ || parameter.type.ty == TY.Tpointer;
-		if (!shouldBeIgnored)
+
+		if (!shouldBeIgnored) {
 			currentScope[varName] = ParamInfo(varName, identifierRange(parameter.loc.fileOffset, varName));
+		}
 	}
 
 	override void visit(AST.TypeSArray newExp)
@@ -74,12 +78,14 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IdentifierExp identifierExp)
 	{
-		if (identifierExp.ident)
+		if (identifierExp.ident) {
 			markAsUsed(cast(string) identifierExp.ident.toString());
+		}
 
 		// code built from a symbol can reference any parameter
-		if (inMixin)
+		if (inMixin) {
 			currentScope.byKey.each!(param => markAsUsed(param));
+		}
 
 		super.visit(identifierExp);
 	}
@@ -99,8 +105,9 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StringExp stringExp)
 	{
-		if (!inMixin)
+		if (!inMixin) {
 			return;
+		}
 
 		string str = cast(string) stringExp.toStringz();
 		currentScope.byKey
@@ -114,8 +121,9 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(traitsExp);
 
-		if (traitsExp.args is null)
+		if (traitsExp.args is null) {
 			return;
+		}
 
 		(*traitsExp.args).opSlice()
 			.map!(arg => isType(arg))

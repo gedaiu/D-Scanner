@@ -16,6 +16,7 @@ private void processBOM(ref ubyte[] sourceCode, string fname)
 {
 	enum spec = "D-Scanner does not support %s-encoded files (%s)";
 	const BOMSeq bs = sourceCode.getBOM;
+
 	with(BOM) switch (bs.schema)
 	{
 	case none, utf8:
@@ -23,6 +24,7 @@ private void processBOM(ref ubyte[] sourceCode, string fname)
 	default:
 		throw new EncodingException(spec.format(bs.schema, fname));
 	}
+
 	sourceCode = sourceCode[bs.sequence.length .. $];
 }
 
@@ -42,6 +44,7 @@ unittest
 	foreach(m ; EnumMembers!BOM)
 	{
 		auto sc = bomTable[m].sequence.dup;
+
 		if (m != BOM.none && m != BOM.utf8)
 		{
 			assertThrown!(EncodingException)(processBOM(sc, ""));
@@ -51,6 +54,27 @@ unittest
 			assertNotThrown!(EncodingException)(processBOM(sc, ""));
 		}
 	}
+}
+
+ data;
+}
+
+ubyte[] readFile(string fileName)
+{
+	if (fileName == "stdin") {
+		return readStdin();
+	}
+
+	if (!exists(fileName))
+	{
+		stderr.writefln("%s does not exist", fileName);
+		return [];
+	}
+
+	ubyte[] sourceCode;
+	sourceCode = cast(ubyte[]) fileName.read();
+	sourceCode.processBOM(fileName);
+	return sourceCode;
 }
 
 ubyte[] readStdin()
@@ -67,22 +91,6 @@ ubyte[] readStdin()
 	auto data = sourceCode.data;
 	data.processBOM("stdin");
 	return data;
-}
-
-ubyte[] readFile(string fileName)
-{
-	if (fileName == "stdin")
-		return readStdin();
-	if (!exists(fileName))
-	{
-		stderr.writefln("%s does not exist", fileName);
-		return [];
-	}
-
-	ubyte[] sourceCode;
-	sourceCode = cast(ubyte[]) fileName.read();
-	sourceCode.processBOM(fileName);
-	return sourceCode;
 }
 
 void writeFileSafe(string filename, scope const(ubyte)[] content)
@@ -110,26 +118,33 @@ string[] expandArgs(string[] args)
 	{
 		try
 			return isFile(a);
-		catch (FileException)
+		catch (FileException) {
 			return false;
+		}
 	}
 
 	string[] rVal;
-	if (args.length == 1)
+
+	if (args.length == 1) {
 		args ~= ".";
+	}
+
 	foreach (arg; args[1 .. $])
 	{
-		if (arg == "stdin" || isFileSafe(arg))
+		if (arg == "stdin" || isFileSafe(arg)) {
 			rVal ~= arg;
+		}
 		else
 			foreach (item; dirEntries(arg, SpanMode.breadth).map!(a => a.name))
 			{
-				if (isFileSafe(item) && (item.endsWith(`.d`) || item.endsWith(`.di`)) && !item.canFind(dirSeparator ~ '.'))
+				if (isFileSafe(item) && (item.endsWith(`.d`) || item.endsWith(`.di`)) && !item.canFind(dirSeparator ~ '.')) {
 					rVal ~= item;
+				}
 				else
 					continue;
 			}
 	}
+
 	return rVal;
 }
 
@@ -159,8 +174,9 @@ in(base.isValidPath && potentialSubPath.isValidPath)
 	import std.path: isValidPath, relativePath;
 	import std.algorithm: canFind;
 
-	if(areSamePath(base, potentialSubPath))
+	if(areSamePath(base, potentialSubPath)) {
 		return true;
+	}
 
 	const relative = relativePath(
 		potentialSubPath.absoluteNormalizedPath(),
@@ -220,6 +236,7 @@ if (is(M == class))
 	}
 
 	alias m this;
+
 	/// Unprotect the class instance.
 	alias unwrap = m;
 
@@ -235,6 +252,7 @@ if (is(M == class))
 	{
 		import std.traits : ReturnType;
 		alias T = typeof(__traits(getMember, m, member));
+
 		static if (is(T == class))
 		{
 			return (!m || !__traits(getMember, m, member))
@@ -244,10 +262,12 @@ if (is(M == class))
 		else
 		{
 			import std.traits : ReturnType, Parameters, isFunction;
+
 			static if (isFunction!T)
 			{
 				// otherwise there's a missing return statement.
 				alias R = ReturnType!T;
+
 				static if (!is(R == void) &&
 					!(is(R == class) && Parameters!T.length == 0))
 						pragma(msg, __FILE__ ~ "(" ~ __LINE__.stringof ~ "): error, " ~
@@ -261,18 +281,21 @@ if (is(M == class))
 				}
 				else
 				{
-					if (m)
+					if (m) {
 						__traits(getMember, m, member)(a);
+					}
 				}
 			}
 			else
 			{
-				if (m)
+				if (m) {
 					__traits(getMember, m, member) = a;
+				}
 			}
 		}
 	}
 }
+
 /// General usage
 @safe unittest
 {
@@ -286,11 +309,13 @@ if (is(M == class))
 	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setFoo(0xDEADBEEF);
 
 	bool notAccessed = true;
+
 	// the same with `&&` whould be much longer
 	if (LongLineOfIdent3 a = sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3)
 	{
 		notAccessed = false;
 	}
+
 	assert(notAccessed);
 
 	// checks that forwarding actually works
@@ -326,8 +351,9 @@ const(char[]) getModuleName(ASTCodegen.ModuleDeclaration *mdptr)
 		import std.algorithm : map;
 		ASTCodegen.ModuleDeclaration md = *mdptr;
 		
-		if (md.packages.length != 0)
+		if (md.packages.length != 0) {
 			return join(md.packages.map!(e => e.toString()).array ~ md.id.toString().dup, ".");
+		}
 		else
 			return md.id.toString(); 
 	}

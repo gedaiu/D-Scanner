@@ -51,6 +51,7 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 		// libdparse never saw manifest constants (`enum x = 1;`) as variables
 		const isManifest = (vd.storage_class & STC.manifest) != 0;
+
 		if (!(vd.storage_class & STC.scope_) && !isManifest && !isInLocalFunction)
 		{
 			auto thing = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum, false, vd.loc.fileOffset);
@@ -75,50 +76,61 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 		// only the branches of an if/else are alternatives; a lone branch shares the outer scope
 		const hasAlternatives = conditionalDeclaration.elsedecl !is null;
-		if (hasAlternatives)
+
+		if (hasAlternatives) {
 			++conditionalDepth;
+		}
 
-		foreach (decl; conditionalDeclaration.decl.peekSlice())
+		foreach (decl; conditionalDeclaration.decl.peekSlice()) {
 			decl.accept(this);
+		}
 
-		foreach (decl; conditionalDeclaration.elsedecl.peekSlice())
+		foreach (decl; conditionalDeclaration.elsedecl.peekSlice()) {
 			decl.accept(this);
+		}
 
-		if (hasAlternatives)
+		if (hasAlternatives) {
 			--conditionalDepth;
+		}
 	}
 
 	override void visit(AST.ConditionalStatement conditionalStatement)
 	{
 		conditionalStatement.condition.accept(this);
 
-		if (conditionalStatement.condition.isVersionCondition)
+		if (conditionalStatement.condition.isVersionCondition) {
 			++conditionalDepth;
+		}
 
 		if (conditionalStatement.ifbody)
 		{
-			if (conditionalStatement.elsebody)
+			if (conditionalStatement.elsebody) {
 				pushScope();
+			}
 
 			conditionalStatement.ifbody.accept(this);
 
-			if (conditionalStatement.elsebody)
+			if (conditionalStatement.elsebody) {
 				popScope();
+			}
 		}
 
 		if (conditionalStatement.elsebody)
 		{
-			if (conditionalStatement.condition.inc == Include.no)
+			if (conditionalStatement.condition.inc == Include.no) {
 				pushScope();
+			}
 
 			conditionalStatement.elsebody.accept(this);
 
-			if (conditionalStatement.condition.inc == Include.no)
+			if (conditionalStatement.condition.inc == Include.no) {
 				popScope();
+			}
 		}
 
-		if (conditionalStatement.condition.isVersionCondition)
+		if (conditionalStatement.condition.isVersionCondition) {
 			--conditionalDepth;
+		}
 	}
 
 	override void visit(AST.AnonDeclaration ad)
@@ -132,16 +144,18 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (skipTests) {
 			return;
+		}
 
 		auto oldIsInFunction = isInFunction;
 		auto oldIsInLocalFunction = isInLocalFunction;
 
 		pushScope();
 
-		if (isInFunction)
+		if (isInFunction) {
 			isInLocalFunction = true;
+		}
 		else
 			isInFunction = true;
 
@@ -170,8 +184,9 @@ private:
 
 			pushScope();
 
-			if (isInFunction)
+			if (isInFunction) {
 				isInLocalFunction = true;
+			}
 			else
 				isInFunction = true;
 
@@ -210,10 +225,12 @@ private:
 		import std.range : retro;
 
 		size_t i;
+
 		foreach (s; retro(stack))
 		{
 			string fqn = parentAggregateText ~ id.name;
 			const(Thing)* thing = fqn in s;
+
 			if (thing is null)
 			{
 				currentScope[fqn] = Thing(fqn, id.line, id.column, !fromLabel);
@@ -226,6 +243,7 @@ private:
 					~ otherKind ~ " defined on line " ~ to!string(thing.line) ~ ".";
 				addErrorMessage([id.offset, id.offset + id.name.length], KEY, msg);
 			}
+
 			++i;
 		}
 	}
@@ -271,8 +289,9 @@ private:
 		import std.algorithm : map;
 		import std.array : join;
 
-		if (parentAggregates.length)
+		if (parentAggregates.length) {
 			parentAggregateText = parentAggregates.map!(a => a.name).join(".") ~ ".";
+		}
 		else
 			parentAggregateText = "";
 	}

@@ -40,18 +40,20 @@ extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration fd)
 	{
-		import dmd.astenums : Tbool;
 
-		if (!inAggregate)
+		if (!inAggregate) {
 			return;
+		}
 
-		if (!fd.ident || fd.ident.toString() != "empty")
+		if (!fd.ident || fd.ident.toString() != "empty") {
 			return;
+		}
 
 		AST.TypeFunction tf = fd.type.isTypeFunction();
 
-		if (!tf || !tf.next || !tf.next.ty)
+		if (!tf || !tf.next || !tf.next.ty) {
 			return;
+		}
 
 		AST.ReturnStatement rs = fd.fbody ? fd.fbody.isReturnStatement() : null;
 
@@ -59,21 +61,24 @@ extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 		{
 			AST.IntegerExp ie = cast(AST.IntegerExp) rs.exp;
 
-			if (ie && ie.getInteger() == 0)
+			if (ie && ie.getInteger() == 0) {
 				addErrorMessage(declarationRange(fd), KEY, MESSAGE);
+			}
 		}
 
 		AST.CompoundStatement cs = fd.fbody ? fd.fbody.isCompoundStatement() : null;
 		
-		if (!cs || cs.statements.length == 0)
+		if (!cs || cs.statements.length == 0) {
 			return;
+		}
 
 		if (auto rs1 = cs.statements[0].isReturnStatement())
 		{
 			AST.IntegerExp ie = cast(AST.IntegerExp) rs1.exp;
 
-			if (ie && ie.getInteger() == 0)
+			if (ie && ie.getInteger() == 0) {
 				addErrorMessage(declarationRange(fd), KEY, MESSAGE);
+			}
 		}
 
 		super.visit(fd);

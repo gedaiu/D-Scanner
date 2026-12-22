@@ -71,12 +71,15 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : countUntil, find;
 
-		if (isVisibleOutsideModule)
+		if (isVisibleOutsideModule) {
 			return;
+		}
 
 		const moduleName = importTokens.countUntil!(token => token.start == imported.loc.fileOffset);
-		if (moduleName < 0)
+
+		if (moduleName < 0) {
 			return;
+		}
 
 		const statement = importStatements.find!(span => span.contains(moduleName))[0];
 		const colon = importTokens[moduleName .. statement.last].countUntil!(token => token.value == TOK.colon);
@@ -89,28 +92,34 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		const isWholeStatement = statement.first == ownStart && statement.last == ownEnd;
 		auto statementRemoval = isWholeStatement ? removalOf(statement) : null;
 
-		if (imported.aliasId)
+		if (imported.aliasId) {
 			importNames ~= ImportedName(importTokens[moduleName - 2], imported.aliases.length
 				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start], "", FIX_NAME)]
 				: statementRemoval);
+		}
 
 		const isList = imported.aliases.length > 1;
-		if (isList)
+
+		if (isList) {
 			selectiveLists ~= SelectiveList(null, imported.aliasId ? null : statementRemoval);
+		}
 
 		size_t binding = firstBinding;
+
 		foreach (index, renamed; imported.aliases)
 		{
 			const end = binding + (renamed ? 3 : 1);
+
 			if (isList)
 			{
 				selectiveLists[$ - 1].bindings ~= [importTokens[binding].start, importTokens[end - 1].end];
-				importNames ~= ImportedName(importTokens[binding], null, selectiveLists.length - 1, index);
+				importNames ~= ImportedName(importTokens[binding], null, cast(ptrdiff_t) selectiveLists.length - 1, index);
 			}
 			else
 				importNames ~= ImportedName(importTokens[binding], imported.aliasId
 					? [AutoFix.replacement([importTokens[firstBinding - 2].end, importTokens[end - 1].end], "", FIX_NAME)]
 					: statementRemoval);
+
 			binding = end + 1;
 		}
 	}
@@ -125,6 +134,7 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		{
 			auto names = importNames.filter!(imported => imported.list == listIndex);
 			bool[] isUnused = names.map!(imported => source[imported.name.start .. imported.name.end] !in usedNames).array;
+
 			foreach (run; unusedRuns(isUnused))
 			{
 				AutoFix[] fixes = run[0] == 0 && run[1] == isUnused.length
@@ -150,20 +160,32 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 	extern (D) private AutoFix[] removalOf(ImportStatementSpan statement)
 	{
 		size_t start = statement.keywordStart;
-		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t'))
+
+		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t')) {
 			start--;
-		if (start > 0 && source[start - 1] != '\n')
+		}
+
+		if (start > 0 && source[start - 1] != '\n') {
 			return null;
+		}
 
 		size_t end = statement.semicolonEnd;
-		while (end < source.length && (source[end] == ' ' || source[end] == '\t'))
+
+		while (end < source.length && (source[end] == ' ' || source[end] == '\t')) {
 			end++;
+		}
+
 		const isAloneOnLine = end >= source.length || source[end] == '\n' || source[end] == '\r';
 		const lineBreak = start >= 2 && source[start - 2] == '\r' ? 2 : 1;
-		if (isAloneOnLine && start >= lineBreak)
+
+		if (isAloneOnLine && start >= lineBreak) {
 			return [AutoFix.replacement([start - lineBreak, end], "", FIX_NAME)];
-		if (end < source.length && source[end] == '\n')
+		}
+
+		if (end < source.length && source[end] == '\n') {
 			return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
+		}
+
 		return [AutoFix.replacement([statement.keywordStart, end], "", FIX_NAME)];
 	}
 
@@ -172,8 +194,10 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 
 		auto scan = scanTokens(source);
-		if (scan.hidesNames)
+
+		if (scan.hidesNames) {
 			return;
+		}
 
 		importTokens = scan.importTokens;
 		importStatements = scan.importStatements;
@@ -183,8 +207,10 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		foreach (imported; importNames)
 		{
 			const text = source[imported.name.start .. imported.name.end];
-			if (text !in scan.usedNames)
+
+			if (text !in scan.usedNames) {
 				addErrorMessage([imported.name.start, imported.name.end], KEY, MESSAGE.format(text), imported.fixes);
+			}
 		}
 	}
 }
@@ -208,15 +234,20 @@ private struct SelectiveList
 private size_t[2][] unusedRuns(const bool[] isUnused)
 {
 	size_t[2][] runs;
+
 	foreach (position, unused; isUnused)
 	{
-		if (!unused)
+		if (!unused) {
 			continue;
-		if (runs.length && runs[$ - 1][1] == position)
+		}
+
+		if (runs.length && runs[$ - 1][1] == position) {
 			runs[$ - 1][1] = position + 1;
+		}
 		else
 			runs ~= [position, position + 1];
 	}
+
 	return runs;
 }
 
@@ -253,10 +284,12 @@ private TokenScan scanTokens(const(char)[] source)
 	bool isInsideImport;
 	auto previous = SourceToken(TOK.semicolon);
 	auto beforePrevious = previous;
+
 	foreach (token; tokensFrom(source, 0))
 	{
-		if (hidesNames(source, beforePrevious, previous, token))
+		if (hidesNames(source, beforePrevious, previous, token)) {
 			return TokenScan(true);
+		}
 
 		if (previous.value == TOK.import_ && token.value != TOK.leftParenthesis)
 		{
@@ -270,17 +303,22 @@ private TokenScan scanTokens(const(char)[] source)
 			scan.importStatements[$ - 1].last = scan.importTokens.length;
 		}
 
-		if (isInsideImport)
+		if (isInsideImport) {
 			scan.importTokens ~= token;
-		else if (token.value == TOK.identifier)
+		}
+		else if (token.value == TOK.identifier) {
 			scan.usedNames[source[token.start .. token.end].idup] = true;
-		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_)
-			foreach (primitive; rangePrimitives)
+		}
+		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_) {
+			foreach (primitive; rangePrimitives) {
 				scan.usedNames[primitive] = true;
+		}
+			}
 
 		beforePrevious = previous;
 		previous = token;
 	}
+
 	return scan;
 }
 
@@ -656,7 +694,6 @@ unittest
 		}
 	}c, unusedImportsConfig());
 }
-
 
 unittest
 {

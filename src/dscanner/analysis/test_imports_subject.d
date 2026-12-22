@@ -23,22 +23,30 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		if (mod.md is null)
+		if (mod.md is null) {
 			return;
+		}
 
 		string[] moduleName;
-		foreach (package_; mod.md.packages)
+
+		foreach (package_; mod.md.packages) {
 			moduleName ~= package_.toString().idup;
+		}
+
 		moduleName ~= mod.md.id.toString().idup;
 
 		const subject = subjectOf(moduleName);
-		if (subject.length == 0 || !subjectExists(fileName, moduleName, subject))
+
+		if (subject.length == 0 || !subjectExists(fileName, moduleName, subject)) {
 			return;
+		}
 
 		auto collector = new ImportedModuleCollector!AST;
 		mod.accept(collector);
-		if (collector.modules.any!(imported => subject.startsWith(imported)))
+
+		if (collector.modules.any!(imported => subject.startsWith(imported))) {
 			return;
+		}
 
 		const nameToken = tokensFrom(source, mod.md.loc.fileOffset).drop(1).front;
 		addErrorMessage([nameToken.start, qualifiedNameEnd(source, nameToken.start)], KEY,
@@ -46,8 +54,8 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 	}
 }
 
-private enum testSuffixes = ["_test", "_tests", "_spec", "Test", "Tests"];
-private enum testPackages = ["test", "tests"];
+private static immutable testSuffixes = ["_test", "_tests", "_spec", "Test", "Tests"];
+private static immutable testPackages = ["test", "tests"];
 
 /// The module a test module is named after, or null when `moduleName` is not a test module.
 /// A leading `test` or `tests` package is dropped first, then a test suffix is removed from
@@ -60,8 +68,11 @@ private const(string)[] subjectOf(const string[] moduleName)
 	const remainder = isInTestPackage ? moduleName[1 .. $] : moduleName;
 	const lastSegment = remainder[$ - 1];
 	const suffixLength = testSuffixLength(lastSegment);
-	if (!isInTestPackage && suffixLength == 0)
+
+	if (!isInTestPackage && suffixLength == 0) {
 		return null;
+	}
+
 	return remainder[0 .. $ - 1] ~ lastSegment[0 .. $ - suffixLength];
 }
 
@@ -69,7 +80,6 @@ private const(string)[] subjectOf(const string[] moduleName)
 /// The root is where the test module's own path starts, or else the test's directory or the working directory.
 private bool subjectExists(string fileName, const string[] moduleName, const(string)[] subject)
 {
-	import std.algorithm.iteration : map;
 	import std.algorithm.searching : canFind;
 	import std.file : exists, getcwd;
 	import std.path : absolutePath, buildPath, dirName;
@@ -77,8 +87,10 @@ private bool subjectExists(string fileName, const string[] moduleName, const(str
 	auto testDirectory = fileName.absolutePath.dirName;
 	auto roots = [testDirectory, getcwd()];
 	const packagePath = buildPath(moduleName[0 .. $ - 1]);
-	if (packagePath.length == 0 || testDirectory.endsWith(packagePath))
-		roots ~= moduleRoot(testDirectory, moduleName.length - 1);
+
+	if (packagePath.length == 0 || testDirectory.endsWith(packagePath)) {
+		roots ~= moduleRoot(testDirectory, cast(ptrdiff_t) moduleName.length - 1);
+	}
 
 	const subjectPath = buildPath(subject);
 	const testFile = fileName.absolutePath;
@@ -93,8 +105,10 @@ private string moduleRoot(string directory, size_t packageDepth)
 {
 	import std.path : dirName;
 
-	foreach (_; 0 .. packageDepth)
+	foreach (_; 0 .. packageDepth) {
 		directory = directory.dirName;
+	}
+
 	return directory;
 }
 

@@ -37,6 +37,7 @@ public:
 			// and a local declaration has no location, so search from its first member
 			const located = scd.loc.isValid || scd.decl is null || scd.decl.length == 0
 				? scd.loc : (*scd.decl)[0].loc;
+
 			if (located.isValid)
 			{
 				const trusted = findIdentifier(source, declarationStart(source, located.fileOffset), "trusted");

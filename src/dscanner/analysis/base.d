@@ -1,10 +1,8 @@
 module dscanner.analysis.base;
 
 import dparse.ast;
-import dparse.lexer : IdType, str, tok, Token;
 import std.array;
 import std.container;
-import std.meta : AliasSeq;
 import std.string;
 import std.sumtype;
 import dmd.attrib : UserAttributeDeclaration;
@@ -13,7 +11,6 @@ import dmd.visitor.transitive;
 import dmd.visitor;
 import dmd.func;
 import core.stdc.string;
-import std.conv : to;
 
 ///
 struct AutoFix
@@ -24,6 +21,7 @@ struct AutoFix
 		/// Byte index `[start, end)` within the file what text to replace.
 		/// `start == end` if text is only getting inserted.
 		size_t[2] range;
+
 		/// The new text to put inside the range. (empty to delete text)
 		string newText;
 	}
@@ -35,12 +33,14 @@ struct AutoFix
 		/// Arbitrary analyzer-defined parameters. May grow in the future with
 		/// more items.
 		ulong[3] params;
+
 		/// For dynamically sized data, may contain binary data.
 		string extraInfo;
 	}
 
 	/// Display name for the UI.
 	string name;
+
 	/// Either code replacements, sorted by range start, never overlapping, or a
 	/// context that can be passed to `BaseAnalyzer.resolveAutoFix` along with
 	/// the message key from the parent `Message` object.
@@ -129,7 +129,10 @@ struct AutoFix
 		return replacements.match!(
 			(replacement)
 			{
-				if (false) return CodeReplacement[].init;
+				if (false) {
+					return CodeReplacement[].init;
+				}
+
 				static if (is(immutable typeof(replacement) == immutable CodeReplacement[]))
 					return replacement;
 				else
@@ -145,7 +148,10 @@ struct AutoFix
 		return replacements.match!(
 			(const replacement)
 			{
-				if (false) return CodeReplacement[].init;
+				if (false) {
+					return CodeReplacement[].init;
+				}
+
 				static if (is(immutable typeof(replacement) == immutable CodeReplacement[]))
 					return replacement;
 				else
@@ -176,10 +182,13 @@ struct AutoFixFormatting
 
 	/// Brace style config
 	BraceStyle braceStyle = BraceStyle.allman;
+
 	/// String to insert on indentations
 	string indentation = "\t";
+
 	/// For calculating indentation size
 	uint indentationWidth = 4;
+
 	/// String to insert on line endings
 	string eol = "\n";
 
@@ -199,8 +208,9 @@ struct AutoFixFormatting
 		case BraceStyle.invalid:
 			assert(false, "invalid formatter config");
 		case BraceStyle.knr:
-			if (isFuncDecl)
+			if (isFuncDecl) {
 				goto case BraceStyle.allman;
+			}
 			else
 				goto case BraceStyle.otbs;
 		case BraceStyle.otbs:
@@ -225,12 +235,16 @@ struct Message
 	{
 		/// Name of the file where the warning was triggered.
 		string fileName;
+
 		/// Byte index from start of file the warning was triggered.
 		size_t startIndex, endIndex;
+
 		/// Line number where the warning was triggered, 1-based.
 		size_t startLine, endLine;
+
 		/// Column number where the warning was triggered. (in bytes)
 		size_t startColumn, endColumn;
+
 		/// Warning message, may be null for supplemental diagnostics.
 		string message;
 
@@ -250,10 +264,13 @@ struct Message
 
 	/// Primary warning
 	Diagnostic diagnostic;
+
 	/// List of supplemental warnings / hint locations
 	Diagnostic[] supplemental;
+
 	/// Name of the warning
 	string key;
+
 	/// Check name
 	string checkName;
 
@@ -351,10 +368,10 @@ extern(C++) class BaseAnalyzerDmd : SemanticTimeTransitiveVisitor
 
 	override void visit(UnitTestDeclaration ud)
 	{
-		if (!skipTests)
+		if (!skipTests) {
 			super.visit(ud);
+		}
 	}
-
 
 protected:
 
@@ -423,8 +440,10 @@ protected:
 	{
 		import dscanner.utils : readFile;
 
-		if (_source is null)
+		if (_source is null) {
 			_source = cast(const(char)[]) (readFile(fileName) ~ '\0');
+		}
+
 		return _source[0 .. $ - 1];
 	}
 
@@ -444,17 +463,21 @@ protected:
 		import std.algorithm : startsWith;
 		import std.string : indexOf;
 
-		if (userAtt is null)
+		if (userAtt is null) {
 			return false;
+		}
 
 		auto atts = userAtt.atts;
+
 		if (atts !is null && (*(atts)).length > 0)
 		{
 			if (auto att = (*(atts))[0].isStringExp())
 			{
 				string attStr = cast(string) att.toStringz();
-				if (attStr.startsWith("nolint") && attStr.indexOf(key) > 0)
+
+				if (attStr.startsWith("nolint") && attStr.indexOf(key) > 0) {
 					return true;
+				}
 			}
 		}
 
@@ -465,10 +488,13 @@ protected:
 /// Visits the range or aggregate expression of a declaration-level `static foreach`, which the base traversal skips
 extern (D) void acceptStaticForeachOperands(StaticForeach, Visitor)(StaticForeach staticForeach, Visitor visitor)
 {
-	if (staticForeach.aggrfe)
+	if (staticForeach.aggrfe) {
 		staticForeach.aggrfe.accept(visitor);
-	if (staticForeach.rangefe)
+	}
+
+	if (staticForeach.rangefe) {
 		staticForeach.rangefe.accept(visitor);
+	}
 }
 
 /// Collects the import aliases and selective renames of one scope; nested functions keep their own.
@@ -487,19 +513,25 @@ extern (C++) class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		if (!entersFunction)
+		if (!entersFunction) {
 			return;
+		}
+
 		entersFunction = false;
 		super.visitFuncBody(func);
 	}
 
 	override void visit(AST.Import importDeclaration)
 	{
-		if (importDeclaration.aliasId)
+		if (importDeclaration.aliasId) {
 			moduleAliases ~= importDeclaration.aliasId.toString().idup;
-		foreach (index, renamed; importDeclaration.aliases[])
-			if (renamed)
+		}
+
+		foreach (index, renamed; importDeclaration.aliases[]) {
+			if (renamed) {
 				renamedImports[renamed.toString().idup] = importDeclaration.names[index].toString().idup;
+		}
+			}
 	}
 }
 
@@ -519,8 +551,11 @@ extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 	override void visit(AST.Import imported)
 	{
 		string[] path;
-		foreach (package_; imported.packages)
+
+		foreach (package_; imported.packages) {
 			path ~= package_.toString().idup;
+		}
+
 		modules ~= path ~ imported.id.toString().idup;
 	}
 }

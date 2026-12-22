@@ -35,8 +35,9 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration declaration)
 	{
-		if (!skipTests)
+		if (!skipTests) {
 			super.visit(declaration);
+		}
 	}
 
 	override void visit(AST.UserAttributeDeclaration attribute)
@@ -44,16 +45,22 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 		super.visit(attribute);
 
 		auto name = testName!AST(attribute);
-		if (name is null)
+
+		if (name is null) {
 			return;
+		}
 
 		const atIndex = lastAtBefore(tokens, name.loc.fileOffset);
-		if (atIndex < 0)
+
+		if (atIndex < 0) {
 			return;
+		}
 
 		const span = AttributeSpan(tokens, atIndex);
-		if (!span.isLiteralName(source) || isGroupStart(span.last + 1))
+
+		if (!span.isLiteralName(source) || isGroupStart(span.last + 1)) {
 			return;
+		}
 
 		const size_t[2] range = [tokens[atIndex].start, tokens[span.last].end];
 		addErrorMessage(range, KEY, MESSAGE, commentFix(span, name));
@@ -64,23 +71,31 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 	extern (D) private bool isGroupStart(size_t index)
 	{
 		size_t depth;
+
 		foreach (token; tokens[index .. $])
 		{
-			if (depth == 0 && token.value == TOK.unittest_)
+			if (depth == 0 && token.value == TOK.unittest_) {
 				return false;
-			if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon))
+			}
+
+			if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon)) {
 				return true;
+			}
+
 			depth += token.value == TOK.leftParenthesis;
 			depth -= token.value == TOK.rightParenthesis;
 		}
+
 		return true;
 	}
 
 	/// Index of the first token of the declaration holding the token at `index`.
 	extern (D) private size_t declarationStart(size_t index)
 	{
-		while (index > 0 && !isDeclarationBoundary(tokens[index - 1].value))
+		while (index > 0 && !isDeclarationBoundary(tokens[index - 1].value)) {
 			index--;
+		}
+
 		return index;
 	}
 
@@ -103,12 +118,16 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 		const isPlainLayout = indent.all!isWhite && source[attributeEnd .. nextStart].all!isWhite
 			&& !attribute.hasComment(source);
-		if (!isCommentSafe(text) || !isPlainLayout)
+
+		if (!isCommentSafe(text) || !isPlainLayout) {
 			return null;
+		}
 
 		const comment = ("/// " ~ text ~ lineEnding(source) ~ indent).idup;
-		if (declarationOffset == attributeStart)
+
+		if (declarationOffset == attributeStart) {
 			return [AutoFix.replacement([attributeStart, nextStart], comment, FIX_NAME)];
+		}
 
 		return [AutoFix.insertionAt(declarationOffset, comment, FIX_NAME)
 			.concat(AutoFix.replacement([attributeStart, nextStart], "", FIX_NAME))];
@@ -126,13 +145,16 @@ private struct AttributeSpan
 		this.tokens = tokens;
 		first = last = atIndex;
 		size_t depth;
+
 		foreach (index; atIndex + 1 .. tokens.length)
 		{
 			depth += tokens[index].value == TOK.leftParenthesis;
 			depth -= tokens[index].value == TOK.rightParenthesis;
 			last = index;
-			if (depth == 0)
+
+			if (depth == 0) {
 				break;
+			}
 		}
 	}
 
@@ -174,20 +196,28 @@ private auto testName(AST)(AST.UserAttributeDeclaration attribute)
 	import std.algorithm.searching : count;
 
 	AST.StringExp none;
-	if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1)
+
+	if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1) {
 		return none;
+	}
 
 	auto strings = flatten!AST((*attribute.atts)[]).filter!(expression => expression.isStringExp() !is null);
-	if (strings.count != 1)
+
+	if (strings.count != 1) {
 		return none;
+	}
 
 	AST.Dsymbol member = (*attribute.decl)[0];
+
 	for (auto wrapper = member.isAttribDeclaration(); wrapper !is null; wrapper = member.isAttribDeclaration())
 	{
-		if (wrapper.decl is null || wrapper.decl.length != 1)
+		if (wrapper.decl is null || wrapper.decl.length != 1) {
 			return none;
+		}
+
 		member = (*wrapper.decl)[0];
 	}
+
 	return member.isUnitTestDeclaration() ? strings.front.isStringExp() : none;
 }
 
@@ -195,11 +225,13 @@ private auto testName(AST)(AST.UserAttributeDeclaration attribute)
 private AST.Expression[] flatten(AST)(AST.Expression[] expressions)
 {
 	AST.Expression[] values;
+
 	foreach (expression; expressions)
 	{
 		auto tuple = expression.isTupleExp();
 		values ~= tuple is null ? [expression] : flatten!AST((*tuple.exps)[]);
 	}
+
 	return values;
 }
 
@@ -210,7 +242,7 @@ private ptrdiff_t lastAtBefore(const SourceToken[] tokens, size_t offset)
 	import std.range : retro;
 
 	const fromEnd = tokens.retro.countUntil!(token => token.value == TOK.at && token.start < offset);
-	return fromEnd < 0 ? -1 : tokens.length - 1 - fromEnd;
+	return fromEnd < 0 ? -1 : cast(ptrdiff_t) tokens.length - 1 - fromEnd;
 }
 
 private bool isDeclarationBoundary(TOK value)

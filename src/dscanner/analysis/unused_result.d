@@ -33,6 +33,7 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		string funcName;
 		size_t[2] range;
 	}
+
 	private string[] aggregateStack;
 
 	extern (D) this(string fileName, bool skipTests = false)
@@ -58,10 +59,12 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	override void visit(AST.Module mod)
 	{
 		super.visit(mod);
+
 		foreach (call; discardedCalls)
 		{
-			if (call.funcName in nonVoidFuncs && call.funcName !in voidFuncs)
+			if (call.funcName in nonVoidFuncs && call.funcName !in voidFuncs) {
 				addErrorMessage(call.range, KEY, MSG);
+			}
 		}
 	}
 
@@ -70,8 +73,10 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		import dmd.astenums : TY;
 
 		auto typeFunc = funcDeclaration.type.isTypeFunction();
-		if (typeFunc && typeFunc.next && typeFunc.next.ty == TY.Tvoid)
+
+		if (typeFunc && typeFunc.next && typeFunc.next.ty == TY.Tvoid) {
 			voidFuncs[buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString())] = true;
+		}
 		else if (typeFunc && typeFunc.next && typeFunc.next.ty != TY.Tnoreturn)
 		{
 			auto typeIdent = typeFunc.next.isTypeIdentifier();
@@ -94,8 +99,10 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 
 		// an alias of a symbol, such as a function literal, has no type
 		auto typeIdent = aliasDecl.type ? aliasDecl.type.isTypeIdentifier() : null;
-		if (typeIdent is null)
+
+		if (typeIdent is null) {
 			return;
+		}
 
 		string aliasName = cast(string) aliasDecl.ident.toString();
 		string targetName = cast(string) typeIdent.ident.toString();
@@ -114,8 +121,9 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm : fold;
 
-		if (aggregateStack.length == 0)
+		if (aggregateStack.length == 0) {
 			return funcName;
+		}
 
 		return aggregateStack.fold!((a, b) => a ~ "." ~ b) ~ "." ~ funcName;
 	}
@@ -163,14 +171,19 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 
 		auto exprStatement = statement is null ? null : statement.isExpStatement();
 		auto callExpr = exprStatement is null ? null : exprStatement.exp.isCallExp();
-		if (callExpr is null)
+
+		if (callExpr is null) {
 			return;
+		}
 
 		string funcName;
-		if (auto identExpr = callExpr.e1.isIdentifierExp())
+
+		if (auto identExpr = callExpr.e1.isIdentifierExp()) {
 			funcName = cast(string) identExpr.ident.toString();
-		else if (auto dotIdExpr = callExpr.e1.isDotIdExp())
+		}
+		else if (auto dotIdExpr = callExpr.e1.isDotIdExp()) {
 			funcName = buildFullyQualifiedCallName(dotIdExpr);
+		}
 
 		discardedCalls ~= DiscardedCall(funcName, extentOf(source, callExpr.e1));
 	}
@@ -183,6 +196,7 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		nameStack ~= cast(string) dotIdExpr.ident.toString();
 
 		auto lastExpr = dotIdExpr.e1;
+
 		while (lastExpr.isDotIdExp())
 		{
 			auto current = lastExpr.isDotIdExp();
@@ -190,8 +204,9 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 			lastExpr = current.e1;
 		}
 
-		if (auto identExpr = lastExpr.isIdentifierExp())
+		if (auto identExpr = lastExpr.isIdentifierExp()) {
 			nameStack ~= cast(string) identExpr.ident.toString();
+		}
 
 		return nameStack.reverse.fold!((a, b) => a ~ "." ~ b);
 	}

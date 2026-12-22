@@ -40,12 +40,16 @@ void printEtags(File output, bool tagAll, string[] fileNames)
 {
 	LexerConfig config;
 	StringCache cache = StringCache(StringCache.defaultBucketCount);
+
 	foreach (fileName; fileNames)
 	{
 		RollbackAllocator rba;
 		File f = fileName == "stdin" ? std.stdio.stdin : File(fileName);
-		if (f.size == 0)
+
+		if (f.size == 0) {
 			continue;
+		}
+
 		auto bytes = uninitializedArray!(ubyte[])(to!size_t(f.size));
 		f.rawRead(bytes);
 		auto tokens = getTokensForParser(bytes, config, &cache);
@@ -53,8 +57,10 @@ void printEtags(File output, bool tagAll, string[] fileNames)
 
 		auto printer = new EtagsPrinter;
 		printer.moduleName = m.moduleFullName(fileName);
+
 		version (UseModuleContext)
 			printer.context = printer.moduleName ~ ".";
+
 		printer.privateVisibility = tagAll ? Visibility.exposed : Visibility.hidden;
 		printer.bytes = bytes.sansBOM;
 		printer.visit(m);
@@ -86,8 +92,9 @@ ubyte[] sansBOM(ubyte[] bytes)
 string moduleFullName(Module m, string fileName)
 {
 	// When no module declaration, just use filename and hope its valid
-	if (!m.moduleDeclaration)
+	if (!m.moduleDeclaration) {
 		return fileName.baseName.stripExtension;
+	}
 
 	// reconstruct module full name
 	return m.moduleDeclaration.moduleName.identifiers.map!(i => i.text).join(".");
@@ -117,6 +124,7 @@ final class EtagsPrinter : ASTVisitor
 		// visibility needs to be restored to what it was when changed by
 		// attribute.
 		const was = visibility;
+
 		foreach (attr; dec.attributes)
 		{
 			updateVisibility(attr.attribute.type);
@@ -141,6 +149,7 @@ final class EtagsPrinter : ASTVisitor
 			dec.accept(this);
 			return;
 		}
+
 		maketag(dec.name);
 		// struct members default to public
 		visibility = Visibility.exposed;
@@ -200,6 +209,7 @@ final class EtagsPrinter : ASTVisitor
 			dec.accept(this);
 			return;
 		}
+
 		maketag(dec.name);
 		// union members default to public
 		visibility = Visibility.exposed;
@@ -230,6 +240,7 @@ final class EtagsPrinter : ASTVisitor
 		{
 			maketag(d.name);
 		}
+
 		dec.accept(this);
 	}
 
@@ -239,6 +250,7 @@ final class EtagsPrinter : ASTVisitor
 		{
 			maketag(part.identifier);
 		}
+
 		dec.accept(this);
 	}
 
@@ -247,9 +259,11 @@ final class EtagsPrinter : ASTVisitor
 		// Old style alias
 		if (dec.declaratorIdentifierList)
 		{
-			foreach (i; dec.declaratorIdentifierList.identifiers)
+			foreach (i; dec.declaratorIdentifierList.identifiers) {
 				maketag(i);
+			}
 		}
+
 		dec.accept(this);
 	}
 
@@ -302,18 +316,23 @@ private:
 	void maketag(string text, size_t index, ulong line)
 	{
 		// skip unittests and hidden declarations
-		if (inUnittest || visibility == Visibility.hidden)
+		if (inUnittest || visibility == Visibility.hidden) {
 			return;
+		}
 
 		// tag is a searchable string from beginning of line
 		size_t b = index;
-		while (b > 0 && bytes[b - 1] != '\n')
+
+		while (b > 0 && bytes[b - 1] != '\n') {
 			--b;
+		}
 
 		// tag end is one char beyond tag name
 		size_t e = index + text.length;
-		if (e < bytes.length && bytes[e] != '\n')
+
+		if (e < bytes.length && bytes[e] != '\n') {
 			++e;
+		}
 
 		auto tag = cast(char[]) bytes[b .. e];
 		auto tagname = context.empty ? text : context ~ text;

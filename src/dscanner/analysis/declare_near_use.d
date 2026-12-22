@@ -39,13 +39,17 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		const outerDeclarationCount = declarationsInScope.length;
 		statementStarts ~= size_t.max;
+
 		foreach (statement; block.statements[])
 		{
-			if (statement is null)
+			if (statement is null) {
 				continue;
+			}
+
 			statementStarts[$ - 1] = statementStart(statement);
 			statement.accept(this);
 		}
+
 		statementStarts.length--;
 		declarationsInScope.length = outerDeclarationCount;
 	}
@@ -84,9 +88,13 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		const outerDeclarationCount = declarationsInScope.length;
 		auto functionType = func.type ? func.type.isTypeFunction() : null;
-		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null)
-			if (parameter.ident !is null)
+
+		foreach (parameter; functionType ? functionType.parameterList.parameters.peekSlice() : null) {
+			if (parameter.ident !is null) {
 				declarationsInScope ~= Declaration(parameter.ident, 0, [0, 0], true);
+		}
+			}
+
 		functionDepth++;
 		visitFunction();
 		functionDepth--;
@@ -97,8 +105,10 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	{
 		const isEponymousFunction = templateDeclaration.members && templateDeclaration.members.length == 1
 			&& (*templateDeclaration.members)[0].isFuncDeclaration() !is null;
-		if (isEponymousFunction)
+
+		if (isEponymousFunction) {
 			(*templateDeclaration.members)[0].accept(this);
+		}
 		else
 			super.visit(templateDeclaration);
 	}
@@ -127,30 +137,44 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.ForStatement loop)
 	{
 		const outerDeclarationCount = declarationsInScope.length;
-		if (loop._init !is null)
+
+		if (loop._init !is null) {
 			loop._init.accept(this);
-		foreach (ref declaration; declarationsInScope[outerDeclarationCount .. $])
+		}
+
+		foreach (ref declaration; declarationsInScope[outerDeclarationCount .. $]) {
 			declaration.isUsed = true;
-		if (loop.condition !is null)
+		}
+
+		if (loop.condition !is null) {
 			loop.condition.accept(this);
-		if (loop.increment !is null)
+		}
+
+		if (loop.increment !is null) {
 			loop.increment.accept(this);
-		if (loop._body !is null)
+		}
+
+		if (loop._body !is null) {
 			loop._body.accept(this);
+		}
+
 		declarationsInScope.length = outerDeclarationCount;
 	}
 
 	override void visit(AST.CompoundDeclarationStatement declarators)
 	{
-		foreach (declarator; declarators.statements[])
+		foreach (declarator; declarators.statements[]) {
 			declarator.accept(this);
+		}
 	}
 
 	override void visit(AST.VarDeclaration variable)
 	{
 		super.visit(variable);
-		if (functionDepth > 0)
+
+		if (functionDepth > 0) {
 			declarationsInScope ~= Declaration(variable.ident, physicalLine(declarationEnd(variable)), nameRange(variable), false, statementStarts.length);
+		}
 	}
 
 	/// A multi-line initializer belongs to the declaration, so distances start at the `;` that ends it
@@ -160,14 +184,18 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		import dscanner.analysis.source_range : tokensFrom;
 
 		int depth;
+
 		foreach (token; tokensFrom(source, variable.loc.fileOffset))
 		{
 			const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly;
 			const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
 			depth += isOpening - isClosing;
-			if (depth < 0 || (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.comma)))
+
+			if (depth < 0 || (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.comma))) {
 				return token.start;
+			}
 		}
+
 		return variable.loc.fileOffset;
 	}
 
@@ -196,14 +224,20 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 		import std.range : retro;
 
 		const reversedIndex = declarationsInScope.retro.countUntil!(declaration => declaration.name is name);
-		if (reversedIndex < 0)
+
+		if (reversedIndex < 0) {
 			return;
+		}
+
 		auto declaration = &declarationsInScope[$ - 1 - reversedIndex];
 		const isInDeclarationBlock = declaration.blockLevel > 0 && declaration.blockLevel <= statementStarts.length;
 		const usingStatement = isInDeclarationBlock ? statementStarts[declaration.blockLevel - 1] : useOffset;
 		const distance = cast(int) (physicalLine(usingStatement) - declaration.line);
-		if (!declaration.isUsed && distance > maxDistance)
+
+		if (!declaration.isUsed && distance > maxDistance) {
 			addErrorMessage(declaration.range, KEY, MESSAGE.format(declaration.name.toString(), distance, maxDistance));
+		}
+
 		declaration.isUsed = true;
 	}
 
@@ -219,6 +253,7 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 			newlineOffsets = lineBreakOffsets(source);
 			hasScannedNewlines = true;
 		}
+
 		return newlineOffsets.assumeSorted.lowerBound(offset).length + 1;
 	}
 }
@@ -227,14 +262,18 @@ extern (C++) class DeclareNearUseCheck(AST) : BaseAnalyzerDmd
 size_t[] lineBreakOffsets(const(char)[] source)
 {
 	size_t[] offsets;
+
 	foreach (index, character; source)
 	{
 		const isLoneCarriageReturn = character == '\r' && (index + 1 == source.length || source[index + 1] != '\n');
 		const isUnicodeSeparator = index >= 2 && (character == '\xA8' || character == '\xA9')
 			&& source[index - 2] == '\xE2' && source[index - 1] == '\x80';
-		if (character == '\n' || isLoneCarriageReturn || isUnicodeSeparator)
+
+		if (character == '\n' || isLoneCarriageReturn || isUnicodeSeparator) {
 			offsets ~= index;
+		}
 	}
+
 	return offsets;
 }
 

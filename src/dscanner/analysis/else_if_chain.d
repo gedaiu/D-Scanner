@@ -29,9 +29,11 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 		const isElseBranch = elseIfBranches.canFind!"a is b"(stmt);
 		auto branches = isElseBranch ? null : chainBranches(stmt);
 		const elseIfCount = cast(int) branches.length - (lastElse(stmt) is null ? 1 : 2);
-		if (elseIfCount > maxElseIf && picksOneValue(branches))
+
+		if (elseIfCount > maxElseIf && picksOneValue(branches)) {
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY,
 				format!MESSAGE(branches.length));
+		}
 
 		elseIfBranches ~= stmt.elsebody is null ? null : stmt.elsebody.isIfStatement();
 		super.visit(stmt);
@@ -42,8 +44,11 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 	extern (D) private static AST.Statement[] chainBranches(AST.IfStatement stmt)
 	{
 		AST.Statement[] branches;
-		for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null)
+
+		for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null) {
 			branches ~= link.ifbody;
+		}
+
 		auto finalElse = lastElse(stmt);
 		return finalElse is null ? branches : branches ~ finalElse;
 	}
@@ -51,8 +56,11 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 	extern (D) private static AST.Statement lastElse(AST.IfStatement stmt)
 	{
 		auto link = stmt;
-		while (link.elsebody !is null && link.elsebody.isIfStatement() !is null)
+
+		while (link.elsebody !is null && link.elsebody.isIfStatement() !is null) {
 			link = link.elsebody.isIfStatement();
+		}
+
 		return link.elsebody;
 	}
 
@@ -62,11 +70,14 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : all;
 
 		auto statements = new AST.Statement[branches.length];
-		foreach (index, branch; branches)
-			statements[index] = loneStatement(branch);
 
-		if (statements.all!(statement => statement !is null && statement.isReturnStatement() !is null))
+		foreach (index, branch; branches) {
+			statements[index] = loneStatement(branch);
+		}
+
+		if (statements.all!(statement => statement !is null && statement.isReturnStatement() !is null)) {
 			return true;
+		}
 
 		const target = assignmentTarget(statements[0]);
 		return target !is null && statements.all!(statement => assignmentTarget(statement) == target);
@@ -81,13 +92,20 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 				statement = block.statement;
 				continue;
 			}
+
 			auto compound = statement.isCompoundStatement();
-			if (compound is null)
+
+			if (compound is null) {
 				return statement;
-			if (compound.statements.length != 1)
+			}
+
+			if (compound.statements.length != 1) {
 				return null;
+			}
+
 			statement = compound.statements[0];
 		}
+
 		return null;
 	}
 

@@ -20,8 +20,10 @@ extern (C++) class ArrayIterationCheck(AST) : BaseAnalyzerDmd
 	{
 		import dscanner.analysis.source_range : extentOf;
 
-		if (isArrayCall(statement.aggr))
+		if (isArrayCall(statement.aggr)) {
 			addErrorMessage(extentOf(source, statement.aggr), KEY, MESSAGE);
+		}
+
 		super.visit(statement);
 	}
 
@@ -31,8 +33,10 @@ extern (C++) class ArrayIterationCheck(AST) : BaseAnalyzerDmd
 		auto call = expression.isCallExp();
 		auto callee = call is null ? expression : call.e1;
 		auto member = callee.isDotIdExp();
-		if (member !is null)
+
+		if (member !is null) {
 			return member.ident.toString() == "array";
+		}
 
 		auto function_ = callee.isIdentifierExp();
 		return call !is null && function_ !is null && function_.ident.toString() == "array";

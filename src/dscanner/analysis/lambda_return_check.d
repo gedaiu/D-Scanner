@@ -34,30 +34,36 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
-		while (lexer.nextToken() != TOK.endOfFile)
+
+		while (lexer.nextToken() != TOK.endOfFile) {
 			tokens ~= lexer.token;
+		}
 	}
 
 	override void visit(AST.FuncLiteralDeclaration lambda)
 	{
 		import std.algorithm.iteration : filter;
-		import std.algorithm.searching : canFind, find, until;
+		import std.algorithm.searching : canFind, find;
 
 		super.visit(lambda);
 
-		if (lambda.fbody.isReturnStatement() is null)
+		if (lambda.fbody.isReturnStatement() is null) {
 			return;
+		}
 
 		auto lambdaRange = tokens.filter!(t => t.loc.fileOffset > lambda.loc.fileOffset)
 			.filter!(t => t.loc.fileOffset < lambda.endloc.fileOffset);
 		auto tokenRange = lambdaRange.find!(t => t.value == TOK.goesTo);
 
-		if (!tokenRange.canFind!(t => t.value == TOK.leftCurly))
+		if (!tokenRange.canFind!(t => t.value == TOK.leftCurly)) {
 			return;
+		}
 
 		if (!tokenRange.canFind!(t => t.value == TOK.leftParenthesis))
 		{
@@ -65,8 +71,9 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 			AutoFix fix0;
 			auto firstParam = (*(lambda.getParameterList().parameters))[0];
 
-			if (hasParensOnParams((*(lambda.getParameterList().parameters))[0]))
+			if (hasParensOnParams((*(lambda.getParameterList().parameters))[0])) {
 				fix0 = AutoFix.replacement(start, start + 3, "", "Remove arrow (use function body)");
+			}
 			else
 				fix0 = AutoFix.insertionAt(firstParam.loc.fileOffset, "(")
 					.concat(AutoFix.insertionAt(start - 1, ")"))
@@ -85,8 +92,10 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 
 		foreach (token; tokens)
 		{
-			if (token.loc.fileOffset == param.loc.fileOffset)
+			if (token.loc.fileOffset == param.loc.fileOffset) {
 				break;
+			}
+
 			idx++;
 		}
 

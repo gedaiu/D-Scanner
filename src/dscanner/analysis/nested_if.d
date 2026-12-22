@@ -24,8 +24,10 @@ extern (C++) class NestedIfCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : canFind;
 
 		const isNested = ifDepth > 0 && !elseIfBranches.canFind!"a is b"(stmt);
-		if (isNested)
+
+		if (isNested) {
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE);
+		}
 
 		elseIfBranches ~= stmt.elsebody is null ? null : stmt.elsebody.isIfStatement();
 		ifDepth++;

@@ -60,7 +60,6 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		super.visit(c);
 	}
 
-
 	// without semantic analysis, the visibility is only known from the enclosing VisibilityDeclaration
 	private Visibility.Kind effectiveVisibility(Visibility.Kind own)
 	{
@@ -80,8 +79,10 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	override void visit(AST.ThrowStatement t)
 	{
 		AST.NewExp ne = t.exp.isNewExp();
-		if (ne)
+
+		if (ne) {
 			thrown ~= to!string(ne.newtype.toChars());
+		}
 	
 		super.visit(t);
 	}
@@ -89,8 +90,10 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	override void visit(AST.CallExp call)
 	{
 		const enforced = enforcedExceptionType!AST(call.e1);
-		if (enforced !is null)
+
+		if (enforced !is null) {
 			thrown ~= enforced;
+		}
 
 		super.visit(call);
 	}
@@ -101,7 +104,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		scope (exit)
 			nestedFunc--;
 
-		import std.stdio : writeln, writefln;
+		import std.stdio : writeln;
 		import std.conv : to;
 		import std.algorithm.searching : canFind, any, find;
 		import dmd.dsymbol : Visibility;
@@ -111,6 +114,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.array : array;
 
 		const isPublic = effectiveVisibility(d.visibility.kind) == Visibility.Kind.public_;
+
 		if (d.comment is null || d.fbody is null || !isPublic)
 		{
 			super.visit(d);
@@ -123,16 +127,21 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			// d.parameters is only filled by semantic analysis, the type has them in both cases
 			auto tf = d.type.isTypeFunction();
 			string[] params;
-			if (tf)
-				foreach (_, p; tf.parameterList)
-					if (p.ident !is null)
+
+			if (tf) {
+				foreach (_, p; tf.parameterList) {
+					if (p.ident !is null) {
 						params ~= to!string(p.ident.toString());
+			}
+				}
+					}
 
 			auto comment = setLastDdocParams(d, ddocText(d.comment));
 			checkDdocParams(d, params, null);
 
 			const isMissingReturns = tf && tf.next != Type.tvoid && d.comment
 				&& !comment.isDitto && !comment.sections.any!(s => s.name == "Returns");
+
 			if (isMissingReturns)
 			{
 				const typeRange = typeBeforeName(source, nameRange(d)[0]);
@@ -142,10 +151,14 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		}
 		
 		super.visit(d);
-		if (nestedFunc == 1)
-			foreach (t; thrown)
-				if (!hasThrowSection(ddocText(d.comment)))
+
+		if (nestedFunc == 1) {
+			foreach (t; thrown) {
+				if (!hasThrowSection(ddocText(d.comment))) {
 					addErrorMessage(nameRange(d), MISSING_THROW_KEY, MISSING_THROW_MESSAGE.format(t));
+				}
+			}
+		}
 	}
 
 	override void visit(AST.TemplateDeclaration d)
@@ -156,15 +169,18 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : find, canFind;
 		import std.array : array;
 
-		if (d.comment is null)
+		if (d.comment is null) {
 			return;
+		}
 
 		// A `template` inside another public `template` declaration will have visibility undefined
 		// Check that as well as it's part of the public template
 		const isNested = withinTemplate && d.visibility.kind == Visibility.Kind.undefined;
 		const isPublic = !isNested && effectiveVisibility(d.visibility.kind) == Visibility.Kind.public_;
-		if (!isNested && !isPublic)
+
+		if (!isNested && !isPublic) {
 			return;
+		}
 
 		if (isPublic)
 		{
@@ -174,9 +190,11 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			templateParams.length = 0;
 		}
 
-		foreach (p; *d.origParameters)
-			if (!canFind(templateParams, to!string(p.ident.toString())))
+		foreach (p; *d.origParameters) {
+			if (!canFind(templateParams, to!string(p.ident.toString()))) {
 				templateParams ~= to!string(p.ident.toString());
+		}
+			}
 
 		super.visit(d);
 
@@ -198,11 +216,15 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.algorithm.iteration : map, filter;
 		import std.array : array;
 
-        if (!d.members || d.members.length != 1)
-            return false;
+        if (!d.members || d.members.length != 1) {
+         return false;
+        }
+
         AST.Dsymbol onemember = (*d.members)[0];
-        if (onemember.ident != d.ident)
-            return false;
+
+        if (onemember.ident != d.ident) {
+         return false;
+        }
 
         if (AST.FuncDeclaration fd = onemember.isFuncDeclaration())
         {
@@ -210,41 +232,50 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 			const paramSection = comment.sections.find!(s => s.name == "Params");
 			auto tf = fd.type.isTypeFunction();
 
-			if (tf)
+			if (tf) {
 				foreach (idx, p; tf.parameterList)
 				{
 					// an unnamed parameter can only document a template parameter through its type
 					if (p.ident !is null)
 					{
 						const name = to!string(p.ident.toString());
+
 						if (!paramSection.empty &&
 							!canFind(paramSection[0].mapping.map!(a => a[0]).array, name) &&
-							!canFind(funcParams, name))
+							!canFind(funcParams, name)) {
 								funcParams ~= name;
+							}
 
 						lastSeenFun.params[name] = true;
 					}
 
 					auto ti = p.type.isTypeIdentifier();
-					if (ti is null)
+
+					if (ti is null) {
 						continue;
+					}
 
 					templateParams = templateParams.filter!(a => a != to!string(ti.ident.toString())).array;
 					lastSeenFun.params[to!string(ti.ident.toString())] = true;
 				}
+			}
+
             return true;
         }
 
-        if (AST.AggregateDeclaration ad = onemember.isAggregateDeclaration())
-            return true;
+        if (AST.AggregateDeclaration ad = onemember.isAggregateDeclaration()) {
+         return true;
+        }
 
         if (AST.VarDeclaration vd = onemember.isVarDeclaration())
         {
-            if (d.constraint)
-                return false;
+            if (d.constraint) {
+             return false;
+            }
             
-			if (vd._init)
-                return true;
+			if (vd._init) {
+				return true;
+			}
         }
 
         return false;
@@ -258,19 +289,24 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		import std.array : array;
 
 		const comment = parseComment(commentText, null);
+
 		if (withinTemplate)
 		{
 			const paramSection = comment.sections.find!(s => s.name == "Params");
-			if (!paramSection.empty)
+
+			if (!paramSection.empty) {
 				lastSeenFun.ddocParams ~= paramSection[0].mapping.map!(a => a[0]).array;
+			}
 		}
 		else if (!comment.isDitto)
 		{
 			// check old function for invalid ddoc params
-			if (lastSeenFun.active)
+			if (lastSeenFun.active) {
 				postCheckSeenDdocParams();
+			}
 
 			const paramSection = comment.sections.find!(s => s.name == "Params");
+
 			if (paramSection.empty)
 			{
 				lastSeenFun = Function(true, nameRange(declaration), null);
@@ -296,21 +332,21 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	extern(D) void checkDdocParams(AST.Dsymbol declaration, string[] params, string[] templateParams)
 	{
 		import std.array : array;
-		import std.algorithm.searching : canFind, countUntil;
+		import std.algorithm.searching : canFind;
 		import std.algorithm.iteration : map;
-		import std.algorithm.mutation : remove;
-		import std.range : indexed, iota;
 
-		if (lastSeenFun.active && !params.empty)
+		if (lastSeenFun.active && !params.empty) {
 			foreach (p; params)
 			{
 
-				if (!lastSeenFun.ddocParams.canFind(p))
+				if (!lastSeenFun.ddocParams.canFind(p)) {
 					addErrorMessage(parameterRange(declaration, p), MISSING_PARAMS_KEY,
 						format(MISSING_PARAMS_MESSAGE, p));
+				}
 				else
 					lastSeenFun.params[p] = true;
 			}
+		}
 
 		checkDdocParams(declaration, templateParams);
 	}
@@ -318,11 +354,13 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	extern(D) void checkDdocParams(AST.Dsymbol declaration, string[] templateParams)
 	{
 		import std.algorithm.searching : canFind;
+
 		foreach (p; templateParams)
 		{
-			if (!lastSeenFun.ddocParams.canFind(p))
+			if (!lastSeenFun.ddocParams.canFind(p)) {
 				addErrorMessage(parameterRange(declaration, p), MISSING_PARAMS_KEY,
 					format(MISSING_TEMPLATE_PARAMS_MESSAGE, p));
+			}
 			else
 				lastSeenFun.params[p] = true;
 		}
@@ -348,11 +386,14 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		if (lastSeenFun.active)
-		foreach (p; lastSeenFun.ddocParams)
-			if (p !in lastSeenFun.params)
+		if (lastSeenFun.active) {
+			foreach (p; lastSeenFun.ddocParams) {
+			if (p !in lastSeenFun.params) {
 				addErrorMessage(lastSeenFun.nameRange, NON_EXISTENT_PARAMS_KEY,
 					NON_EXISTENT_PARAMS_MESSAGE.format(p));
+		}
+		}
+			}
 
 		lastSeenFun.active = false;
 	}
@@ -374,6 +415,7 @@ extern(C++) class ProperlyDocumentedPublicFunctions(AST) : BaseAnalyzerDmd
 		// Stores actual function params that are also documented
 		bool[string] params;
 	}
+
 	Function lastSeenFun;
 }
 
@@ -388,10 +430,12 @@ private string ddocText(const(char)* comment)
 	const text = to!string(comment);
 	const indent = text.lineSplitter
 		.filter!(line => line.strip.length > 0)
-		.map!(line => line.length - line.stripLeft.length)
+		.map!(line => cast(ptrdiff_t) line.length - line.stripLeft.length)
 		.fold!min(size_t.max);
-	if (indent == 0 || indent == size_t.max)
+
+	if (indent == 0 || indent == size_t.max) {
 		return text;
+	}
 
 	return text.lineSplitter
 		.map!(line => line.length < indent ? line.stripLeft : line[indent .. $])
@@ -402,14 +446,18 @@ private string ddocText(const(char)* comment)
 private string enforcedExceptionType(AST)(AST.Expression callee)
 {
 	auto identifier = callee.isIdentifierExp();
-	if (identifier !is null)
+
+	if (identifier !is null) {
 		return identifier.ident.toString() == "enforce" ? "Exception" : null;
+	}
 
 	auto scopeExp = callee.isScopeExp();
 	auto instance = scopeExp is null ? null : scopeExp.sds.isTemplateInstance();
+
 	if (instance is null || instance.name.toString() != "enforce" || instance.tiargs is null
-		|| instance.tiargs.length == 0)
-		return null;
+		|| instance.tiargs.length == 0) {
+			return null;
+		}
 
 	return to!string((*instance.tiargs)[0].toChars());
 }

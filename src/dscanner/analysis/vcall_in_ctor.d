@@ -92,6 +92,7 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
         isFinal = (stgDecl.stc & STC.final_) != 0;
 
         bool oldStg;
+
         if (contexts.length > 0)
         {
             oldStg = currentContext.hasNonVirtualStg;
@@ -101,8 +102,10 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
         super.visit(stgDecl);
 
         isFinal = oldFinal;
-        if (contexts.length > 0)
-            currentContext.hasNonVirtualStg = oldStg;
+
+        if (contexts.length > 0) {
+         currentContext.hasNonVirtualStg = oldStg;
+        }
     }
 
     override void visit(AST.FuncDeclaration funcDecl)
@@ -114,6 +117,7 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
         }
 
         bool hasVirtualBody;
+
         if (funcDecl.fbody !is null)
         {
             auto funcBody = funcDecl.fbody.isCompoundStatement();
@@ -154,12 +158,15 @@ extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
     {
         super.visit(callExp);
 
-        if (contexts.length == 0)
-            return;
+        if (contexts.length == 0) {
+         return;
+        }
 
         auto identExp = callExp.e1.isIdentifierExp();
-        if (!currentContext.inCtor || identExp is null)
-            return;
+
+        if (!currentContext.inCtor || identExp is null) {
+         return;
+        }
 
         string funcCall = cast(string) identExp.ident.toString();
         ctorCalls ~= CallContext(funcCall, [identExp.loc.fileOffset, identExp.loc.fileOffset + funcCall.length]);

@@ -49,9 +49,11 @@ extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VisibilityDeclaration vd)
 	{
-		if (currVisibility == vd.visibility.kind)
-		addErrorMessage([vd.loc.fileOffset, tokenAt(source, vd.loc.fileOffset).end], KEY,
+		if (currVisibility == vd.visibility.kind) {
+			addErrorMessage([vd.loc.fileOffset, tokenAt(source, vd.loc.fileOffset).end], KEY,
 			"same visibility attribute used as defined on line %u.".format(currLine));
+		}
+
 		Visibility.Kind prevVisibility = currVisibility;
 		uint prevLine = currLine;
 		currVisibility = vd.visibility.kind;
@@ -63,7 +65,6 @@ extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 
 	enum string KEY = "dscanner.suspicious.redundant_attributes";
 }
-
 
 version(unittest)
 {

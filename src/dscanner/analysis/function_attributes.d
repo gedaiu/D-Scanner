@@ -49,12 +49,16 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
-		while (lexer.nextToken() != TOK.endOfFile)
+
+		while (lexer.nextToken() != TOK.endOfFile) {
 			tokens ~= lexer.token;
+		}
 	}
 
 	mixin visitAggregate!(AST.InterfaceDeclaration, true);
@@ -95,8 +99,9 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(fd);
 
-		if (fd.type is null)
+		if (fd.type is null) {
 			return;
+		}
 
 		string funcName = fd.ident is null ? "" : cast(string) fd.ident.toString();
 		ulong fileOffset = cast(ulong) fd.loc.fileOffset;
@@ -109,6 +114,7 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 		if (inInterface)
 		{
 			immutable bool isAbstract = (fd.storage_class & STC.abstract_) > 0;
+
 			if (isAbstract)
 			{
 				auto offset = tokens.filter!(t => t.loc.linnum >= fd.loc.linnum)
@@ -133,8 +139,10 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 		{
 			string storageTok = getConstLikeStorage(tf.mod);
 			auto bodyStartToken = TOK.leftCurly;
-			if (fd.fbody is null)
+
+			if (fd.fbody is null) {
 				bodyStartToken = TOK.semicolon;
+			}
 
 			Token[] funcTokens = tokens.filter!(t => t.loc.fileOffset > fd.loc.fileOffset)
 				.until!(t => t.value == TOK.leftCurly || t.value == bodyStartToken)
@@ -184,10 +192,13 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 						.front;
 
 					string modifier;
-					if (constLikeToken.value == TOK.const_)
+
+					if (constLikeToken.value == TOK.const_) {
 						modifier = " const";
-					else if (constLikeToken.value == TOK.inout_)
+					}
+					else if (constLikeToken.value == TOK.inout_) {
 						modifier = " inout";
+					}
 					else
 						modifier = " immutable";
 
@@ -209,14 +220,17 @@ extern (C++) class FunctionAttributeCheck(AST) : BaseAnalyzerDmd
 
 	private extern (D) string getConstLikeStorage(MOD mod)
 	{
-		if (mod & MODFlags.const_)
+		if (mod & MODFlags.const_) {
 			return "const";
+		}
 
-		if (mod & MODFlags.immutable_)
+		if (mod & MODFlags.immutable_) {
 			return "immutable";
+		}
 
-		if (mod & MODFlags.wild)
+		if (mod & MODFlags.wild) {
 			return "inout";
+		}
 
 		return null;
 	}

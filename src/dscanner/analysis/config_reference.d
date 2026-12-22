@@ -18,10 +18,13 @@ struct CheckCategory
 {
 	/// The name of the file, without `.md`
 	string file;
+
 	/// The heading of the group
 	string title;
+
 	/// What the checks of the group have in common
 	string description;
+
 	/// The dscanner.yaml names of the checks, in alphabetical order
 	string[] checks;
 }
@@ -78,10 +81,13 @@ struct CheckExample
 {
 	/// The path the example is analysed at and the files beside it, or null when any path works
 	string files;
+
 	/// Code the check reports, with a `/+ ^^^ [warn]: message +/` marker under every reported range
 	string flagged;
+
 	/// The same code written so that the check reports nothing
 	string fixed;
+
 	/// The dscanner.yaml the example needs, or null when enabling the check is enough
 	string yaml;
 }
@@ -105,6 +111,7 @@ CheckExample exampleOf(string check)
 			return CheckExample(exampleFile!(info.name ~ ".files"), exampleFile!(info.name ~ ".flagged.d"),
 				exampleFile!(info.name ~ ".fixed.d"), exampleFile!(info.name ~ ".yaml"));
 		}
+
 	default:
 		assert(false, check);
 	}
@@ -115,12 +122,15 @@ StaticAnalysisConfig exampleConfig(const CheckInfo check, const CheckExample exa
 {
 	auto config = example.yaml.length ? parseYamlConfig(example.yaml, check.name ~ ".yaml") : yamlDefaultConfig();
 
-	foreach (other; CHECKS)
-		if (other.name != check.name)
+	foreach (other; CHECKS) {
+		if (other.name != check.name) {
 			setField(config, other.field, Check.disabled);
+	}
+		}
 
-	if (!example.yaml.length)
+	if (!example.yaml.length) {
 		setField(config, check.field, Check.enabled);
+	}
 
 	return config;
 }
@@ -130,6 +140,7 @@ struct ExampleFiles
 {
 	/// The path of the example, relative to the project root
 	string analysed;
+
 	/// The other files of the project, by path
 	string[string] companions;
 }
@@ -145,15 +156,17 @@ ExampleFiles exampleFiles(string check, string description)
 
 	foreach (line; description.splitLines)
 	{
-		if (line.startsWith("analysed: "))
+		if (line.startsWith("analysed: ")) {
 			files.analysed = line["analysed: ".length .. $].strip;
+		}
 		else if (line.startsWith("--- "))
 		{
 			companion = line["--- ".length .. $].strip;
 			files.companions[companion] = "";
 		}
-		else if (companion.length)
+		else if (companion.length) {
 			files.companions[companion] ~= line ~ "\n";
+		}
 	}
 
 	return files;
@@ -193,8 +206,9 @@ string readableExample(string flagged)
 			continue;
 		}
 
-		if (warning[1].length)
+		if (warning[1].length) {
 			lines ~= indentation ~ "// warning: " ~ warning[2].replace("+/", "").strip;
+		}
 
 		insideMarker = !line.canFind("+/");
 	}
@@ -230,12 +244,40 @@ private string settingsTable(const CheckInfo check)
 		"| `exclude` | list | `[]` | Leaves out modules whose name contains one of these |",
 	];
 
-	foreach (option; check.options)
+	foreach (option; check.options) {
 		rows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
 			yamlValue(getField(defaults, option.field), option.type).tableCell,
 			option.description.sentence.tableCell);
+	}
 
 	return rows.join("\n");
+}
+
+n parts.join("\n\n");
+}
+
+private immutable(CheckInfo) checkNamed(string name)
+{
+	foreach (check; CHECKS) {
+		if (check.name == name) {
+			return check;
+	}
+		}
+
+	assert(false, name);
+}
+
+/// The Markdown file of a group: its checks with their settings and examples
+string categoryPage(const CheckCategory category)
+{
+	return [
+		"# " ~ category.title,
+		category.description,
+		"This file is generated with `dscanner --configReference README.md`. Every example in it is run by "
+			~ "the unit tests. [Back to the configuration reference](../../README.md#configuration-reference).",
+		category.checks.map!(name => "[`%s`](#%s)".format(name, name)).join(" · "),
+		category.checks.map!(name => checkSection(checkNamed(name))).join("\n\n"),
+	].join("\n\n") ~ "\n";
 }
 
 private string checkSection(const CheckInfo check)
@@ -264,45 +306,25 @@ private string checkSection(const CheckInfo check)
 	return parts.join("\n\n");
 }
 
-private immutable(CheckInfo) checkNamed(string name)
-{
-	foreach (check; CHECKS)
-		if (check.name == name)
-			return check;
-
-	assert(false, name);
-}
-
-/// The Markdown file of a group: its checks with their settings and examples
-string categoryPage(const CheckCategory category)
-{
-	return [
-		"# " ~ category.title,
-		category.description,
-		"This file is generated with `dscanner --configReference README.md`. Every example in it is run by "
-			~ "the unit tests. [Back to the configuration reference](../../README.md#configuration-reference).",
-		category.checks.map!(name => "[`%s`](#%s)".format(name, name)).join(" · "),
-		category.checks.map!(name => checkSection(checkNamed(name))).join("\n\n"),
-	].join("\n\n") ~ "\n";
-}
-
 /// The part of README.md that documents the `format` block and links every check to the file of its group
 string configReference()
 {
 	const defaults = yamlDefaultConfig();
 	string[] formatRows = ["| Setting | Type | Default | Description |", "|---|---|---|---|"];
 
-	foreach (option; FORMAT_OPTIONS)
+	foreach (option; FORMAT_OPTIONS) {
 		formatRows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
 			yamlValue(getField(defaults, option.field), option.type).tableCell,
 			option.description.sentence.tableCell);
+	}
 
 	string[] groups;
 
-	foreach (category; CATEGORIES)
+	foreach (category; CATEGORIES) {
 		groups ~= "#### [%s](%s/%s.md)\n\n%s\n\n%s".format(category.title, CHECKS_FOLDER, category.file,
 			category.description, category.checks.map!(name => "[`%s`](%s/%s.md#%s)".format(name,
 			CHECKS_FOLDER, category.file, name)).join(" · "));
+	}
 
 	return [
 		"### The `format` block",
@@ -340,8 +362,9 @@ unittest
 
 	string[] known;
 
-	foreach (check; CHECKS)
+	foreach (check; CHECKS) {
 		known ~= check.name;
+	}
 
 	assert(grouped.sort.array == known.sort.array, "CATEGORIES must list every check exactly once");
 }
@@ -396,8 +419,9 @@ unittest
 	{
 		const example = exampleOf(check.name);
 
-		if (!example.flagged.length || !example.fixed.length)
+		if (!example.flagged.length || !example.fixed.length) {
 			missing ~= check.name;
+		}
 	}
 
 	assert(!missing.length, "Checks without docs/examples files: " ~ missing.join(", "));
@@ -415,21 +439,25 @@ unittest
 	{
 		const example = exampleOf(check.name);
 
-		if (!example.flagged.length || !example.fixed.length)
+		if (!example.flagged.length || !example.fixed.length) {
 			continue;
+		}
 
 		const config = exampleConfig(check, example);
 
-		if (!example.flagged.canFind("[warn]: "))
+		if (!example.flagged.canFind("[warn]: ")) {
 			failures ~= "%s.flagged.d has no [warn] marker".format(check.name);
+		}
 
 		auto files = exampleFiles(check.name, example.files);
 
-		foreach (kind, code; ["flagged": example.flagged, "fixed": example.fixed])
+		foreach (kind, code; ["flagged": example.flagged, "fixed": example.fixed]) {
 			try
 				assertAnalyzerWarningsDMDAt(files.analysed, code, config, false, files.companions);
-			catch (AssertError error)
+			catch (AssertError error) {
 				failures ~= "%s.%s.d: %s".format(check.name, kind, error.msg);
+			}
+		}
 	}
 
 	assert(!failures.length, failures.join("\n\n"));

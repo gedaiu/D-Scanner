@@ -30,14 +30,17 @@ extern (C++) class LengthSubtractionCheck(AST) : BaseAnalyzerDmd
 		super.visit(minExpr);
 
 		auto left = minExpr.e1.isDotIdExp();
-		if (left is null || left.ident is null)
-			return;
 
-		if (left.ident.toString() == "length")
+		if (left is null || left.ident is null) {
+			return;
+		}
+
+		if (left.ident.toString() == "length") {
 			addErrorMessage(
 				extentOf(source, minExpr), KEY, MSG,
 				[AutoFix.insertionAt(left.e1.loc.fileOffset, "cast(ptrdiff_t) ")]
 			);
+		}
 	}
 }
 

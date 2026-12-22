@@ -56,13 +56,16 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 		import std.range : empty, front;
 
-		if (aggregate.ident is null || aggregate.isAnonymous())
+		if (aggregate.ident is null || aggregate.isAnonymous()) {
 			return;
+		}
 
 		const name = aggregate.ident.toString().idup;
 		auto suffix = vagueTypeSuffixes.find!(candidate => name.endsWith(candidate));
-		if (!suffix.empty)
+
+		if (!suffix.empty) {
 			addErrorMessage(nameRange(aggregate), KEY, TYPE_SUFFIX_MESSAGE.format(name, suffix.front));
+		}
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
@@ -76,8 +79,10 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 	/// Annotated fields are usually serialized, so their name is part of the wire format
 	override void visit(AST.VarDeclaration variable)
 	{
-		if (annotationDepth == 0)
+		if (annotationDepth == 0) {
 			reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
+		}
+
 		super.visit(variable);
 	}
 
@@ -86,16 +91,21 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		foreach (statement; declarators.statements[])
 		{
 			auto variable = statement.isExpStatement().exp.isDeclarationExp().declaration.isVarDeclaration();
-			if (variable !is null)
+
+			if (variable !is null) {
 				reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
+			}
 		}
+
 		super.visit(declarators);
 	}
 
 	override void visit(AST.IfStatement conditional)
 	{
-		if (conditional.param !is null && conditional.param.ident !is null)
+		if (conditional.param !is null && conditional.param.ident !is null) {
 			reportIfVague(conditional.param.ident.toString(), conditional.param.loc.fileOffset);
+		}
+
 		super.visit(conditional);
 	}
 
@@ -115,11 +125,17 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-		if (func !is null && func.ident == templ.ident)
+
+		if (func !is null && func.ident == templ.ident) {
 			reportIfVagueSignature(func);
+		}
+
 		auto aggregate = isEponymousFunction ? (*templ.members)[0].isAggregateDeclaration() : null;
-		if (aggregate !is null && aggregate.ident == templ.ident)
+
+		if (aggregate !is null && aggregate.ident == templ.ident) {
 			reportIfVagueType(aggregate);
+		}
+
 		super.visit(templ);
 	}
 
@@ -130,8 +146,10 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		reportIfVague(func.ident.toString(), func.loc.fileOffset);
 		auto signature = func.type ? func.type.isTypeFunction() : null;
 		auto parameters = signature && signature.parameterList.parameters ? (*signature.parameterList.parameters)[] : null;
-		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
+
+		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null)) {
 			reportIfVague(parameter.ident.toString(), parameter.loc.fileOffset);
+		}
 	}
 
 	extern (D) private void reportIfVague(const(char)[] name, size_t declarationOffset)
@@ -139,8 +157,9 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.searching : canFind;
 		import std.format : format;
 
-		if (vagueNames.canFind(name))
+		if (vagueNames.canFind(name)) {
 			addErrorMessage(identifierRange(declarationOffset, name), KEY, MESSAGE.format(name));
+		}
 	}
 }
 

@@ -53,11 +53,13 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		auto cases = new CaseCounter!AST;
 		stmt._body.accept(cases);
 		const field = tagAccess(stmt.condition).field;
+
 		if (field !is null && cases.count >= minBranches && !isIgnoredDispatch(cases.values))
 		{
 			const keyword = findToken(source, stmt.loc.fileOffset, TOK.switch_);
 			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(field));
 		}
+
 		super.visit(stmt);
 	}
 
@@ -70,22 +72,29 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		auto chain = ifChain(stmt);
 		const comparisons = chain.map!(link => comparedTagAccesses(link.condition)).array;
 		const values = chain.map!(link => comparedValue(link.condition)).array;
+
 		if (comparisons.length >= minBranches && !isIgnoredDispatch(values))
 		{
 			auto dispatched = comparisons[0].find!(candidate => comparisons.all!(links => links.canFind(candidate)));
-			if (dispatched.length > 0)
+
+			if (dispatched.length > 0) {
 				addErrorMessage(
 					[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
 					KEY, format!MESSAGE(dispatched[0].field));
+			}
 		}
+
 		visitBranches(stmt);
 	}
 
 	extern (D) private AST.IfStatement[] ifChain(AST.IfStatement head)
 	{
 		AST.IfStatement[] chain;
-		for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement())
+
+		for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement()) {
 			chain ~= link;
+		}
+
 		return chain;
 	}
 
@@ -95,8 +104,11 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		import std.array : array;
 
 		auto equality = condition.isEqualExp();
-		if (equality is null || equality.op != EXP.equal)
+
+		if (equality is null || equality.op != EXP.equal) {
 			return [];
+		}
+
 		return [tagAccess(equality.e1), tagAccess(equality.e2)].filter!(access => access.field !is null).array;
 	}
 
@@ -106,8 +118,11 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		import std.string : fromStringz;
 
 		auto equality = condition.isEqualExp();
-		if (equality is null)
+
+		if (equality is null) {
 			return null;
+		}
+
 		auto value = tagAccess(equality.e1).field is null ? equality.e1 : equality.e2;
 		return fromStringz(value.toChars()).idup;
 	}
@@ -116,11 +131,16 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	{
 		stmt.condition.accept(this);
 		stmt.ifbody.accept(this);
-		if (stmt.elsebody is null)
+
+		if (stmt.elsebody is null) {
 			return;
+		}
+
 		auto elseIf = stmt.elsebody.isIfStatement();
-		if (elseIf is null)
+
+		if (elseIf is null) {
 			stmt.elsebody.accept(this);
+		}
 		else
 			visitBranches(elseIf);
 	}
@@ -131,8 +151,11 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 		import std.string : fromStringz;
 
 		auto member = expression.isDotIdExp();
-		if (member is null || !tagNames.canFind(member.ident.toString()))
+
+		if (member is null || !tagNames.canFind(member.ident.toString())) {
 			return TagAccess();
+		}
+
 		return TagAccess(fromStringz(member.e1.toChars()).idup, member.ident.toString().idup);
 	}
 }

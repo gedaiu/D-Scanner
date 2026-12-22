@@ -44,8 +44,11 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	{
 		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
 		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-		if (func !is null && func.ident == templ.ident)
+
+		if (func !is null && func.ident == templ.ident) {
 			checkParameters(func);
+		}
+
 		super.visit(templ);
 	}
 
@@ -59,19 +62,26 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.NewAnonClassExp newExp)
 	{
-		foreach (argument; newExp.arguments ? (*newExp.arguments)[] : null)
-			if (!isLabelledInSource(argument.loc.fileOffset))
+		foreach (argument; newExp.arguments ? (*newExp.arguments)[] : null) {
+			if (!isLabelledInSource(argument.loc.fileOffset)) {
 				checkArgument(argument);
+		}
+			}
+
 		super.visit(newExp);
 	}
 
 	extern (D) private void checkParameters(AST.FuncDeclaration func)
 	{
 		auto parameters = func.type.isTypeFunction().parameterList.parameters;
-		if (parameters is null || isExempt(func))
+
+		if (parameters is null || isExempt(func)) {
 			return;
-		foreach (parameter; (*parameters)[])
+		}
+
+		foreach (parameter; (*parameters)[]) {
 			checkParameter(parameter);
+		}
 	}
 
 	override void visit(AST.CtorDeclaration ctor)
@@ -81,8 +91,10 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CallExp call)
 	{
-		if (!isIgnoredCall(call))
+		if (!isIgnoredCall(call)) {
 			checkArguments(call.arguments, call.names);
+		}
+
 		super.visit(call);
 	}
 
@@ -105,9 +117,11 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void checkArguments(AST.Expressions* arguments, AST.ArgumentLabels* names)
 	{
-		foreach (index, argument; arguments ? (*arguments)[] : null)
-			if (!isNamed(names, index))
+		foreach (index, argument; arguments ? (*arguments)[] : null) {
+			if (!isNamed(names, index)) {
 				checkArgument(argument);
+		}
+			}
 	}
 
 	extern (D) private static bool isNamed(AST.ArgumentLabels* names, size_t argumentIndex)
@@ -125,8 +139,10 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void checkArgument(AST.Expression argument)
 	{
 		auto boolLiteral = argument.isIntegerExp();
-		if (boolLiteral is null || boolLiteral.type is null || boolLiteral.type.ty != TY.Tbool)
+
+		if (boolLiteral is null || boolLiteral.type is null || boolLiteral.type.ty != TY.Tbool) {
 			return;
+		}
 
 		const literal = boolLiteral.getInteger() ? "true" : "false";
 		addErrorMessage(
@@ -136,8 +152,9 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void checkParameter(AST.Parameter parameter)
 	{
-		if (parameter.ident is null || parameter.type.ty != TY.Tbool)
+		if (parameter.ident is null || parameter.type.ty != TY.Tbool) {
 			return;
+		}
 
 		const name = cast(string) parameter.ident.toString();
 		addErrorMessage(

@@ -17,6 +17,7 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "The imports are not sorted in alphabetical order";
 	mixin AnalyzerInfo!"imports_sortedness";
 	alias visit = BaseAnalyzerDmd.visit;
+
 	// alias visit = BaseAnalyzerDmd!AST.visit;
 
 	///
@@ -39,7 +40,6 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 	mixin ScopedVisit!(AST.ScopeStatement);
 	mixin ScopedVisit!(AST.ConditionalDeclaration);
 
-
 	override void visit(AST.VarDeclaration vd)
 	{
 		imports[level] = [];
@@ -53,15 +53,18 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 
 		string importModuleName = i.packages.map!(a => a.toString().dup).join(".");
 
-		if (importModuleName != "")
+		if (importModuleName != "") {
 			importModuleName ~= "." ~ i.id.toString();
+		}
 		else
 			importModuleName ~= i.id.toString();
 
 		const size_t[2] moduleRange = [i.loc.fileOffset, qualifiedNameEnd(source, i.loc.fileOffset)];
+
 		if (i.names.length)
 		{
 			size_t cursor = findToken(source, moduleRange[1], TOK.colon).end;
+
 			foreach (index, name; i.names)
 			{
 				// `a = foo` is sorted by and reported from its alias `a`
@@ -113,8 +116,11 @@ private:
 
 		// one warning per import declaration, which dmd splits into one Import per module
 		const declarationEnd = findToken(source, i.loc.fileOffset, TOK.semicolon).start;
-		if (declarationEnd == reportedDeclarationEnd)
+
+		if (declarationEnd == reportedDeclarationEnd) {
 			return;
+		}
+
 		reportedDeclarationEnd = declarationEnd;
 
 		// a module out of place is reported on its name rather than on the selected symbols

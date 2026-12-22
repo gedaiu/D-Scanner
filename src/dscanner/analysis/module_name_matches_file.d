@@ -32,12 +32,15 @@ extern (C++) class ModuleNameMatchesFileCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm.comparison : among;
 		import std.format : format;
 
-		if (mod.md is null)
+		if (mod.md is null) {
 			return;
+		}
 
 		const moduleName = getModuleName(mod.md);
-		if (fileName.among("", "stdin", "stdin.d") || modulePathMatches(moduleName, fileName))
+
+		if (fileName.among("", "stdin", "stdin.d") || modulePathMatches(moduleName, fileName)) {
 			return;
+		}
 
 		moduleText = cast(const(char)[]) mod.src[0 .. $ - 1];
 		const moduleKeyword = findToken(moduleText, mod.md.loc.fileOffset, TOK.module_);

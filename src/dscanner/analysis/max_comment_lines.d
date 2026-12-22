@@ -49,8 +49,10 @@ extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
 		auto tooLong = commentBlocks(source)
 			.filter!(block => limits[block.kind] >= 0 && block.lineCount > limits[block.kind])
 			.filter!(block => !skipped.isWithin(block.firstLine[0]));
-		foreach (block; tooLong)
+
+		foreach (block; tooLong) {
 			addErrorMessage(block.firstLine, KEY, format!MESSAGE(block.lineCount, limits[block.kind]));
+		}
 	}
 }
 
@@ -69,20 +71,27 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 
 	CommentBlock[] blocks;
 	bool isBeforeFirstToken = true;
+
 	foreach (token; tokensFrom(source, 0, true))
 	{
-		if (token.value != TOK.comment)
+		if (token.value != TOK.comment) {
 			isBeforeFirstToken = false;
-		if (token.value != TOK.comment || isBeforeFirstToken)
+		}
+
+		if (token.value != TOK.comment || isBeforeFirstToken) {
 			continue;
+		}
+
 		const text = source[token.start .. token.end].stripRight;
 		const kind = kindOf(text);
 		const end = token.start + text.length;
 		const firstLineEnd = token.start + text.lineSplitter.front.length;
 		const isOwnLine = startsLine(source, token.start);
 		const isLineComment = kind == CommentKind.line || kind == CommentKind.docLine;
-		if (!isLineComment)
+
+		if (!isLineComment) {
 			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false, kind);
+		}
 		else if (isOwnLine && blocks.length && blocks[$ - 1].isOwnLine && blocks[$ - 1].kind == kind
 			&& isOnNextLine(source, blocks[$ - 1].end, token.start))
 		{
@@ -92,6 +101,7 @@ private CommentBlock[] commentBlocks(const(char)[] source)
 		else
 			blocks ~= CommentBlock([token.start, end], end, 1, isOwnLine, kind);
 	}
+
 	return blocks;
 }
 
@@ -99,14 +109,22 @@ private CommentKind kindOf(const(char)[] text)
 {
 	import std.algorithm.searching : startsWith;
 
-	if (text.startsWith("///"))
+	if (text.startsWith("///")) {
 		return CommentKind.docLine;
-	if (text.startsWith("//"))
+	}
+
+	if (text.startsWith("//")) {
 		return CommentKind.line;
-	if (text.startsWith("/**") && text != "/**/")
+	}
+
+	if (text.startsWith("/**") && text != "/**/") {
 		return CommentKind.docBlock;
-	if (text.startsWith("/++") && text != "/++/")
+	}
+
+	if (text.startsWith("/++") && text != "/++/") {
 		return CommentKind.docNesting;
+	}
+
 	return text.startsWith("/*") ? CommentKind.block : CommentKind.nesting;
 }
 
@@ -163,9 +181,11 @@ version (unittest)
 
 		auto parsed = parseDmdModule(fileName, code);
 		auto warnedLines = analyzeDmd("test.d", parsed, "test", config)[].map!(message => message.startLine).array;
-		if (warnedLines != expectedLines)
+
+		if (warnedLines != expectedLines) {
 			throw new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
 				file, line);
+		}
 	}
 }
 

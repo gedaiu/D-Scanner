@@ -55,30 +55,39 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static void collectFields(AST.Dsymbols* symbols, ref string[] fields)
 	{
-		if (symbols is null)
+		if (symbols is null) {
 			return;
+		}
 
 		foreach (symbol; (*symbols)[])
 		{
-			if (auto variable = symbol.isVarDeclaration())
+			if (auto variable = symbol.isVarDeclaration()) {
 				fields ~= variable.ident.toString().idup;
-			else if (auto attribute = symbol.isAttribDeclaration())
+			}
+			else if (auto attribute = symbol.isAttribDeclaration()) {
 				collectFields(attribute.decl, fields);
+			}
 		}
 	}
 
 	override void visit(AST.FuncDeclaration method)
 	{
 		const isMethod = fieldScopes.length > 0 && usage is null && method.ident !is null;
-		if (!isMethod)
+
+		if (!isMethod) {
 			return super.visit(method);
+		}
 
 		Usage methodUsage;
 		auto functionType = method.type ? method.type.isTypeFunction() : null;
-		if (functionType && functionType.parameterList.parameters)
-			foreach (parameter; (*functionType.parameterList.parameters)[])
-				if (parameter.ident)
+
+		if (functionType && functionType.parameterList.parameters) {
+			foreach (parameter; (*functionType.parameterList.parameters)[]) {
+				if (parameter.ident) {
 					methodUsage.variables[parameter.ident.toString().idup] = typeName(parameter.type);
+		}
+			}
+				}
 
 		usage = &methodUsage;
 		super.visit(method);
@@ -88,18 +97,24 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VarDeclaration variable)
 	{
-		if (usage !is null)
+		if (usage !is null) {
 			usage.variables[variable.ident.toString().idup] = typeName(variable.type);
+		}
+
 		super.visit(variable);
 	}
 
 	override void visit(AST.DotIdExp access)
 	{
 		auto owner = access.e1.isIdentifierExp();
-		if (usage !is null && access.e1.isThisExp())
+
+		if (usage !is null && access.e1.isThisExp()) {
 			usage.own++;
-		else if (usage !is null && owner !is null)
+		}
+		else if (usage !is null && owner !is null) {
 			countForeign(owner.ident.toString().idup);
+		}
+
 		super.visit(access);
 	}
 
@@ -107,15 +122,20 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.ReturnStatement returnStatement)
 	{
 		auto returned = returnStatement.exp ? returnStatement.exp.isIdentifierExp() : null;
-		if (usage !is null && returned !is null)
+
+		if (usage !is null && returned !is null) {
 			usage.built ~= returned.ident.toString().idup;
+		}
+
 		super.visit(returnStatement);
 	}
 
 	override void visit(AST.IdentifierExp identifier)
 	{
-		if (usage !is null && fieldScopes[$ - 1].canFind(identifier.ident.toString()))
+		if (usage !is null && fieldScopes[$ - 1].canFind(identifier.ident.toString())) {
 			usage.own++;
+		}
+
 		super.visit(identifier);
 	}
 
@@ -123,8 +143,10 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	{
 		const isOwnField = fieldScopes[$ - 1].canFind(name);
 		auto type = name in usage.variables;
-		if (!isOwnField && type !is null && !isIgnored(*type))
+
+		if (!isOwnField && type !is null && !isIgnored(*type)) {
 			usage.foreign[name]++;
+		}
 	}
 
 	extern (D) private void report(AST.FuncDeclaration method, ref Usage methodUsage)
@@ -132,9 +154,11 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		foreach (name, count; methodUsage.foreign)
 		{
 			const isEnvious = count >= minAccesses && count > methodUsage.own * ratio && !methodUsage.built.canFind(name);
-			if (isEnvious)
+
+			if (isEnvious) {
 				addErrorMessage(nameRange(method), KEY,
 					MESSAGE.format(method.ident.toString(), name, count, methodUsage.own, name));
+			}
 		}
 	}
 
@@ -149,16 +173,21 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	/// The declared type without its qualifiers, or null for an inferred `auto` type
 	extern (D) private static string typeName(AST.Type type)
 	{
-		import std.algorithm.searching : findSplitAfter, startsWith;
+		import std.algorithm.searching : startsWith;
 		import std.string : fromStringz;
 
-		if (type is null)
+		if (type is null) {
 			return null;
+		}
 
 		string name = type.toChars().fromStringz.idup;
-		foreach (qualifier; ["const(", "immutable(", "inout(", "shared("])
-			if (name.startsWith(qualifier) && name[$ - 1] == ')')
+
+		foreach (qualifier; ["const(", "immutable(", "inout(", "shared("]) {
+			if (name.startsWith(qualifier) && name[$ - 1] == ')') {
 				name = name[qualifier.length .. $ - 1];
+		}
+			}
+
 		return name;
 	}
 

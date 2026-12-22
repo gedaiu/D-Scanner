@@ -46,11 +46,13 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (skipTests) {
 			return;
+		}
 
-		if (unitTestDecl.comment() !is null)
+		if (unitTestDecl.comment() !is null) {
 			isDocumented = true;
+		}
 	}
 
 	override void visit(AST.DeprecatedDeclaration _)
@@ -60,8 +62,9 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
 	{
-		if (!hasIgnorableStorageClass(storageClassDecl.stc))
+		if (!hasIgnorableStorageClass(storageClassDecl.stc)) {
 			super.visit(storageClassDecl);
+		}
 		else
 			lastDecl = DeclarationInfo(true);
 	}
@@ -82,8 +85,9 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 			|| visibilityKind == Visibility.Kind.package_
 			|| visibilityKind == Visibility.Kind.protected_;
 
-		if (isPrivate)
+		if (isPrivate) {
 			checkLastDecl();
+		}
 		else
 			super.visit(visibilityDecl);
 	}
@@ -104,8 +108,9 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 			static if (is(NodeType == AST.TemplateDeclaration))
 			{
-				if (shouldTemplateBeSkipped(node))
+				if (shouldTemplateBeSkipped(node)) {
 					return;
+				}
 			}
 
 			bool isCommented = node.comment() !is null;
@@ -113,8 +118,10 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 			if (isCommented)
 			{
 				string comment = to!string(node.comment());
-				if (comment.strip().toLower() == "ditto")
+
+				if (comment.strip().toLower() == "ditto") {
 					return;
+				}
 			}
 
 			checkLastDecl();
@@ -135,13 +142,17 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	private bool shouldTemplateBeSkipped(AST.TemplateDeclaration templateDecl)
 	{
-		if (templateDecl.members is null)
+		if (templateDecl.members is null) {
 			return false;
+		}
 
-		foreach (member; *(templateDecl.members))
-			if (auto var = member.isVarDeclaration())
-				if (hasIgnorableStorageClass(var.storage_class))
+		foreach (member; *(templateDecl.members)) {
+			if (auto var = member.isVarDeclaration()) {
+				if (hasIgnorableStorageClass(var.storage_class)) {
 					return true;
+		}
+			}
+				}
 
 		return false;
 	}

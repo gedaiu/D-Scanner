@@ -29,17 +29,21 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.format : format;
 
-		if (isPackageFile(fileName))
+		if (isPackageFile(fileName)) {
 			return;
+		}
 
 		hasOtherDeclaration = false;
 		firstPublicImport = null;
 		collect(module_.members, false);
-		if (hasOtherDeclaration || firstPublicImport is null)
-			return;
 
-		if (module_.md is null)
+		if (hasOtherDeclaration || firstPublicImport is null) {
+			return;
+		}
+
+		if (module_.md is null) {
 			return addErrorMessage(qualifiedNameRange(firstPublicImport.loc.fileOffset), KEY, MESSAGE.format("This module"));
+		}
 
 		const nameRange = qualifiedNameRange(identifierRange(module_.md.loc.fileOffset, firstNameIdentifier(module_.md))[0]);
 		addErrorMessage(nameRange, KEY, MESSAGE.format("Module `" ~ source[nameRange[0] .. nameRange[1]] ~ "`"));
@@ -60,30 +64,41 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void collect(AST.Dsymbols* members, bool isPublic)
 	{
-		if (members is null)
+		if (members is null) {
 			return;
-		foreach (member; *members)
+		}
+
+		foreach (member; *members) {
 			collectMember(member, isPublic);
+		}
 	}
 
 	extern (D) private void collectMember(AST.Dsymbol member, bool isPublic)
 	{
 		if (auto imported = member.isImport())
 		{
-			if (isPublic && firstPublicImport is null)
+			if (isPublic && firstPublicImport is null) {
 				firstPublicImport = imported;
+			}
+
 			return;
 		}
-		if (auto visibilityDeclaration = member.isVisibilityDeclaration())
+
+		if (auto visibilityDeclaration = member.isVisibilityDeclaration()) {
 			return collect(visibilityDeclaration.decl, visibilityDeclaration.visibility.kind == AST.Visibility.Kind.public_);
-		if (isTransparentAttribute(member))
+		}
+
+		if (isTransparentAttribute(member)) {
 			return collect((cast(AST.AttribDeclaration) cast(void*) member).decl, isPublic);
+		}
+
 		if (isConditional(member))
 		{
 			auto conditionalDeclaration = cast(AST.ConditionalDeclaration) cast(void*) member;
 			collect(conditionalDeclaration.decl, isPublic);
 			return collect(conditionalDeclaration.elsedecl, isPublic);
 		}
+
 		hasOtherDeclaration = true;
 	}
 

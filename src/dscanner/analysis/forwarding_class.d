@@ -25,9 +25,11 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 
 		const collected = visitMembers(classDeclaration);
-		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target))
+
+		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target)) {
 			addErrorMessage(nameRange(classDeclaration), KEY,
 				MESSAGE.format(classDeclaration.ident.toString(), collected.target));
+		}
 	}
 
 	override void visit(AST.StructDeclaration structDeclaration)
@@ -56,8 +58,11 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.TemplateDeclaration templateDeclaration)
 	{
 		auto member = eponymousClassOrFunction(templateDeclaration);
-		if (member is null)
+
+		if (member is null) {
 			return super.visit(templateDeclaration);
+		}
+
 		member.accept(this);
 	}
 
@@ -72,8 +77,11 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.VarDeclaration variable)
 	{
 		enum nonFieldStorage = STC.static_ | STC.gshared | STC.manifest;
-		if (!((variable.storage_class | members.storageClass) & nonFieldStorage))
+
+		if (!((variable.storage_class | members.storageClass) & nonFieldStorage)) {
 			members.fieldNames ~= variable.ident.toString();
+		}
+
 		super.visit(variable);
 	}
 
@@ -88,8 +96,11 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.FuncDeclaration func)
 	{
 		const isStatic = (func.storage_class | members.storageClass) & STC.static_;
-		if (!isStatic)
+
+		if (!isStatic) {
 			members.addMethod(forwardTarget(func));
+		}
+
 		visitMembers(func);
 	}
 
@@ -126,17 +137,24 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		auto type = func.type ? func.type.isTypeFunction() : null;
 		auto parameters = type ? type.parameterList.parameters : null;
 		string[] names;
-		foreach (parameter; parameters ? (*parameters)[] : null)
-			if (parameter.ident)
+
+		foreach (parameter; parameters ? (*parameters)[] : null) {
+			if (parameter.ident) {
 				names ~= parameter.ident.toString().idup;
+		}
+			}
+
 		return names;
 	}
 
 	extern (D) private static bool hasSideEffect(AST.Expressions* arguments)
 	{
 		auto finder = new SideEffectFinder!AST;
-		foreach (argument; arguments ? (*arguments)[] : null)
+
+		foreach (argument; arguments ? (*arguments)[] : null) {
 			argument.accept(finder);
+		}
+
 		return finder.found;
 	}
 
@@ -174,9 +192,13 @@ extern (C++) private class SideEffectFinder(AST) : SemanticTimeTransitiveVisitor
 	bool found;
 
 	override void visit(AST.AssignExp) { found = true; }
+
 	override void visit(AST.BinAssignExp) { found = true; }
+
 	override void visit(AST.PreExp) { found = true; }
+
 	override void visit(AST.PostExp) { found = true; }
+
 	override void visit(AST.CallExp) { found = true; }
 }
 

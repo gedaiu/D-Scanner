@@ -32,12 +32,19 @@ private bool isUnseededRandomCall(Expression)(string name, Expression[] argument
 	const isLiteral = (size_t index) => index < argumentCount
 		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp()
 			|| isNumericVariable(index));
-	if (name == "uniform" && argumentCount == 1)
+
+	if (name == "uniform" && argumentCount == 1) {
 		return false;
-	if (name == "dice")
+	}
+
+	if (name == "dice") {
 		return argumentCount < 2 || isLiteral(0);
-	if (name == "randomSample" && argumentCount == 3)
+	}
+
+	if (name == "randomSample" && argumentCount == 3) {
 		return hasTotalLabel || arguments[2].isIntegerExp() !is null;
+	}
+
 	return randomCalls.canFind!(randomCall => randomCall.name == name && argumentCount < randomCall.argumentsWithGenerator);
 }
 
@@ -81,16 +88,22 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.IdentifierExp identifier)
 	{
 		const name = identifier.ident.toString().idup;
-		if (unittestDepth > 0 && name == globalGeneratorName)
+
+		if (unittestDepth > 0 && name == globalGeneratorName) {
 			reportName(identifier.loc.fileOffset, name);
+		}
+
 		super.visit(identifier);
 	}
 
 	override void visit(AST.DotIdExp access)
 	{
 		const name = access.ident.toString().idup;
-		if (unittestDepth > 0 && (clockNames.canFind(name) || name == globalGeneratorName))
+
+		if (unittestDepth > 0 && (clockNames.canFind(name) || name == globalGeneratorName)) {
 			reportName(access.loc.fileOffset, name);
+		}
+
 		super.visit(access);
 	}
 
@@ -108,8 +121,11 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		auto initializer = variable._init ? variable._init.isExpInitializer() : null;
 		const isNumericType = variable.type !is null && variable.type.isTypeBasic() !is null;
 		const isNumericLiteral = initializer && (initializer.exp.isIntegerExp() || initializer.exp.isRealExp());
-		if (isNumericType || isNumericLiteral)
+
+		if (isNumericType || isNumericLiteral) {
 			numericVariables ~= variable.ident.toString().idup;
+		}
+
 		super.visitVarDecl(variable);
 	}
 
@@ -122,8 +138,11 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		collector.visitFuncBody(func);
 		moduleAliases = outerAliases ~ collector.moduleAliases;
 		renamedImports = outerRenames.dup;
-		foreach (written, original; collector.renamedImports)
+
+		foreach (written, original; collector.renamedImports) {
 			renamedImports[written] = original;
+		}
+
 		super.visitFuncBody(func);
 		moduleAliases = outerAliases;
 		renamedImports = outerRenames;
@@ -135,8 +154,11 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		const writtenName = calleeName(call.e1);
 		const name = renamedImports.get(writtenName, writtenName);
 		auto arguments = callArguments(call);
-		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables))
+
+		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables)) {
 			reportName(call.e1.loc.fileOffset, writtenName, name);
+		}
+
 		super.visit(call);
 	}
 
@@ -154,12 +176,18 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp())
+		if (auto identifier = callee.isIdentifierExp()) {
 			return identifier.ident.toString().idup;
-		if (auto access = callee.isDotIdExp())
+		}
+
+		if (auto access = callee.isDotIdExp()) {
 			return access.ident.toString().idup;
-		if (auto templated = callee.isDotTemplateInstanceExp())
+		}
+
+		if (auto templated = callee.isDotTemplateInstanceExp()) {
 			return templated.ti.name.toString().idup;
+		}
+
 		auto scoped = callee.isScopeExp();
 		auto instance = scoped ? scoped.sds.isTemplateInstance() : null;
 		return instance ? instance.name.toString().idup : null;
@@ -177,6 +205,7 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		for (; receiver.isDotIdExp() !is null; receiver = receiver.isDotIdExp().e1)
 		{
 		}
+
 		auto root = receiver.isIdentifierExp();
 		return root !is null && (root.ident.toString() == "std" || moduleAliases.canFind(root.ident.toString()));
 	}
@@ -188,8 +217,11 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void reportName(size_t searchStart, string name, string reportedName = null)
 	{
 		const token = findIdentifier(source, searchStart, name);
-		if (reportedName)
+
+		if (reportedName) {
 			return addErrorMessage([token.start, token.end], KEY, format!MESSAGE(reportedName));
+		}
+
 		addErrorMessage([token.start, token.end], KEY, format!MESSAGE(name));
 	}
 }

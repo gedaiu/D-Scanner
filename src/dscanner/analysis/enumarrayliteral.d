@@ -23,7 +23,6 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 	override void visit(AST.VarDeclaration vd)
     {
 		import dmd.astenums : STC, InitKind;
-		import std.string : toStringz;
 
 		string message = "This enum may lead to unnecessary allocation at run-time. Use 'static immutable "
 							~ vd.ident.toString().idup() ~ " = [ ...' instead.";
@@ -34,8 +33,9 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 			size_t[2] range = [vd._init.loc.fileOffset, balancedEnd(source, vd._init.loc.fileOffset, vd._init.loc.fileOffset)];
 			AutoFix[] fixes;
 
-			if (isStaticallyInitializable(vd._init.isArrayInitializer))
+			if (isStaticallyInitializable(vd._init.isArrayInitializer)) {
 				fixes = [AutoFix.replacement(fileOffset, fileOffset + 4, "static immutable", "Replace enum with static immutable")];
+			}
 
 			addErrorMessage(range, KEY, message, fixes);
 		}
@@ -50,8 +50,9 @@ extern (C++) class EnumArrayVisitor(AST) : BaseAnalyzerDmd
 		import dmd.tokens : EXP;
 		import std.algorithm : all;
 
-		if (initializer is null)
+		if (initializer is null) {
 			return false;
+		}
 
 		const hasKeys = !initializer.index[].all!(key => key is null);
 		const hasCalls = !initializer.value[].all!((element) {

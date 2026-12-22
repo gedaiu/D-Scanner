@@ -48,8 +48,10 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0,  errorSinkNull, &global.compileEnv);
 
@@ -63,7 +65,7 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 
 	private void checkBraces()
 	{
-		foreach (i; 1 .. tokens.length - 1)
+		foreach (i; 1 .. cast(ptrdiff_t) tokens.length - 1)
 		{
 			const curLine = tokens[i].loc.linnum;
 			const prevTokenLine = tokens[i - 1].loc.linnum;
@@ -71,27 +73,32 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 			if (tokens[i].value == TOK.leftCurly && curLine == prevTokenLine)
 			{
 				// ignore struct initialization
-				if (tokens[i - 1].value == TOK.assign)
+				if (tokens[i - 1].value == TOK.assign) {
 					continue;
+				}
 
 				// ignore duplicate braces
-				if (tokens[i - 1].value == TOK.leftCurly && tokens[i - 2].loc.linnum != curLine)
+				if (tokens[i - 1].value == TOK.leftCurly && tokens[i - 2].loc.linnum != curLine) {
 					continue;
+				}
 
 				// ignore inline { } braces
-				if (curLine != tokens[i + 1].loc.linnum)
+				if (curLine != tokens[i + 1].loc.linnum) {
 					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
+				}
 			}
 
 			if (tokens[i].value == TOK.rightCurly && curLine == prevTokenLine)
 			{
 				// ignore duplicate braces
-				if (tokens[i-1].value == TOK.rightCurly && tokens[i - 2].loc.linnum != curLine)
+				if (tokens[i-1].value == TOK.rightCurly && tokens[i - 2].loc.linnum != curLine) {
 					continue;
+				}
 
 				// ignore inline { } braces
-				if (!tokens[0 .. i].retro.until!(t => t.loc.linnum != curLine).canFind!(t => t.value == TOK.leftCurly))
+				if (!tokens[0 .. i].retro.until!(t => t.loc.linnum != curLine).canFind!(t => t.value == TOK.leftCurly)) {
 					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
+				}
 			}
 		}
 	}

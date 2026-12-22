@@ -35,15 +35,15 @@ private static immutable httpCalls = [
 	HttpCall("connectHTTP", 4, vibeModules),
 ];
 
-private bool isEnabledBy(const string[][] importedModules, immutable string[][] enablingModules)
-{
-	return enablingModules.any!(enabling => importedModules.any!(imported => enabling.startsWith(imported)));
-}
-
 private bool isCallWithoutConnection(const string[][] importedModules, string name, size_t argumentCount)
 {
 	return httpCalls.canFind!(call => call.name == name && argumentCount < call.argumentsWithConnection
 			&& importedModules.isEnabledBy(call.enablingModules));
+}
+
+private bool isEnabledBy(const string[][] importedModules, immutable string[][] enablingModules)
+{
+	return enablingModules.any!(enabling => importedModules.any!(imported => enabling.startsWith(imported)));
 }
 
 /**
@@ -101,8 +101,11 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 		aliasCollector.visitFuncBody(func);
 		moduleAliases = outerAliases ~ aliasCollector.moduleAliases;
 		renamedImports = outerRenames.dup;
-		foreach (written, original; aliasCollector.renamedImports)
+
+		foreach (written, original; aliasCollector.renamedImports) {
 			renamedImports[written] = original;
+		}
+
 		super.visitFuncBody(func);
 		moduleAliases = outerAliases;
 		renamedImports = outerRenames;
@@ -116,11 +119,13 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 		const hasReceiverArgument = receiver && !isModulePath(receiver);
 		const argumentCount = (call.arguments ? call.arguments.length : 0) + hasReceiverArgument;
 		const isLocalFile = hasReceiverArgument && !receiver.isStringExp() && needsStringReceiver(name);
+
 		if (!isLocalFile && !hasConnectionLabel(call) && isCallWithoutConnection(importedModules, name, argumentCount))
 		{
 			const token = findIdentifier(source, call.e1.loc.fileOffset, writtenName);
 			addErrorMessage([token.start, token.end], KEY, format!MESSAGE(name));
 		}
+
 		super.visit(call);
 	}
 
@@ -132,12 +137,18 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private static string calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp())
+		if (auto identifier = callee.isIdentifierExp()) {
 			return identifier.ident.toString().idup;
-		if (auto access = callee.isDotIdExp())
+		}
+
+		if (auto access = callee.isDotIdExp()) {
 			return access.ident.toString().idup;
-		if (auto templated = callee.isDotTemplateInstanceExp())
+		}
+
+		if (auto templated = callee.isDotTemplateInstanceExp()) {
 			return templated.ti.name.toString().idup;
+		}
+
 		auto scoped = callee.isScopeExp();
 		auto instance = scoped ? scoped.sds.isTemplateInstance() : null;
 		return instance ? instance.name.toString().idup : null;
@@ -155,9 +166,13 @@ extern (C++) class HttpTimeoutCheck(AST) : BaseAnalyzerDmd
 		for (; receiver.isDotIdExp() !is null; receiver = receiver.isDotIdExp().e1)
 		{
 		}
+
 		auto root = receiver.isIdentifierExp();
-		if (root is null)
+
+		if (root is null) {
 			return false;
+		}
+
 		const rootName = root.ident.toString();
 		return rootName == "std" || moduleAliases.canFind(rootName)
 			|| importedModules.any!(imported => imported[0] == rootName);

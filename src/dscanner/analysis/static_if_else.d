@@ -47,26 +47,32 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 		auto bytes = readFile(fileName) ~ '\0';
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, 1, errorSinkNull, &global.compileEnv);
-		while (lexer.nextToken() != TOK.endOfFile)
+
+		while (lexer.nextToken() != TOK.endOfFile) {
 			tokens ~= lexer.token;
+		}
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
 	{
-		if (shouldIgnoreDecl(userAttribute, KEY))
+		if (shouldIgnoreDecl(userAttribute, KEY)) {
 			return;
+		}
 
 		super.visit(userAttribute);
 	}
 
 	override void visit(AST.Module mod)
 	{
-		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY))
+		if (shouldIgnoreDecl(mod.userAttribDecl(), KEY)) {
 			return;
+		}
 
 		super.visit(mod);
 	}
@@ -83,8 +89,9 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 		s.condition.accept(this);
 
-		if (s.ifbody)
-            s.ifbody.accept(this);
+		if (s.ifbody) {
+			s.ifbody.accept(this);
+		}
         
 		if (s.elsebody)
 		{
@@ -104,11 +111,13 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 				string braceStart = " {" ~ lineTerminator ~ "\t";
 				string braceEnd = "}" ~ lineTerminator;
+
 				for (int i = 0; i < tabSize - 1; i++)
 				{
 					braceStart ~= '\t';
 					braceEnd ~= '\t';
 				}
+
 				braceStart ~= '\t';
 
 				auto fileOffsets = tokenRange.find!(t => t.value == TOK.else_)
@@ -118,17 +127,24 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 				AutoFix autofix2 =
 					AutoFix.insertionAt(ifStmt.endloc.fileOffset, braceEnd, "Wrap '{}' block around 'if'");
-				foreach (fileOffset; fileOffsets)
+
+				foreach (fileOffset; fileOffsets) {
 					autofix2 = autofix2.concat(AutoFix.insertionAt(fileOffset, "\t"));
+				}
+
 				autofix2 = autofix2.concat(AutoFix.insertionAt(ifStmt.loc.fileOffset, braceStart));
 
 				auto ifRange = tokenRange.find!(t => t.loc.fileOffset >= ifStmt.ifbody.loc.fileOffset)
 					.array;
+
 				if (ifRange[0].value == TOK.leftCurly)
 				{
 					int idx = 1;
-					while (ifRange[idx].value == TOK.whitespace)
+
+					while (ifRange[idx].value == TOK.whitespace) {
 						idx++;
+					}
+
 					autofix2 = autofix2.concat(AutoFix.insertionAt(ifRange[idx].loc.fileOffset, "\t"));
 				}
 				else
@@ -138,7 +154,7 @@ extern (C++) class StaticIfElse(AST) : BaseAnalyzerDmd
 
 				import std.string : stripRight;
 
-				const elseOffset = source[0 .. ifStmt.loc.fileOffset].stripRight.length - "else".length;
+				const elseOffset = source[0 .. ifStmt.loc.fileOffset]cast(ptrdiff_t) .stripRight.length - "else".length;
 				addErrorMessage(
 					[elseOffset, ifStmt.loc.fileOffset + "if".length], KEY, MESSAGE,
 					[AutoFix.insertionAt(ifStmt.loc.fileOffset, "static "), autofix2]

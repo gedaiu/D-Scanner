@@ -26,19 +26,22 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (funcDecl.fbody !is null)
+		if (funcDecl.fbody !is null) {
 			checkAttributes(funcDecl.loc.fileOffset);
+		}
 
 		super.visit(funcDecl);
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (templateDecl.members is null)
+		if (templateDecl.members is null) {
 			return;
+		}
 
-		foreach (member; *templateDecl.members)
+		foreach (member; *templateDecl.members) {
 			member.accept(this);
+		}
 	}
 
 	extern (D) private void checkAttributes(size_t nameStart)
@@ -54,8 +57,10 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		const gap = source[parametersEnd .. first.start];
 		const hasAttributes = first.value != TOK.leftCurly;
 		const isOnOwnLine = parametersEnd != nameEnd && hasAttributes && gap.all!isWhite && hasLineBreak(gap);
-		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength)
+
+		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength) {
 			return;
+		}
 
 		const firstEnd = first.value == TOK.at ? tokenAt(source, first.end).end : first.end;
 		addErrorMessage([first.start, firstEnd], KEY, MESSAGE,
@@ -69,13 +74,18 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		import dmd.tokens : TOK;
 
 		size_t end = nameEnd;
+
 		foreach (_; 0 .. 2)
 		{
 			const next = tokenAt(source, end);
-			if (next.value != TOK.leftParenthesis)
+
+			if (next.value != TOK.leftParenthesis) {
 				break;
+			}
+
 			end = balancedEnd(source, next.start, next.start);
 		}
+
 		return end;
 	}
 
@@ -86,10 +96,12 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		import dmd.tokens : TOK;
 
 		size_t depth;
+
 		foreach (token; tokensFrom(source, start))
 		{
-			if (depth == 0 && token.value == TOK.leftCurly)
+			if (depth == 0 && token.value == TOK.leftCurly) {
 				return true;
+			}
 
 			switch (token.value)
 			{
@@ -105,6 +117,7 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 				break;
 			}
 		}
+
 		return false;
 	}
 
@@ -115,8 +128,10 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 		import std.string : stripRight;
 
 		size_t attributesLineEnd = attributesStart;
-		while (attributesLineEnd < source.length && !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1]))
+
+		while (attributesLineEnd < source.length && !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1])) {
 			attributesLineEnd++;
+		}
 
 		const before = source[lineStartOf(source, parametersEnd) .. parametersEnd];
 		return before.length + 1 + source[attributesStart .. attributesLineEnd].stripRight.length;

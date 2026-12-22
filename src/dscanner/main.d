@@ -19,7 +19,6 @@ import std.path;
 import std.range;
 import std.stdio;
 import std.string : chomp, splitLines;
-import std.typecons : scoped;
 
 import dscanner.highlighter;
 import dscanner.stats;
@@ -46,6 +45,7 @@ version (unittest)
 	void main()
 {
 }
+
 else
 	int main(string[] args)
 {
@@ -84,8 +84,9 @@ else
 	bool verbose;
 	string errorFormat;
 
-	if (args.length == 2 && args[1].startsWith("@"))
+	if (args.length == 2 && args[1].startsWith("@")) {
 		args = args[0] ~ readText(args[1][1 .. $]).chomp.splitLines;
+	}
 
 	try
 	{
@@ -143,6 +144,7 @@ else
 			import std.logger : sharedLog, LogLevel;
 		else
 			import std.experimental.logger : globalLogLevel, LogLevel;
+
 		// we don't use std.logger, but dsymbol does, so we surpress all
 		// messages that aren't errors from it by default
 		// users can use verbose to enable all logs (this will log things like
@@ -196,28 +198,36 @@ else
 			args = args[0] ~ args[2 .. $];
 			styleCheck = true;
 			needsProjectConfig = true;
-			if (!errorFormat.length)
+
+			if (!errorFormat.length) {
 				errorFormat = "pretty";
+			}
+
 			break;
 		case "fix":
 			args = args[0] ~ args[2 .. $];
 			autofix = true;
-			if (!errorFormat.length)
+
+			if (!errorFormat.length) {
 				errorFormat = "pretty";
+			}
+
 			break;
 		default:
 			break;
 		}
 	}
 
-	if (reportFormat.length || reportFile.length)
+	if (reportFormat.length || reportFile.length) {
 		report = true;
+	}
 
 	immutable optionCount = count!"a"([sloc, highlight, ctags, tokenCount,
 			syntaxCheck, ast, imports, outline, tokenDump, styleCheck,
 			defaultConfig, convertConfig, configReference, report, autofix, resolveMessage.length,
 			symbolName !is null, etags, etagsAll, recursiveImports,
 	]);
+
 	if (optionCount > 1)
 	{
 		stderr.writeln("Too many options specified");
@@ -234,8 +244,10 @@ else
 	{
 		styleCheck = true;
 		needsProjectConfig = true;
-		if (!errorFormat.length)
+
+		if (!errorFormat.length) {
 			errorFormat = "pretty";
+		}
 	}
 
 	if (needsProjectConfig && configLocation is null && tryFindConfigurationLocation() is null)
@@ -246,14 +258,17 @@ else
 
 	auto expandedArgs = () {
 		auto expanded = expandArgs(args);
+
 		if (excludePaths.length)
 		{
 			string[] newArgs = [expanded[0]];
+
 			foreach (arg; args[1 .. $])
 			{
 				if (!excludePaths.map!(p => arg.isSubpathOf(p))
-								.fold!((a, b) => a || b))
-					newArgs ~= arg;
+								.fold!((a, b) => a || b)) {
+									newArgs ~= arg;
+								}
 			}
 
 			return newArgs;
@@ -262,9 +277,10 @@ else
 			return expanded;
 	}();
 
-	if (!errorFormat.length)
+	if (!errorFormat.length) {
 		errorFormat = defaultErrorFormat;
-	else if (auto errorFormatSuppl = errorFormat in errorFormatMap)
+	}
+	else if (auto errorFormatSuppl = errorFormat in errorFormatMap) {
 		errorFormat = (*errorFormatSuppl)
 			// support some basic formatting things so it's easier for the user to type these
 			.replace("\\x1B", "\x1B")
@@ -272,21 +288,25 @@ else
 			.replace("\\r", "\r")
 			.replace("\\n", "\n")
 			.replace("\\t", "\t");
+	}
 
 	const(string[]) absImportPaths = importPaths.map!absoluteNormalizedPath.array;
 
 	ModuleCache moduleCache;
 
-	if (absImportPaths.length)
+	if (absImportPaths.length) {
 		moduleCache.addImportPaths(absImportPaths);
+	}
 
 	// --report implies --styleCheck
-	if (report)
+	if (report) {
 		styleCheck = true;
+	}
 
 	immutable usingStdin = args.length == 1;
 
 	StringCache cache = StringCache(StringCache.defaultBucketCount);
+
 	if (defaultConfig)
 	{
 		string s = buildPath(dirName(getConfigurationLocation()), CONFIG_FILE_NAMES[0]);
@@ -304,8 +324,9 @@ else
 		const folder = buildPath(dirName(args[1]), CHECKS_FOLDER);
 		mkdirRecurse(folder);
 
-		foreach (category; CATEGORIES)
+		foreach (category; CATEGORIES) {
 			std.file.write(buildPath(folder, category.file ~ ".md"), categoryPage(category));
+		}
 	}
 	else if (configReference)
 	{
@@ -328,6 +349,7 @@ else
 			auto tokens = getTokensForParser(bytes, config, &cache);
 			writeln(
 					"text                    \tblank\tindex\tline\tcolumn\ttype\tcomment\ttrailingComment");
+
 			foreach (token; tokens)
 			{
 				writefln("<<%20s>>\t%b\t%d\t%d\t%d\t%d\t%s\t%s",
@@ -340,6 +362,7 @@ else
 						token.comment,
 						token.trailingComment);
 			}
+
 			return 0;
 		}
 	}
@@ -359,18 +382,22 @@ else
 	{
 		StaticAnalysisConfig config = defaultStaticAnalysisConfig();
 		string s = configLocation is null ? getConfigurationLocation() : configLocation;
+
 		try
 		{
-			if (s.exists())
+			if (s.exists()) {
 				config = readConfigFile(s);
+			}
 		}
 		catch (Exception error)
 		{
 			stderr.writeln(error.msg);
 			return 1;
 		}
-		if (skipTests)
+
+		if (skipTests) {
 			config.enabled2SkipTests;
+		}
 
 		if (autofix)
 		{
@@ -413,25 +440,31 @@ else
 				LexerConfig config;
 				config.stringBehavior = StringBehavior.source;
 				auto tokens = byToken(readStdin(), config, &cache);
-				if (tokenCount)
+
+				if (tokenCount) {
 					printTokenCount(stdout, "stdin", tokens);
+				}
 				else
 					printLineCount(stdout, "stdin", tokens);
 			}
 			else
 			{
 				ulong count;
+
 				foreach (f; expandedArgs)
 				{
 
 					LexerConfig config;
 					config.stringBehavior = StringBehavior.source;
 					auto tokens = byToken(readFile(f), config, &cache);
-					if (tokenCount)
+
+					if (tokenCount) {
 						count += printTokenCount(stdout, f, tokens);
+					}
 					else
 						count += printLineCount(stdout, f, tokens);
 				}
+
 				writefln("total:\t%d", count);
 			}
 		}
@@ -463,6 +496,7 @@ else
 			}
 		}
 	}
+
 	return 0;
 }
 
@@ -635,23 +669,14 @@ private void doNothing(string, size_t, size_t, string, bool)
 {
 }
 
-private enum CONFIG_FILE_NAMES = ["dscanner.yaml", "dscanner.yml", "dscanner.ini"];
-
-/// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
-private string configFileIn(string folder)
-{
-	foreach (name; CONFIG_FILE_NAMES)
-		if (exists(buildPath(folder, name)))
-			return buildPath(folder, name);
-
-	return null;
-}
+private static immutable CONFIG_FILE_NAMES = ["dscanner.yaml", "dscanner.yml", "dscanner.ini"];
 
 /// Reads a dscanner.yaml, or a dscanner.ini when the file has another extension
 private auto readConfigFile(string path)
 {
-	if ([".yaml", ".yml"].canFind(path.extension))
+	if ([".yaml", ".yml"].canFind(path.extension)) {
 		return parseYamlConfig(readText(path), path);
+	}
 
 	auto config = defaultStaticAnalysisConfig();
 	readINIFile(config, path);
@@ -663,11 +688,13 @@ private bool convertIniConfig(string iniPath)
 {
 	auto folders = pathSplitter(getcwd()).array;
 
-	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini")))
+	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini"))) {
 		folders.popBack();
+	}
 
-	if (iniPath is null && folders.length)
+	if (iniPath is null && folders.length) {
 		iniPath = buildPath(buildPath(folders), "dscanner.ini");
+	}
 
 	if (iniPath is null || !exists(iniPath))
 	{
@@ -689,6 +716,7 @@ private bool convertIniConfig(string iniPath)
 	writefln("Wrote %s. It now takes precedence over %s, which you can delete.", yamlPath, iniPath);
 	return true;
 }
+
 version (linux) version = useXDG;
 version (BSD) version = useXDG;
 version (FreeBSD) version = useXDG;
@@ -696,43 +724,6 @@ version (OpenBSD) version = useXDG;
 version (NetBSD) version = useXDG;
 version (DragonflyBSD) version = useXDG;
 version (OSX) version = useXDG;
-
-/// The folder of the configuration file that is used when a project has none
-private string defaultConfigurationFolder()
-{
-	import std.process : environment;
-	import std.exception : enforce;
-	version (useXDG)
-	{
-		string configDir = environment.get("XDG_CONFIG_HOME", null);
-		if (configDir is null)
-		{
-			configDir = environment.get("HOME", null);
-			enforce(configDir !is null, "Both $XDG_CONFIG_HOME and $HOME are unset");
-			configDir = buildPath(configDir, ".config", "dscanner");
-		}
-		else
-			configDir = buildPath(configDir, "dscanner");
-		return configDir;
-	}
-	else version (Windows)
-	{
-		string configDir = environment.get("APPDATA", null);
-		enforce(configDir !is null, "%APPDATA% is unset");
-		configDir = buildPath(configDir, "dscanner");
-		return configDir;
-	}
-}
-
-/**
- * Locates the default configuration file, which is a dscanner.yaml unless only a dscanner.ini exists
- */
-string getDefaultConfigurationLocation()
-{
-	const folder = defaultConfigurationFolder();
-	const existing = configFileIn(folder);
-	return existing is null ? buildPath(folder, CONFIG_FILE_NAMES[0]) : existing;
-}
 
 /**
  * Searches upwards from the CWD through the directory hierarchy
@@ -746,16 +737,30 @@ string tryFindConfigurationLocation()
 	{
 		result = configFileIn(buildPath(path));
 
-		if (result !is null)
+		if (result !is null) {
 			break;
+		}
 
 		path.popBack();
 	}
 
-	if (path.empty)
+	if (path.empty) {
 		return null;
+	}
 
 	return result;
+}
+
+/// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
+private string configFileIn(string folder)
+{
+	foreach (name; CONFIG_FILE_NAMES) {
+		if (exists(buildPath(folder, name))) {
+			return buildPath(folder, name);
+	}
+		}
+
+	return null;
 }
 
 /**
@@ -765,8 +770,49 @@ string getConfigurationLocation()
 {
 	immutable config = tryFindConfigurationLocation();
 
-	if (config !is null)
+	if (config !is null) {
 		return config;
+	}
 
 	return getDefaultConfigurationLocation();
+}
+
+/**
+ * Locates the default configuration file, which is a dscanner.yaml unless only a dscanner.ini exists
+ */
+string getDefaultConfigurationLocation()
+{
+	const folder = defaultConfigurationFolder();
+	const existing = configFileIn(folder);
+	return existing is null ? buildPath(folder, CONFIG_FILE_NAMES[0]) : existing;
+}
+
+/// The folder of the configuration file that is used when a project has none
+private string defaultConfigurationFolder()
+{
+	import std.process : environment;
+	import std.exception : enforce;
+
+	version (useXDG)
+	{
+		string configDir = environment.get("XDG_CONFIG_HOME", null);
+
+		if (configDir is null)
+		{
+			configDir = environment.get("HOME", null);
+			enforce(configDir !is null, "Both $XDG_CONFIG_HOME and $HOME are unset");
+			configDir = buildPath(configDir, ".config", "dscanner");
+		}
+		else
+			configDir = buildPath(configDir, "dscanner");
+
+		return configDir;
+	}
+	else version (Windows)
+	{
+		string configDir = environment.get("APPDATA", null);
+		enforce(configDir !is null, "%APPDATA% is unset");
+		configDir = buildPath(configDir, "dscanner");
+		return configDir;
+	}
 }

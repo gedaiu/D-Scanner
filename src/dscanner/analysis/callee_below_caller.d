@@ -34,22 +34,30 @@ struct MisplacedCallee
 MisplacedCallee[] misplacedCallees(const ModuleFunction[] functions)
 {
 	MisplacedCallee[] misplaced;
+
 	foreach (calleeIndex, callee; functions)
 	{
 		const isFirstOverload = functions.countUntil!(function_ => function_.name == callee.name) == calleeIndex;
 		const isCalledByAggregate = functions.any!(function_ => function_.isAggregate && function_.calledNames.canFind(callee.name));
-		if (!isFirstOverload || callee.isAggregate || isCalledByAggregate)
+
+		if (!isFirstOverload || callee.isAggregate || isCalledByAggregate) {
 			continue;
+		}
 
 		const callerIndex = firstCallerIndex(functions, callee.name);
 		const isCalledFromBelow = callerIndex > cast(ptrdiff_t) calleeIndex;
-		if (!isCalledFromBelow)
+
+		if (!isCalledFromBelow) {
 			continue;
+		}
 
 		const caller = functions[callerIndex];
-		if (!isMutuallyRecursive(functions, callee.name, caller.name))
+
+		if (!isMutuallyRecursive(functions, callee.name, caller.name)) {
 			misplaced ~= MisplacedCallee(callee.name, callee.nameOffsets, caller.name, caller.nameOffsets);
+		}
 	}
+
 	return misplaced;
 }
 
@@ -61,6 +69,167 @@ ptrdiff_t firstCallerIndex(const ModuleFunction[] functions, string calleeName)
 bool isMutuallyRecursive(const ModuleFunction[] functions, string calleeName, string callerName)
 {
 	return functions.any!(function_ => function_.name == calleeName && function_.calledNames.canFind(callerName));
+}
+
+et))];
+}
+
+/// First token of the declaration named at `nameOffset`: the token after the last `{`, `}`, `;` or `:` before it, ignoring comments
+private size_t declarationStartOutsideComments(const(char)[] source, size_t nameOffset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	size_t start;
+	bool startsNext = true;
+
+	foreach (token; tokensFrom(source, 0))
+	{
+		if (token.start >= nameOffset) {
+			break;
+		}
+
+		if (startsNext) {
+			start = token.start;
+		}
+
+		startsNext = token.value == TOK.leftCurly || token.value == TOK.rightCurly
+			|| token.value == TOK.semicolon || token.value == TOK.colon;
+	}
+
+	return start;
+}
+
+/// Start of the comment whose last line ends at `lineEnd`: the opening `/*` or `/+` of a block comment, or the line itself
+private size_t commentStart(const(char)[] source, size_t lineEnd)
+{
+	import dscanner.analysis.source_range : lineStartOf;
+	import std.algorithm.searching : endsWith;
+	import std.string : lastIndexOf, stripRight;
+
+	const line = source[0 .. lineEnd].stripRight;
+	const opening = line.endsWith("*/") ? "/*" : line.endsWith("+/") ? "/+" : null;
+
+	if (opening is null) {
+		return lineStartOf(source, lineEnd);
+	}
+
+	const openingOffset = source[0 .. lineEnd].lastIndexOf(opening);
+	return openingOffset < 0 ? lineEnd : openingOffset;
+}
+
+/// Offset after the body of the function named at `nameOffset`, or `size_t.max` when it has contracts
+size_t functionEnd(const(char)[] source, size_t nameOffset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : balancedEnd, tokensFrom;
+
+	size_t depth;
+
+	foreach (token; tokensFrom(source, nameOffset))
+	{
+		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket;
+		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket;
+		depth += isOpening;
+		depth -= isClosing;
+
+		if (depth > 0) {
+			continue;
+		}
+
+		if (token.value == TOK.semicolon) {
+			return token.end;
+		}
+
+		if (token.value == TOK.in_ || token.value == TOK.out_ || token.value == TOK.do_) {
+			return size_t.max;
+		}
+
+		if (token.value == TOK.leftCurly) {
+			return balancedEnd(source, token.start, token.start);
+		}
+	}
+
+	return size_t.max;
+}
+
+/// Whether the module text between `start` and `end` has an attribute label such as `private:` that a moved function would cross
+bool crossesLabel(const(char)[] source, size_t start, size_t end)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	size_t depth;
+	bool statementAllowsColon;
+
+	foreach (token; tokensFrom(source, start))
+	{
+		if (token.start >= end) {
+			return false;
+		}
+
+		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly;
+		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
+
+		if (depth == 0 && token.value == TOK.colon && !statementAllowsColon) {
+			return true;
+		}
+
+		if (depth == 0 && (token.value == TOK.import_ || token.value == TOK.enum_ || token.value == TOK.class_
+			|| token.value == TOK.interface_ || token.value == TOK.struct_ || token.value == TOK.union_)) {
+				statementAllowsColon = true;
+			}
+
+		depth += isOpening;
+		depth -= isClosing;
+
+		if (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.rightCurly)) {
+			statementAllowsColon = false;
+		}
+	}
+
+	return false;
+}
+
+/// Whether the declaration at `offset` sits directly in the module, outside any `{ }` block
+bool isAtModuleLevel(const(char)[] source, size_t offset)
+{
+	import dmd.tokens : TOK;
+	import dscanner.analysis.source_range : tokensFrom;
+
+	ptrdiff_t depth;
+
+	foreach (token; tokensFrom(source, 0))
+	{
+		if (token.start >= offset) {
+			break;
+		}
+
+		depth += token.value == TOK.leftCurly;
+		depth -= token.value == TOK.rightCurly;
+	}
+
+	return depth == 0;
+}
+
+/// Replacements that move the callee's lines to right after its caller, or null when the move is not safe
+AutoFix[] moveBelowCaller(const(char)[] source, size_t[2] calleeName, size_t[2] callerName)
+{
+	const callee = functionLines(source, calleeName[0]);
+	const callerEnd = functionEnd(source, callerName[0]);
+	const isSafe = callerEnd != size_t.max && callee[1] != size_t.max
+		&& isAtModuleLevel(source, callee[0]) && isAtModuleLevel(source, callerName[0])
+		&& !crossesLabel(source, callee[1], callerEnd);
+
+	if (!isSafe) {
+		return null;
+	}
+
+	const removalEnd = isBlankLine(lineAt(source, callee[1])) ? lineEndAfter(source, callee[1]) : callee[1];
+	const insertion = lineEndAfter(source, callerEnd);
+	auto fix = AutoFix.replacement([callee[0], removalEnd], "", "Move below its first caller")
+		.concat(AutoFix.insertionAt(insertion, "\n" ~ source[callee[0] .. callee[1]].idup));
+	return [fix];
 }
 
 /// `[start, end)` of whole lines holding the function named at `nameOffset`, with the comments right above it
@@ -82,128 +251,6 @@ size_t[2] functionLines(const(char)[] source, size_t nameOffset)
 	return [start, lineEndAfter(source, functionEnd(source, nameOffset))];
 }
 
-/// First token of the declaration named at `nameOffset`: the token after the last `{`, `}`, `;` or `:` before it, ignoring comments
-private size_t declarationStartOutsideComments(const(char)[] source, size_t nameOffset)
-{
-	import dmd.tokens : TOK;
-	import dscanner.analysis.source_range : tokensFrom;
-
-	size_t start;
-	bool startsNext = true;
-	foreach (token; tokensFrom(source, 0))
-	{
-		if (token.start >= nameOffset)
-			break;
-		if (startsNext)
-			start = token.start;
-		startsNext = token.value == TOK.leftCurly || token.value == TOK.rightCurly
-			|| token.value == TOK.semicolon || token.value == TOK.colon;
-	}
-	return start;
-}
-
-/// Start of the comment whose last line ends at `lineEnd`: the opening `/*` or `/+` of a block comment, or the line itself
-private size_t commentStart(const(char)[] source, size_t lineEnd)
-{
-	import dscanner.analysis.source_range : lineStartOf;
-	import std.algorithm.searching : endsWith;
-	import std.string : lastIndexOf, stripRight;
-
-	const line = source[0 .. lineEnd].stripRight;
-	const opening = line.endsWith("*/") ? "/*" : line.endsWith("+/") ? "/+" : null;
-	if (opening is null)
-		return lineStartOf(source, lineEnd);
-	const openingOffset = source[0 .. lineEnd].lastIndexOf(opening);
-	return openingOffset < 0 ? lineEnd : openingOffset;
-}
-
-/// Offset after the body of the function named at `nameOffset`, or `size_t.max` when it has contracts
-size_t functionEnd(const(char)[] source, size_t nameOffset)
-{
-	import dmd.tokens : TOK;
-	import dscanner.analysis.source_range : balancedEnd, tokenAfter, tokensFrom;
-
-	size_t depth;
-	foreach (token; tokensFrom(source, nameOffset))
-	{
-		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket;
-		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket;
-		depth += isOpening;
-		depth -= isClosing;
-		if (depth > 0)
-			continue;
-		if (token.value == TOK.semicolon)
-			return token.end;
-		if (token.value == TOK.in_ || token.value == TOK.out_ || token.value == TOK.do_)
-			return size_t.max;
-		if (token.value == TOK.leftCurly)
-			return balancedEnd(source, token.start, token.start);
-	}
-	return size_t.max;
-}
-
-/// Whether the module text between `start` and `end` has an attribute label such as `private:` that a moved function would cross
-bool crossesLabel(const(char)[] source, size_t start, size_t end)
-{
-	import dmd.tokens : TOK;
-	import dscanner.analysis.source_range : tokensFrom;
-
-	size_t depth;
-	bool statementAllowsColon;
-	foreach (token; tokensFrom(source, start))
-	{
-		if (token.start >= end)
-			return false;
-		const isOpening = token.value == TOK.leftParenthesis || token.value == TOK.leftBracket || token.value == TOK.leftCurly;
-		const isClosing = token.value == TOK.rightParenthesis || token.value == TOK.rightBracket || token.value == TOK.rightCurly;
-		if (depth == 0 && token.value == TOK.colon && !statementAllowsColon)
-			return true;
-		if (depth == 0 && (token.value == TOK.import_ || token.value == TOK.enum_ || token.value == TOK.class_
-			|| token.value == TOK.interface_ || token.value == TOK.struct_ || token.value == TOK.union_))
-			statementAllowsColon = true;
-		depth += isOpening;
-		depth -= isClosing;
-		if (depth == 0 && (token.value == TOK.semicolon || token.value == TOK.rightCurly))
-			statementAllowsColon = false;
-	}
-	return false;
-}
-
-/// Whether the declaration at `offset` sits directly in the module, outside any `{ }` block
-bool isAtModuleLevel(const(char)[] source, size_t offset)
-{
-	import dmd.tokens : TOK;
-	import dscanner.analysis.source_range : tokensFrom;
-
-	ptrdiff_t depth;
-	foreach (token; tokensFrom(source, 0))
-	{
-		if (token.start >= offset)
-			break;
-		depth += token.value == TOK.leftCurly;
-		depth -= token.value == TOK.rightCurly;
-	}
-	return depth == 0;
-}
-
-/// Replacements that move the callee's lines to right after its caller, or null when the move is not safe
-AutoFix[] moveBelowCaller(const(char)[] source, size_t[2] calleeName, size_t[2] callerName)
-{
-	const callee = functionLines(source, calleeName[0]);
-	const callerEnd = functionEnd(source, callerName[0]);
-	const isSafe = callerEnd != size_t.max && callee[1] != size_t.max
-		&& isAtModuleLevel(source, callee[0]) && isAtModuleLevel(source, callerName[0])
-		&& !crossesLabel(source, callee[1], callerEnd);
-	if (!isSafe)
-		return null;
-
-	const removalEnd = isBlankLine(lineAt(source, callee[1])) ? lineEndAfter(source, callee[1]) : callee[1];
-	const insertion = lineEndAfter(source, callerEnd);
-	auto fix = AutoFix.replacement([callee[0], removalEnd], "", "Move below its first caller")
-		.concat(AutoFix.insertionAt(insertion, "\n" ~ source[callee[0] .. callee[1]].idup));
-	return [fix];
-}
-
 private const(char)[] lineAt(const(char)[] source, size_t start)
 {
 	import std.string : indexOf;
@@ -223,8 +270,10 @@ private size_t lineEndAfter(const(char)[] source, size_t offset)
 {
 	import std.string : indexOf;
 
-	if (offset >= source.length)
+	if (offset >= source.length) {
 		return source.length;
+	}
+
 	const end = source[offset .. $].indexOf('\n');
 	return end < 0 ? source.length : offset + end + 1;
 }
@@ -273,6 +322,7 @@ extern (C++) class CalleeBelowCallerCheck(AST) : BaseAnalyzerDmd
 		auto misplaced = misplacedCallees(collector.functions);
 		// moves interact when they share a caller or neighbour each other, so one runs per pass
 		bool hasOfferedMove;
+
 		foreach (callee; misplaced)
 		{
 			const hasOverloads = collector.functions.count!(function_ => function_.name == callee.name) > 1;
@@ -322,10 +372,14 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 	{
 		auto version_ = declaration.condition ? declaration.condition.isVersionCondition() : null;
 		const isTestOnly = version_ !is null && version_.ident !is null && version_.ident.toString() == "unittest";
-		if (!isTestOnly)
+
+		if (!isTestOnly) {
 			return super.visit(declaration);
-		foreach (member; declaration.elsedecl ? (*declaration.elsedecl)[] : null)
+		}
+
+		foreach (member; declaration.elsedecl ? (*declaration.elsedecl)[] : null) {
 			member.accept(this);
+		}
 	}
 
 	override void visit(AST.TemplateDeclaration declaration)
@@ -334,8 +388,10 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 			&& ((*declaration.members)[0].isFuncDeclaration() !is null
 				|| (*declaration.members)[0].isAggregateDeclaration() !is null)
 			&& (*declaration.members)[0].ident == declaration.ident;
-		if (isEponymous)
+
+		if (isEponymous) {
 			(*declaration.members)[0].accept(this);
+		}
 	}
 
 	override void visit(AST.FuncDeclaration func)
@@ -349,12 +405,16 @@ extern (C++) private class ModuleFunctionCollector(AST) : SemanticTimeTransitive
 
 	extern (D) private void collectAggregate(AST.AggregateDeclaration aggregate)
 	{
-		if (aggregate.ident is null)
+		if (aggregate.ident is null) {
 			return;
+		}
 
 		auto callCollector = new CalledNameCollector!AST;
-		foreach (member; aggregate.members ? (*aggregate.members)[] : null)
+
+		foreach (member; aggregate.members ? (*aggregate.members)[] : null) {
 			member.accept(callCollector);
+		}
+
 		const name = identifierText(aggregate.ident);
 		const start = aggregate.loc.fileOffset;
 		functions ~= ModuleFunction(name, [start, start + name.length], callCollector.calledNames, true);
@@ -420,15 +480,20 @@ extern (C++) private class CalledNameCollector(AST) : SemanticTimeTransitiveVisi
 	override void visit(AST.CallExp call)
 	{
 		const name = calleeName(call.e1);
-		if (name !is null && !localNames.canFind(name))
+
+		if (name !is null && !localNames.canFind(name)) {
 			calledNames ~= name;
+		}
+
 		super.visit(call);
 	}
 
 	extern (D) private static string calleeName(AST.Expression callee)
 	{
-		if (auto identifier = callee.isIdentifierExp())
+		if (auto identifier = callee.isIdentifierExp()) {
 			return identifierText(identifier.ident);
+		}
+
 		auto scoped = callee.isScopeExp();
 		auto instance = scoped ? scoped.sds.isTemplateInstance() : null;
 		return instance ? identifierText(instance.name) : null;

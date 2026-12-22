@@ -42,10 +42,14 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 		import dscanner.analysis.source_range : qualifiedNameEnd;
 
 		string[] path;
-		foreach (package_; imported.packages)
+
+		foreach (package_; imported.packages) {
 			path ~= package_.toString().idup;
+		}
+
 		path ~= imported.id.toString().idup;
 		const modulePath = path.join(".");
+
 		if (forbiddenImports.any!(forbidden => path.startsWith(forbidden)))
 		{
 			const start = imported.loc.fileOffset;

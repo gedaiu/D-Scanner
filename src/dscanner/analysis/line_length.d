@@ -45,8 +45,10 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, true,
 				true, true, errorSinkNull, &global.compileEnv);
@@ -78,21 +80,27 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 					checkCurrentLineLength();
 					break;
 				default:
-					for (auto p = token.ptr; *p == ' '; p++)
+					for (auto p = token.ptr; *p == ' '; p++) {
 						currentLineLen++;
+					}
 				}
+
 				break;
 			case TOK.comment:
-				if (i == tokens.length - 1)
+				if (i == cast(ptrdiff_t) tokens.length - 1) {
 					skipComment(to!string(token.ptr));
+				}
 				else
 					skipComment(token.ptr[0 .. tokens[i + 1].ptr - token.ptr]);
+
 				break;
 			case TOK.string_:
-				if (i == tokens.length - 1)
+				if (i == cast(ptrdiff_t) tokens.length - 1) {
 					checkStringLiteral(to!string(token.ptr));
+				}
 				else
 					checkStringLiteral(token.ptr[0 .. tokens[i + 1].ptr - token.ptr]);
+
 				break;
 			default:
 				currentLineLen += token.toChars().strlen;
@@ -104,9 +112,11 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 	{
 		import std.utf : byDchar;
 
-		foreach (dchar c; commentStr.byDchar)
-			if (c == '\n' || c == '\v')
+		foreach (dchar c; commentStr.byDchar) {
+			if (c == '\n' || c == '\v') {
 				checkCurrentLineLength();
+		}
+			}
 	}
 
 	private extern (D) void checkStringLiteral(const(char)[] str)
@@ -115,19 +125,23 @@ extern (C++) class LineLengthCheck : BaseAnalyzerDmd
 
 		foreach (dchar c; str.byDchar)
 		{
-			if (c == '\t')
+			if (c == '\t') {
 				currentLineLen += 4;
-			else if (c == '\n' || c == '\v')
+			}
+			else if (c == '\n' || c == '\v') {
 				checkCurrentLineLength();
-			else if (c != '\r')
+			}
+			else if (c != '\r') {
 				currentLineLen++;
+			}
 		}
 	}
 
 	void checkCurrentLineLength()
 	{
-		if (currentLineLen > maxLineLength)
+		if (currentLineLen > maxLineLength) {
 			addErrorMessage(cast(ulong) currentLine, 0uL, KEY, msg);
+		}
 
 		currentLine++;
 		currentLineLen = 0;

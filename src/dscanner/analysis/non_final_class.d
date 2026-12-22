@@ -39,10 +39,13 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 
 		super.visit(module_);
+
 		foreach (candidate; candidates)
 		{
-			if (extendedClasses.canFind(candidate.name))
+			if (extendedClasses.canFind(candidate.name)) {
 				continue;
+			}
+
 			addErrorMessage([candidate.offset, candidate.offset + candidate.name.length], KEY,
 				MESSAGE.format(candidate.name));
 		}
@@ -58,10 +61,12 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration class_)
 	{
-		foreach (base; class_.baseclasses ? (*class_.baseclasses)[] : null)
+		foreach (base; class_.baseclasses ? (*class_.baseclasses)[] : null) {
 			extendedClasses ~= baseName(base.type.toString().idup);
+		}
 
 		const isNamed = !class_.isAnonymous() && class_.ident !is null;
+
 		if (sealedDepth == 0 && isNamed)
 		{
 			import dscanner.analysis.source_range : findIdentifier;
@@ -81,8 +86,10 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 	{
 		const isEponymous = template_.members !is null && template_.members.length == 1;
 		auto class_ = isEponymous ? (*template_.members)[0].isClassDeclaration() : null;
-		if (class_ is null || class_.ident != template_.ident)
+
+		if (class_ is null || class_.ident != template_.ident) {
 			return super.visit(template_);
+		}
 
 		visit(class_);
 	}

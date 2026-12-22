@@ -10,14 +10,19 @@ struct Fingerprint
 	/// Structure of the code, without names and, optionally, literal values.
 	ulong hash;
 	size_t nodeCount;
+
 	/// Position of the first node in the pre-order numbering of the module.
 	size_t nodeStart;
+
 	/// Byte offsets `[start, end)` of the code in its file.
 	size_t[2] offsets;
+
 	/// Range `[begin, end)` of the module's `names` that appear in the code.
 	size_t[2] names;
+
 	/// Range `[begin, end)` of the module's `literals` that appear in the code.
 	size_t[2] literals;
+
 	/// `nodeStart` of the statement list that holds the code, or `size_t.max` outside of one.
 	size_t container = size_t.max;
 }
@@ -113,8 +118,10 @@ struct FingerprintBuilder
 	/// Folds a literal value into the hash of the current node and keeps it for verification, unless literals are ignored.
 	void literal(string text)
 	{
-		if (ignoreLiterals)
+		if (ignoreLiterals) {
 			return;
+		}
+
 		flag(hashOf(text));
 		literals ~= text;
 	}
@@ -134,24 +141,31 @@ struct FingerprintBuilder
 		auto finished = Fingerprint(frame.hash, nodeCount, frame.nodeStart, [frame.start, frame.start],
 			[frame.namesBegin, names.length], [frame.literalsBegin, literals.length], frame.container);
 
-		if (frame.role == Role.statementList)
+		if (frame.role == Role.statementList) {
 			addWindows(frame.children, frame.nodeStart);
+		}
+
 		if (frame.role != Role.expression && frame.start != size_t.max && nodeCount >= minNodes)
 		{
 			finished.offsets[1] = statementEnd(frame.start, frame.lastOffset, frame.role != Role.expressionBody);
 			fingerprints ~= finished;
 		}
 
-		if (frames.length == 0)
+		if (frames.length == 0) {
 			return;
+		}
 
 		auto parent = &frames[$ - 1];
 		parent.hash = mix(parent.hash, finished.hash);
 		parent.childCount++;
-		if (frame.lastOffset > parent.lastOffset)
+
+		if (frame.lastOffset > parent.lastOffset) {
 			parent.lastOffset = frame.lastOffset;
-		if (parent.role == Role.statementList)
+		}
+
+		if (parent.role == Role.statementList) {
 			parent.children ~= Child(finished, frame.start, frame.lastOffset);
+		}
 	}
 
 	private void addWindows(Child[] statements, size_t container)
@@ -163,14 +177,17 @@ struct FingerprintBuilder
 			size_t last = first;
 			size_t nodeCount = statements[first].fingerprint.nodeCount;
 			ulong hash = mix(windowSeed, statements[first].fingerprint.hash);
+
 			while (last + 1 < statements.length && (last == first || nodeCount < minNodes))
 			{
 				last++;
 				nodeCount += statements[last].fingerprint.nodeCount;
 				hash = mix(hash, statements[last].fingerprint.hash);
 			}
-			if (last == first || nodeCount < minNodes)
+
+			if (last == first || nodeCount < minNodes) {
 				continue;
+			}
 
 			const begin = statements[first];
 			const end = statements[last];
@@ -190,32 +207,80 @@ struct Renaming
 	/// Matches `first[i]` with `second[i]`; false when that makes a name stand for two names.
 	bool extend(const string[] first, const string[] second) @safe pure
 	{
-		if (first.length != second.length)
+		if (first.length != second.length) {
 			return false;
+		}
 
 		foreach (index, name; first)
 		{
 			const other = second[index];
-			if (forward.require(name, other) != other || backward.require(other, name) != name)
+
+			if (forward.require(name, other) != other || backward.require(other, name) != name) {
 				return false;
+			}
 		}
+
 		return true;
 	}
 }
 
-private bool overlaps(const size_t[2] first, const size_t[2] second) @safe pure nothrow @nogc
+/// How many earlier copies are tried as the twin of a copy before giving up on it.
+private enum maxTwinAttempts = 64;
+
+/// Finds the pairs of copies among the fingerprints of `modules` that `cloneScope` asks for.
+Clone[] findClones(const ModuleFingerprints[] modules, CloneScope cloneScope)
 {
-	return first[0] < second[1] && second[0] < first[1];
+	import std.algorithm : sort;
+
+	CloneSite[][ulong] groups;
+
+	foreach (moduleIndex, module_; modules) {
+		foreach (fingerprint; module_.fingerprints) {
+			groups[fingerprint.hash] ~= CloneSite(moduleIndex, fingerprint);
+	}
+		}
+
+	Clone[] clones;
+
+	foreach (group; groups.byValue)
+	{
+		group.sort!isBefore;
+		clones ~= twinsIn(modules, group, cloneScope);
+	}
+
+	clones.sort!((a, b) => isBefore(a.sites[0], b.sites[0]) || (!isBefore(b.sites[0], a.sites[0])
+		&& isBefore(a.sites[1], b.sites[1])));
+	return mergeOverlapping(clones, modules);
 }
 
-private const(string)[] namesOf(const ModuleFingerprints[] modules, const CloneSite site)
+/// Pairs each copy in `group`, which is sorted by position, with the nearest earlier copy that is its twin.
+private Clone[] twinsIn(const ModuleFingerprints[] modules, const CloneSite[] group, CloneScope cloneScope)
 {
-	return modules[site.moduleIndex].names[site.fingerprint.names[0] .. site.fingerprint.names[1]];
-}
+	Clone[] clones;
+	size_t ownModuleStart;
 
-private const(string)[] literalsOf(const ModuleFingerprints[] modules, const CloneSite site)
-{
-	return modules[site.moduleIndex].literals[site.fingerprint.literals[0] .. site.fingerprint.literals[1]];
+	foreach (index, later; group)
+	{
+		if (group[ownModuleStart].moduleIndex != later.moduleIndex) {
+			ownModuleStart = index;
+		}
+
+		const candidates = cloneScope == CloneScope.withinModules ? group[ownModuleStart .. index]
+			: group[0 .. ownModuleStart];
+		const tried = candidates.length > maxTwinAttempts ? candidates[$ - maxTwinAttempts .. $] : candidates;
+
+		foreach_reverse (earlier; tried)
+		{
+			if (!isVerifiedPair(modules, earlier, later)) {
+				continue;
+			}
+
+			clones ~= Clone([earlier, later]);
+			break;
+		}
+	}
+
+	return clones;
 }
 
 private bool isVerifiedPair(const ModuleFingerprints[] modules, const CloneSite first, const CloneSite second)
@@ -228,6 +293,21 @@ private bool isVerifiedPair(const ModuleFingerprints[] modules, const CloneSite 
 		&& renaming.extend(namesOf(modules, first), namesOf(modules, second));
 }
 
+private const(string)[] literalsOf(const ModuleFingerprints[] modules, const CloneSite site)
+{
+	return modules[site.moduleIndex].literals[site.fingerprint.literals[0] .. site.fingerprint.literals[1]];
+}
+
+private const(string)[] namesOf(const ModuleFingerprints[] modules, const CloneSite site)
+{
+	return modules[site.moduleIndex].names[site.fingerprint.names[0] .. site.fingerprint.names[1]];
+}
+
+private bool overlaps(const size_t[2] first, const size_t[2] second) @safe pure nothrow @nogc
+{
+	return first[0] < second[1] && second[0] < first[1];
+}
+
 private bool isBefore(const CloneSite first, const CloneSite second)
 {
 	return first.moduleIndex != second.moduleIndex
@@ -235,66 +315,81 @@ private bool isBefore(const CloneSite first, const CloneSite second)
 		: first.fingerprint.offsets[0] < second.fingerprint.offsets[0];
 }
 
-/// How many earlier copies are tried as the twin of a copy before giving up on it.
-private enum maxTwinAttempts = 64;
-
-/// Pairs each copy in `group`, which is sorted by position, with the nearest earlier copy that is its twin.
-private Clone[] twinsIn(const ModuleFingerprints[] modules, const CloneSite[] group, CloneScope cloneScope)
+/// A clone that grows while the clones continuing it are merged into it.
+private struct MergedClone
 {
-	Clone[] clones;
-	size_t ownModuleStart;
-	foreach (index, later; group)
+	Clone clone;
+	Renaming renaming;
+}
+
+/// Merged clones with the same modules and the same distance between their copies continue each other.
+private struct ChainKey
+{
+	size_t firstModule, secondModule;
+	long shift;
+}
+
+/// Joins the clones that continue each other, such as overlapping statement windows
+private Clone[] mergeOverlapping(Clone[] clones, const ModuleFingerprints[] modules)
+{
+	import std.algorithm : map;
+	import std.array : array;
+
+	MergedClone[] merged;
+	size_t[ChainKey] latest;
+
+	foreach (clone; clones)
 	{
-		if (group[ownModuleStart].moduleIndex != later.moduleIndex)
-			ownModuleStart = index;
-		const candidates = cloneScope == CloneScope.withinModules ? group[ownModuleStart .. index]
-			: group[0 .. ownModuleStart];
-		const tried = candidates.length > maxTwinAttempts ? candidates[$ - maxTwinAttempts .. $] : candidates;
-		foreach_reverse (earlier; tried)
-		{
-			if (!isVerifiedPair(modules, earlier, later))
-				continue;
-			clones ~= Clone([earlier, later]);
-			break;
+		const key = ChainKey(clone.sites[0].moduleIndex, clone.sites[1].moduleIndex,
+			nodeShift(clone.sites[0], clone.sites[1]));
+		const chain = key in latest;
+
+		if (chain !is null && tryExtend(merged[*chain], clone, modules)) {
+			continue;
 		}
-	}
-	return clones;
-}
 
-/// Finds the pairs of copies among the fingerprints of `modules` that `cloneScope` asks for.
-Clone[] findClones(const ModuleFingerprints[] modules, CloneScope cloneScope)
-{
-	import std.algorithm : sort;
-
-	CloneSite[][ulong] groups;
-	foreach (moduleIndex, module_; modules)
-		foreach (fingerprint; module_.fingerprints)
-			groups[fingerprint.hash] ~= CloneSite(moduleIndex, fingerprint);
-
-	Clone[] clones;
-	foreach (group; groups.byValue)
-	{
-		group.sort!isBefore;
-		clones ~= twinsIn(modules, group, cloneScope);
+		Renaming renaming;
+		renaming.extend(namesOf(modules, clone.sites[0]), namesOf(modules, clone.sites[1]));
+		latest[key] = merged.length;
+		merged ~= MergedClone(clone, renaming);
 	}
 
-	clones.sort!((a, b) => isBefore(a.sites[0], b.sites[0]) || (!isBefore(b.sites[0], a.sites[0])
-		&& isBefore(a.sites[1], b.sites[1])));
-	return mergeOverlapping(clones, modules);
+	return merged.map!(entry => entry.clone).array;
 }
 
-private long nodeShift(const CloneSite first, const CloneSite second)
+private bool tryExtend(ref MergedClone known, const Clone piece, const ModuleFingerprints[] modules)
 {
-	return cast(long) second.fingerprint.nodeStart - cast(long) first.fingerprint.nodeStart;
+	const sites = known.clone.sites;
+
+	if (!isAdjacent(sites[0], piece.sites[0]) || !isAdjacent(sites[1], piece.sites[1])) {
+		return false;
+	}
+
+	const names = unseenParts(sites[0].fingerprint.names[1], piece.sites[0].fingerprint.names,
+		piece.sites[1].fingerprint.names);
+	const literals = unseenParts(sites[0].fingerprint.literals[1], piece.sites[0].fingerprint.literals,
+		piece.sites[1].fingerprint.literals);
+	const first = modules[piece.sites[0].moduleIndex];
+	const second = modules[piece.sites[1].moduleIndex];
+	const isSameCode = first.literals[literals[0][0] .. literals[0][1]] == second.literals[literals[1][0] .. literals[1][1]]
+		&& known.renaming.extend(first.names[names[0][0] .. names[0][1]], second.names[names[1][0] .. names[1][1]]);
+
+	if (!isSameCode) {
+		return false;
+	}
+
+	known.clone = Clone([spanning(sites[0], piece.sites[0]), spanning(sites[1], piece.sites[1])]);
+	return true;
 }
 
-private bool isAdjacent(const CloneSite first, const CloneSite second)
+/// What `piece` adds to the `[begin, end)` ranges of `first` and `second` when `first` is known up to `knownEnd`.
+private size_t[2][2] unseenParts(size_t knownEnd, const size_t[2] first, const size_t[2] second)
 {
-	const firstEnd = first.fingerprint.nodeStart + first.fingerprint.nodeCount;
-	const secondEnd = second.fingerprint.nodeStart + second.fingerprint.nodeCount;
-	return first.moduleIndex == second.moduleIndex && first.fingerprint.container != size_t.max
-		&& first.fingerprint.container == second.fingerprint.container
-		&& second.fingerprint.nodeStart <= firstEnd && first.fingerprint.nodeStart <= secondEnd;
+	import std.algorithm : max, min;
+
+	const begin = max(knownEnd, first[0]);
+	const skipped = begin - first[0];
+	return [[begin, max(begin, first[1])], [min(second[0] + skipped, second[1]), second[1]]];
 }
 
 private CloneSite spanning(const CloneSite first, const CloneSite second)
@@ -312,73 +407,18 @@ private CloneSite spanning(const CloneSite first, const CloneSite second)
 		firstPrint.container));
 }
 
-/// A clone that grows while the clones continuing it are merged into it.
-private struct MergedClone
+private bool isAdjacent(const CloneSite first, const CloneSite second)
 {
-	Clone clone;
-	Renaming renaming;
+	const firstEnd = first.fingerprint.nodeStart + first.fingerprint.nodeCount;
+	const secondEnd = second.fingerprint.nodeStart + second.fingerprint.nodeCount;
+	return first.moduleIndex == second.moduleIndex && first.fingerprint.container != size_t.max
+		&& first.fingerprint.container == second.fingerprint.container
+		&& second.fingerprint.nodeStart <= firstEnd && first.fingerprint.nodeStart <= secondEnd;
 }
 
-/// Merged clones with the same modules and the same distance between their copies continue each other.
-private struct ChainKey
+private long nodeShift(const CloneSite first, const CloneSite second)
 {
-	size_t firstModule, secondModule;
-	long shift;
-}
-
-/// What `piece` adds to the `[begin, end)` ranges of `first` and `second` when `first` is known up to `knownEnd`.
-private size_t[2][2] unseenParts(size_t knownEnd, const size_t[2] first, const size_t[2] second)
-{
-	import std.algorithm : max, min;
-
-	const begin = max(knownEnd, first[0]);
-	const skipped = begin - first[0];
-	return [[begin, max(begin, first[1])], [min(second[0] + skipped, second[1]), second[1]]];
-}
-
-private bool tryExtend(ref MergedClone known, const Clone piece, const ModuleFingerprints[] modules)
-{
-	const sites = known.clone.sites;
-	if (!isAdjacent(sites[0], piece.sites[0]) || !isAdjacent(sites[1], piece.sites[1]))
-		return false;
-
-	const names = unseenParts(sites[0].fingerprint.names[1], piece.sites[0].fingerprint.names,
-		piece.sites[1].fingerprint.names);
-	const literals = unseenParts(sites[0].fingerprint.literals[1], piece.sites[0].fingerprint.literals,
-		piece.sites[1].fingerprint.literals);
-	const first = modules[piece.sites[0].moduleIndex];
-	const second = modules[piece.sites[1].moduleIndex];
-	const isSameCode = first.literals[literals[0][0] .. literals[0][1]] == second.literals[literals[1][0] .. literals[1][1]]
-		&& known.renaming.extend(first.names[names[0][0] .. names[0][1]], second.names[names[1][0] .. names[1][1]]);
-	if (!isSameCode)
-		return false;
-
-	known.clone = Clone([spanning(sites[0], piece.sites[0]), spanning(sites[1], piece.sites[1])]);
-	return true;
-}
-
-/// Joins the clones that continue each other, such as overlapping statement windows
-private Clone[] mergeOverlapping(Clone[] clones, const ModuleFingerprints[] modules)
-{
-	import std.algorithm : map;
-	import std.array : array;
-
-	MergedClone[] merged;
-	size_t[ChainKey] latest;
-	foreach (clone; clones)
-	{
-		const key = ChainKey(clone.sites[0].moduleIndex, clone.sites[1].moduleIndex,
-			nodeShift(clone.sites[0], clone.sites[1]));
-		const chain = key in latest;
-		if (chain !is null && tryExtend(merged[*chain], clone, modules))
-			continue;
-
-		Renaming renaming;
-		renaming.extend(namesOf(modules, clone.sites[0]), namesOf(modules, clone.sites[1]));
-		latest[key] = merged.length;
-		merged ~= MergedClone(clone, renaming);
-	}
-	return merged.map!(entry => entry.clone).array;
+	return cast(long) second.fingerprint.nodeStart - cast(long) first.fingerprint.nodeStart;
 }
 
 /// Where a copy was found and where its twin is.
@@ -398,14 +438,18 @@ private struct RangeSet
 	private size_t firstEndingAfter(size_t offset) const
 	{
 		size_t low, high = ranges.length;
+
 		while (low < high)
 		{
 			const middle = (low + high) / 2;
-			if (ranges[middle][1] <= offset)
+
+			if (ranges[middle][1] <= offset) {
 				low = middle + 1;
+			}
 			else
 				high = middle;
 		}
+
 		return low;
 	}
 
@@ -429,48 +473,52 @@ CloneWarning[] warningsFor(const Clone[] clones, const size_t[2][][] alreadyWarn
 	import std.algorithm : SwapStrategy, sort;
 
 	RangeSet[size_t] reported;
-	foreach (moduleIndex, ranges; alreadyWarned)
-		foreach (range; ranges)
+
+	foreach (moduleIndex, ranges; alreadyWarned) {
+		foreach (range; ranges) {
 			reported.require(moduleIndex).insert(range);
+	}
+		}
 
 	auto bySize = clones.dup;
 	bySize.sort!((a, b) => a.sites[0].fingerprint.nodeCount > b.sites[0].fingerprint.nodeCount, SwapStrategy.stable);
 
 	CloneWarning[] warnings;
-	foreach (clone; bySize)
+
+	foreach (clone; bySize) {
 		foreach (side; 0 .. 2)
 		{
 			const site = clone.sites[side];
 			const twin = clone.sites[1 - side];
 			auto siteRanges = &reported.require(site.moduleIndex);
-			if (siteRanges.overlapsAny(site.fingerprint.offsets))
+
+			if (siteRanges.overlapsAny(site.fingerprint.offsets)) {
 				continue;
+			}
+
 			siteRanges.insert(site.fingerprint.offsets);
 			warnings ~= CloneWarning(site.moduleIndex, site.fingerprint.offsets, twin.moduleIndex,
 				twin.fingerprint.offsets[0]);
 		}
+	}
+
 	return warnings;
-}
-
-/// 1-based line and byte column of `offset`.
-size_t[2] positionIn(const size_t[] lineStarts, size_t offset) @safe pure
-{
-	import std.range : assumeSorted;
-
-	const line = lineStarts.assumeSorted.lowerBound(offset + 1).length;
-	return [line, offset - lineStarts[line - 1] + 1];
 }
 
 /// Offsets where each line of `source` starts.
 size_t[] lineStartsOf(const(char)[] source)
 {
 	size_t[] starts = [0];
+
 	foreach (index; 0 .. source.length)
 	{
 		const isCarriageReturnOfPair = source[index] == '\r' && index + 1 < source.length && source[index + 1] == '\n';
-		if (endsLineBreak(source, index) && !isCarriageReturnOfPair)
+
+		if (endsLineBreak(source, index) && !isCarriageReturnOfPair) {
 			starts ~= index + 1;
+		}
 	}
+
 	return starts;
 }
 
@@ -483,6 +531,7 @@ Message[] cloneMessages(const ModuleFingerprints[] modules, const CloneWarning[]
 	import std.format : format;
 
 	Message[] messages;
+
 	foreach (warning; warnings)
 	{
 		const source = modules[warning.moduleIndex];
@@ -496,7 +545,17 @@ Message[] cloneMessages(const ModuleFingerprints[] modules, const CloneWarning[]
 			[start[1], end[1]], text);
 		messages ~= Message(diagnostic, KEY, CHECK_NAME);
 	}
+
 	return messages;
+}
+
+/// 1-based line and byte column of `offset`.
+size_t[2] positionIn(const size_t[] lineStarts, size_t offset) @safe pure
+{
+	import std.range : assumeSorted;
+
+	const line = lineStarts.assumeSorted.lowerBound(offset + 1).length;
+	return [line, offset - lineStarts[line - 1] + 1];
 }
 
 /// Gathers the fingerprints of every analysed module and reports the copies that span modules
@@ -527,16 +586,24 @@ class CloneCollector
 
 		auto messages = cloneMessages(modules, warningsFor(findClones(modules, CloneScope.acrossModules), warned));
 		MessageSet[] sets;
+
 		foreach (module_; modules)
 		{
 			auto ownMessages = messages.filter!(message => message.fileName == module_.fileName);
-			if (ownMessages.empty)
+
+			if (ownMessages.empty) {
 				continue;
+			}
+
 			auto set = new MessageSet;
-			foreach (message; ownMessages)
+
+			foreach (message; ownMessages) {
 				set.insert(message);
+			}
+
 			sets ~= set;
 		}
+
 		return sets;
 	}
 }
@@ -563,17 +630,23 @@ private size_t postfixEnd(const(char)[] source, size_t end)
 	{
 		const next = tokenAt(source, end);
 		const argument = tokenAfter(source, next.start);
-		if (source[end - 1] == '.')
+
+		if (source[end - 1] == '.') {
 			end = next.end;
-		else if (next.value == TOK.dot)
+		}
+		else if (next.value == TOK.dot) {
 			end = argument.end;
-		else if (next.value == TOK.not)
+		}
+		else if (next.value == TOK.not) {
 			end = argument.value == TOK.leftParenthesis ? balancedEnd(source, argument.start, argument.start) : argument.end;
-		else if (next.value == TOK.leftParenthesis || next.value == TOK.leftBracket)
+		}
+		else if (next.value == TOK.leftParenthesis || next.value == TOK.leftBracket) {
 			end = balancedEnd(source, next.start, next.start);
+		}
 		else
 			break;
 	}
+
 	return end;
 }
 
@@ -610,8 +683,10 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		override void visit(Node node)
 		{
 			const isRepeatedVisit = enteredNodes.length && enteredNodes[$ - 1] is cast(const(void)*) node;
-			if (bodyDepth == 0 || isRepeatedVisit)
+
+			if (bodyDepth == 0 || isRepeatedVisit) {
 				return super.visit(node);
+			}
 
 			enteredNodes ~= cast(const(void)*) node;
 			describe(node);
@@ -622,8 +697,9 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 
 	override void visitVarDecl(AST.VarDeclaration declaration)
 	{
-		if (bodyDepth == 0)
+		if (bodyDepth == 0) {
 			return super.visitVarDecl(declaration);
+		}
 
 		builder.enter(FingerprintedNodes!AST.length, FingerprintBuilder.Role.expression, declaration.loc.fileOffset);
 		builder.flag(declaration.storage_class);
@@ -637,31 +713,43 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		auto returned = literal.fbody ? literal.fbody.isReturnStatement() : null;
 		const isExpressionLambda = returned !is null && returned.exp !is null;
 		bodyDepth++;
-		if (isExpressionLambda)
+
+		if (isExpressionLambda) {
 			describe(returned, true);
+		}
+
 		super.visit(literal);
-		if (isExpressionLambda)
+
+		if (isExpressionLambda) {
 			builder.leave();
+		}
+
 		bodyDepth--;
 	}
 
 	override void visit(AST.TemplateInstance instance)
 	{
-		if (bodyDepth > 0)
+		if (bodyDepth > 0) {
 			builder.name(instance.name.toString().idup);
+		}
+
 		super.visit(instance);
 	}
 
 	override void visit(AST.Parameter parameter)
 	{
-		if (bodyDepth == 0)
+		if (bodyDepth == 0) {
 			return super.visit(parameter);
+		}
 
 		builder.enter(FingerprintedNodes!AST.length + 1, FingerprintBuilder.Role.expression, size_t.max);
 		builder.flag(parameter.storageClass);
 		builder.flag(parameter.ident !is null);
-		if (parameter.ident)
+
+		if (parameter.ident) {
 			builder.name(parameter.ident.toString().idup);
+		}
+
 		super.visit(parameter);
 		builder.leave();
 	}
@@ -683,33 +771,43 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		const role = isExpressionBody ? Role.expressionBody : staticRole;
 
 		size_t offset = size_t.max;
+
 		static if (__traits(hasMember, Node, "loc"))
-			if (node.loc.isValid)
+			if (node.loc.isValid) {
 				offset = node.loc.fileOffset;
+			}
 
 		builder.enter(staticIndexOf!(Node, FingerprintedNodes!AST), role, offset);
+
 		static if (__traits(hasMember, Node, "op"))
 			builder.flag(node.op);
+
 		static if (is(Node : AST.Type))
 		{
 			builder.flag(node.ty);
 			builder.flag(node.mod);
 		}
+
 		static if (is(Node == AST.ScopeGuardStatement))
 			builder.flag(node.tok);
+
 		static if (is(Node == AST.TypeSArray))
 			node.dim.accept(this);
+
 		static if (is(Node == AST.RealExp))
 			builder.literal(format!"%a"(node.value));
 		else static if (is(Node == AST.IntegerExp) || is(Node == AST.StringExp))
 			builder.literal(node.toString().idup);
+
 		static if (is(Node == AST.ForeachStatement))
 		{
-			foreach (parameter; *node.parameters)
+			foreach (parameter; *node.parameters) {
 				nameLoopVariable(parameter);
+			}
 		}
 		else static if (is(Node == AST.ForeachRangeStatement))
 			nameLoopVariable(node.param);
+
 		static if (is(Node == AST.IdentifierExp) || is(Node == AST.DotIdExp) || is(Node == AST.TypeIdentifier))
 			builder.name(node.ident.toString().idup);
 	}
@@ -719,18 +817,27 @@ extern (C++) class DuplicateCodeCheck(AST) : BaseAnalyzerDmd
 		import std.algorithm : map;
 		import std.array : array;
 
-		if (cloneCollector !is null && cloneCollector.has(fileName))
+		if (cloneCollector !is null && cloneCollector.has(fileName)) {
 			return;
+		}
+
 		super.visit(module_);
-		if (builder.fingerprints.length == 0)
+
+		if (builder.fingerprints.length == 0) {
 			return;
+		}
+
 		auto modules = [ModuleFingerprints(fileName, lineStartsOf(source), builder.names, builder.literals,
 			builder.fingerprints)];
 		auto warnings = warningsFor(findClones(modules, CloneScope.withinModules));
-		if (cloneCollector !is null)
+
+		if (cloneCollector !is null) {
 			cloneCollector.add(modules[0], warnings.map!(warning => warning.offsets).array);
-		foreach (message; cloneMessages(modules, warnings))
+		}
+
+		foreach (message; cloneMessages(modules, warnings)) {
 			_messages.insert(message);
+		}
 	}
 
 	override void visitFuncBody(AST.FuncDeclaration func)
@@ -952,8 +1059,10 @@ version (unittest)
 		import std.conv : to;
 
 		const actual = warnedTexts(code, minCloneNodes, ignoreLiterals);
-		if (actual != expected)
+
+		if (actual != expected) {
 			throw new AssertError("expected " ~ expected.to!string ~ " but got " ~ actual.to!string, file, line);
+		}
 	}
 }
 
@@ -1107,6 +1216,7 @@ int score(int[] items)
 
 		auto collector = new CloneCollector;
 		Message[] messages;
+
 		foreach (file; files)
 		{
 			const fileName = buildPath(scratchDir, file[0]);
@@ -1115,8 +1225,11 @@ int score(int[] items)
 			messages ~= analyzeDmd(fileName, parsed, getModuleName(parsed.md), smallClones(minCloneNodes),
 				collector)[].array;
 		}
-		foreach (set; collector.messageSets)
+
+		foreach (set; collector.messageSets) {
 			messages ~= set[].array;
+		}
+
 		return messages;
 	}
 
@@ -1136,6 +1249,7 @@ int score(int[] items)
 			rmdirRecurse(scratchDir);
 
 		auto collector = new CloneCollector;
+
 		foreach (index, code; moduleSources)
 		{
 			const fileName = buildPath(scratchDir, "module" ~ index.to!string ~ ".d");
@@ -1143,6 +1257,7 @@ int score(int[] items)
 			auto parsed = parseDmdModule(fileName, code);
 			analyzeDmd(fileName, parsed, getModuleName(parsed.md), smallClones(), collector);
 		}
+
 		return collector.messageSets;
 	}
 }

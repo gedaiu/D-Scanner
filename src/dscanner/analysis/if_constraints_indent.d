@@ -36,8 +36,10 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 		auto bytes = readFile(fileName) ~ '\0';
 
 		__gshared ErrorSinkNull errorSinkNull;
-		if (!errorSinkNull)
+
+		if (!errorSinkNull) {
 			errorSinkNull = new ErrorSinkNull;
+		}
 
 		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0,  errorSinkNull, &global.compileEnv);
 
@@ -57,8 +59,9 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 
 		super.visit(templateDecl);
 
-		if (templateDecl.constraint is null || templateDecl.members is null)
+		if (templateDecl.constraint is null || templateDecl.members is null) {
 			return;
+		}
 
 		auto firstTemplateToken = tokens.filter!(t => t.loc.linnum == templateDecl.loc.linnum)
 			.filter!(t => t.value != TOK.whitespace)

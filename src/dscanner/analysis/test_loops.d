@@ -29,9 +29,13 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 	mixin VisitLoop!(AST.DoStatement);
 
 	extern (D) private static string keywordOf(AST.ForStatement) => "for";
+
 	extern (D) private static string keywordOf(AST.WhileStatement) => "while";
+
 	extern (D) private static string keywordOf(AST.DoStatement) => "do";
+
 	extern (D) private static string keywordOf(AST.ForeachStatement stmt) => foreachKeyword(stmt.op);
+
 	extern (D) private static string keywordOf(AST.ForeachRangeStatement stmt) => foreachKeyword(stmt.op);
 
 	extern (D) private static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
@@ -54,8 +58,9 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 	{
 		override void visit(NodeType stmt)
 		{
-			if (insideTest)
+			if (insideTest) {
 				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + keywordOf(stmt).length], KEY, MESSAGE);
+			}
 
 			super.visit(stmt);
 		}

@@ -27,6 +27,7 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.AsmStatement asmStatement)
 	{
 		Token* previous;
+
 		for (Token* token = asmStatement.tokens; token !is null; previous = token, token = token.next)
 		{
 			if (isConfusingStatement(token))
@@ -39,18 +40,21 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 
 	private bool isConfusingStatement(Token* token)
 	{
-		if (token.next is null)
+		if (token.next is null) {
 			return false;
+		}
 
-		if (token.next.next is null)
+		if (token.next.next is null) {
 			return false;
+		}
 
 		TOK tok1 = token.value;
 		TOK tok2 = token.next.value;
 		TOK tok3 = token.next.next.value;
 
-		if (tok1 == TOK.leftBracket && tok2 == TOK.int32Literal && tok3 == TOK.rightBracket)
+		if (tok1 == TOK.leftBracket && tok2 == TOK.int32Literal && tok3 == TOK.rightBracket) {
 			return true;
+		}
 
 		return false;
 	}

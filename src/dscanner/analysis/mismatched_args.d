@@ -38,12 +38,16 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 		super.visit(callExpr);
 
 		auto funcIdent = callExpr.e1.isIdentifierExp();
-		if (callExpr.arguments is null || funcIdent is null || funcIdent.ident is null)
+
+		if (callExpr.arguments is null || funcIdent is null || funcIdent.ident is null) {
 			return;
+		}
 
 		string funcName = cast(string) funcIdent.ident.toString();
-		if ((funcName in funcsWithParams) is null || (*callExpr.arguments).length != funcsWithParams[funcName].length)
+
+		if ((funcName in funcsWithParams) is null || (*callExpr.arguments).length != funcsWithParams[funcName].length) {
 			return;
+		}
 
 		auto namedArgsPositions = getNamedArgsPositions(callExpr.names, funcName);
 		string[] args;
@@ -54,8 +58,9 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 			{
 				if (identifier.ident)
 				{
-					if ((idx in namedArgsPositions) is null)
+					if ((idx in namedArgsPositions) is null) {
 						args ~= cast(string) identifier.ident.toString();
+					}
 					else
 						args ~= "";
 				}
@@ -76,8 +81,9 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 			{
 				if (arg == param)
 				{
-					if (argIdx == paramIdx)
+					if (argIdx == paramIdx) {
 						break;
+					}
 
 					addErrorMessage(extentOf(source, (*callExpr.arguments)[argIdx]), KEY,
 						MSG.format(argIdx + 1, arg, paramIdx + 1));
@@ -92,22 +98,28 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 	{
 		bool[int] namedArgsPositions;
 
-		if (labels is null || (funcName in funcsWithParams) is null)
+		if (labels is null || (funcName in funcsWithParams) is null) {
 			return namedArgsPositions;
+		}
 
 		auto funcParams = funcsWithParams[funcName];
 
 		foreach (label; *labels)
 		{
 			const name = label.name;
-			if (name is null)
+
+			if (name is null) {
 				continue;
+			}
 
 			string argName = cast(string) name.toString();
 			int idx;
-			for (idx = 0; idx < funcParams.length; idx++)
-				if (funcParams[idx] == argName)
+
+			for (idx = 0; idx < funcParams.length; idx++) {
+				if (funcParams[idx] == argName) {
 					break;
+			}
+				}
 
 			namedArgsPositions[idx] = true;
 		}
@@ -132,8 +144,9 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (inFunction)
+		if (inFunction) {
 			return;
+		}
 
 		inFunction = true;
 		super.visit(templateDecl);
@@ -141,8 +154,9 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (inFunction)
+		if (inFunction) {
 			return;
+		}
 
 		inFunction = true;
 		string lastFunc = currentFunc;
@@ -154,8 +168,9 @@ extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
 
 		super.visit(funcDecl);
 
-		if (ignoreCurrentFunc)
+		if (ignoreCurrentFunc) {
 			funcsWithParams.remove(currentFunc);
+		}
 
 		ignoreCurrentFunc = ignoreLast;
 		currentFunc = lastFunc;

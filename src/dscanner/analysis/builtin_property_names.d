@@ -38,26 +38,30 @@ extern(C++) class BuiltinPropertyNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VarDeclaration vd)
 	{
-		if (inAggregate && isBuiltinProperty(vd.ident.toString()))	
+		if (inAggregate && isBuiltinProperty(vd.ident.toString())) {
 			addErrorMessage(nameRange(vd), KEY, generateErrorMessage(vd.ident.toString()));
+		}
 	}
 
 	override void visit(AST.FuncDeclaration fd)
 	{
-		if (inAggregate && isBuiltinProperty(fd.ident.toString()))	
+		if (inAggregate && isBuiltinProperty(fd.ident.toString())) {
 			addErrorMessage(nameRange(fd), KEY, generateErrorMessage(fd.ident.toString()));
+		}
 	}
 
 	override void visit(AST.AliasDeclaration ad)
 	{
-		if (inAggregate && isBuiltinProperty(ad.ident.toString()))	
+		if (inAggregate && isBuiltinProperty(ad.ident.toString())) {
 			addErrorMessage(nameRange(ad), KEY, generateErrorMessage(ad.ident.toString()));
+		}
 	}
 
 	override void visit(AST.TemplateDeclaration td)
 	{
-		if (inAggregate && isBuiltinProperty(td.ident.toString()))	
+		if (inAggregate && isBuiltinProperty(td.ident.toString())) {
 			addErrorMessage(nameRange(td), KEY, generateErrorMessage(td.ident.toString()));
+		}
 	}
 
 private:

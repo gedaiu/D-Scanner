@@ -2,7 +2,7 @@ module dscanner.analysis.parameter_clump;
 
 import dscanner.analysis.base;
 import std.algorithm : canFind, count, filter, map, maxElement, setIntersection, sort, uniq;
-import std.array : array, join;
+import std.array : array;
 import std.format : format;
 
 /// Checks for parameter groups that travel together and for runs of same-typed primitives: both are value objects in hiding
@@ -31,24 +31,32 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	{
 		super.visit(moduleDeclaration);
 		auto freeSignatures = signatures.filter!(signature => !callbackShapes.canFind(signature.typeShape)).array;
-		foreach (signature; freeSignatures)
+
+		foreach (signature; freeSignatures) {
 			reportClump(signature, freeSignatures);
+		}
 	}
 
 	/// A function or delegate alias fixes the parameters of every function that fills it
 	override void visit(AST.AliasDeclaration aliasDeclaration)
 	{
 		auto callbackType = aliasDeclaration.type ? callbackFunctionType(aliasDeclaration.type) : null;
-		if (callbackType !is null)
+
+		if (callbackType !is null) {
 			callbackShapes ~= parametersOf(callbackType).map!(parameter => parameter.type).array.sort.array;
+		}
+
 		super.visit(aliasDeclaration);
 	}
 
 	override void visit(AST.FuncDeclaration function_)
 	{
 		auto functionType = function_.type ? function_.type.isTypeFunction() : null;
-		if (function_.ident !is null && functionType !is null)
+
+		if (function_.ident !is null && functionType !is null) {
 			record(function_, functionType);
+		}
+
 		super.visit(function_);
 	}
 
@@ -65,18 +73,25 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 		import std.string : fromStringz;
 
 		Parameter[] parameters;
-		foreach (parameter; functionType.parameterList.parameters ? (*functionType.parameterList.parameters)[] : null)
-			if (parameter.type !is null)
+
+		foreach (parameter; functionType.parameterList.parameters ? (*functionType.parameterList.parameters)[] : null) {
+			if (parameter.type !is null) {
 				parameters ~= Parameter(parameter.ident ? parameter.ident.toString().idup : "",
 					parameter.type.toChars().fromStringz.idup);
+		}
+			}
+
 		return parameters;
 	}
 
 	extern (D) private static AST.TypeFunction callbackFunctionType(AST.Type type)
 	{
 		auto pointer = type.isTypePointer();
-		if (pointer !is null && pointer.next !is null)
+
+		if (pointer !is null && pointer.next !is null) {
 			return pointer.next.isTypeFunction();
+		}
+
 		auto delegate_ = type.isTypeDelegate();
 		return delegate_ !is null && delegate_.next !is null ? delegate_.next.isTypeFunction() : null;
 	}
@@ -84,11 +99,14 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void reportSamePrimitives(Signature signature)
 	{
 		auto primitiveTypes = signature.parameters.map!(parameter => parameter.type).filter!isPrimitive.array.sort.uniq;
+
 		foreach (type; primitiveTypes)
 		{
 			const sameTyped = signature.parameters.count!(parameter => parameter.type == type);
-			if (sameTyped >= minSamePrimitive)
+
+			if (sameTyped >= minSamePrimitive) {
 				addErrorMessage(signature.range, KEY, PRIMITIVE_MESSAGE.format(signature.name, sameTyped, type));
+			}
 		}
 	}
 
@@ -100,8 +118,10 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 			.map!(other => setIntersection(signature.parameters, other.parameters).array)
 			.filter!(common => common.length >= minClumpSize)
 			.array;
-		if (shared_.length == 0)
+
+		if (shared_.length == 0) {
 			return;
+		}
 
 		auto largest = shared_.maxElement!(common => common.length);
 		auto partners = candidates
@@ -138,7 +158,7 @@ extern (C++) class ParameterClumpCheck(AST) : BaseAnalyzerDmd
 
 private bool isPrimitive(string type)
 {
-	enum primitives = ["bool", "byte", "ubyte", "short", "ushort", "int", "uint", "long", "ulong",
+	static immutable primitives = ["bool", "byte", "ubyte", "short", "ushort", "int", "uint", "long", "ulong",
 		"float", "double", "real", "char", "wchar", "dchar", "string", "wstring", "dstring", "size_t"];
 	return primitives.canFind(type);
 }

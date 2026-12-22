@@ -91,8 +91,10 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 		import std.format : format;
 
 		auto identifier = target.isIdentifierExp();
-		if (identifier is null || !parameterNames.canFind!"a is b"(identifier.ident))
+
+		if (identifier is null || !parameterNames.canFind!"a is b"(identifier.ident)) {
 			return;
+		}
 
 		const name = identifier.ident.toString();
 		const start = identifier.loc.fileOffset;
@@ -109,8 +111,10 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 		enum aliasingStorageClasses = STC.ref_ | STC.out_;
 
 		auto functionType = func.type.isTypeFunction();
-		if (functionType is null || functionType.parameterList.parameters is null)
+
+		if (functionType is null || functionType.parameterList.parameters is null) {
 			return [];
+		}
 
 		return (*functionType.parameterList.parameters)[]
 			.filter!(parameter => !(parameter.storageClass & aliasingStorageClasses))

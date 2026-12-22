@@ -34,18 +34,22 @@ extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 		const outerCount = assertCount;
 		assertCount = 0;
 		super.visit(unitTest);
+
 		if (assertCount > maxAsserts)
 		{
 			const keyword = findToken(source, unitTest.loc.fileOffset, TOK.unittest_);
 			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(assertCount, maxAsserts));
 		}
+
 		assertCount = outerCount;
 	}
 
 	override void visit(AST.AssertExp exp)
 	{
-		if (source[exp.loc.fileOffset .. $].startsWith("assert"))
+		if (source[exp.loc.fileOffset .. $].startsWith("assert")) {
 			assertCount++;
+		}
+
 		super.visit(exp);
 	}
 }
