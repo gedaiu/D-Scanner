@@ -94,6 +94,7 @@ ifeq ($(DC), $(filter $(DC), dmd ldmd2 gdmd))
 	DC_TEST_FLAGS += $(DMD_TEST_FLAGS) -unittest
 	DC_DEBUG_FLAGS += -O
 	WRITE_TO_TARGET_NAME = -of$@
+	WRITE_DEPENDENCIES = -makedeps=$(@:.o=.dep)
 else ifneq (,$(findstring ldc2, $(DC)))
 	VERSIONS := $(LDC_VERSIONS)
 	DEBUG_VERSIONS := $(LDC_DEBUG_VERSIONS)
@@ -101,6 +102,7 @@ else ifneq (,$(findstring ldc2, $(DC)))
 	DC_TEST_FLAGS += $(LDC_TEST_FLAGS) -unittest
 	DC_DEBUG_FLAGS += -O
 	WRITE_TO_TARGET_NAME = -of=$@
+	WRITE_DEPENDENCIES = --makedeps=$(@:.o=.dep)
 else ifneq (,$(findstring gdc, $(DC)))
 	VERSIONS := $(GDC_VERSIONS)
 	DEBUG_VERSIONS := $(GDC_DEBUG_VERSIONS)
@@ -128,10 +130,20 @@ $(FIRST_RUN_FLAG):
 	fi
 
 $(OBJ_DIR)/$(DC)/%.o: %.d | ${FIRST_RUN_FLAG}
-	${DC} ${DC_FLAGS} ${VERSIONS} ${INCLUDE_PATHS} -c $< ${WRITE_TO_TARGET_NAME}
+	${DC} ${DC_FLAGS} ${VERSIONS} ${INCLUDE_PATHS} -c $< ${WRITE_TO_TARGET_NAME} ${WRITE_DEPENDENCIES}
 
 $(UT_OBJ_DIR)/$(DC)/%.o: %.d | ${FIRST_RUN_FLAG}
-	${DC} ${DC_TEST_FLAGS} ${VERSIONS} ${INCLUDE_PATHS} -c $< ${WRITE_TO_TARGET_NAME}
+	${DC} ${DC_TEST_FLAGS} ${VERSIONS} ${INCLUDE_PATHS} -c $< ${WRITE_TO_TARGET_NAME} ${WRITE_DEPENDENCIES}
+
+# every object is rebuilt when a module or a string import it uses changes, templates included
+-include $(OBJ_BY_DC:.o=.dep) $(UT_OBJ_BY_DC:.o=.dep)
+
+# a module or example that was deleted or renamed must not stop the build, its users are just rebuilt
+%.d: ;
+docs/examples/%: ;
+
+# a dependency list that is not there yet is written by the compile that needs it
+%.dep: ;
 
 ${DSCANNER_BIN}: ${GITHASH} ${OBJ_BY_DC} | ${DSCANNER_BIN_DIR}
 	${DC} ${OBJ_BY_DC} ${WRITE_TO_TARGET_NAME}

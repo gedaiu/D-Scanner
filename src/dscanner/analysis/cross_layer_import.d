@@ -17,6 +17,10 @@ extern (C++) final class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 	enum string UNLISTED_MESSAGE = "`%s` has no entry in layers.json, so it may import nothing. Give it "
 		~ "one, or move the code into a module that has one.";
 
+	enum string DISCOVERY_HINT = "\nIt was picked up as the nearest layers.json above %s. If it is not a layer "
+		~ "configuration, set `cross_layer_import.layers_file` in dscanner.yaml to the one that is, or disable "
+		~ "`cross_layer_import`.";
+
 	Layers layers;
 	LayerScope moduleScope;
 	bool isGoverned;
@@ -25,7 +29,9 @@ extern (C++) final class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string layersFile = "")
 	{
 		super(fileName, testCode);
-		layers = LayerConfiguration.loadLayers(layersFile.length ? layersFile : findLayersFile(fileName));
+		layers = layersFile.length
+			? LayerConfiguration.loadLayers(layersFile)
+			: LayerConfiguration.loadLayers(findLayersFile(fileName), DISCOVERY_HINT.format(fileName));
 	}
 
 	override void visit(AST.Module moduleDeclaration)
@@ -295,11 +301,22 @@ string findLayersFile(string fileName)
 	}
 }
 
+/// A layers.json that can not be used, the message names the file and the reason
+final class LayersFileException : Exception
+{
+	///
+	this(string message) @safe pure nothrow
+	{
+		super(message);
+	}
+}
+
 private struct LayerConfiguration
 {
-	static Layers loadLayers(string file)
+	static Layers loadLayers(string file, string failureHint = "")
 	{
 		import std.file : readText;
+		import std.json : JSONException;
 
 		if (file is null)
 		{
@@ -313,7 +330,18 @@ private struct LayerConfiguration
 			return *cached;
 		}
 
-		return cache[file] = parseLayers(readText(file), file);
+		try
+		{
+			return cache[file] = parseLayers(readText(file), file);
+		}
+		catch (JSONException)
+		{
+			throw new LayersFileException(file ~ ": it is not valid JSON" ~ failureHint);
+		}
+		catch (Exception error)
+		{
+			throw new LayersFileException(error.msg ~ failureHint);
+		}
 	}
 
 	static string[] unknownLayerKeys(JSONValue object, string[] allowed)
@@ -518,4 +546,38 @@ unittest
 	), sac);
 
 	stderr.writeln("Unittest for CrossLayerImportCheck passed.");
+}
+
+/// A layers.json that is not a layer configuration fails with its name, the reason and a way out
+unittest
+{
+	import std.exception : collectExceptionMsg;
+	import std.file : deleteme, mkdirRecurse, rmdirRecurse, write;
+	import std.path : buildPath;
+	import dmd.astcodegen : ASTCodegen;
+
+	const project = deleteme ~ "-layers-project";
+	const dataFile = buildPath(project, "layers.json");
+	const sourceFile = buildPath(project, "source", "app.d");
+	mkdirRecurse(buildPath(project, "source"));
+	scope (exit)
+		rmdirRecurse(project);
+
+	write(dataFile, `{"layers": {"building": {"fields": {"render_height": "height"}}}}`);
+
+	assert(collectExceptionMsg!LayersFileException(new CrossLayerImportCheck!ASTCodegen(sourceFile))
+		== dataFile ~ ": `layers.building.fields` has unknown key(s) render_height\n"
+		~ "It was picked up as the nearest layers.json above " ~ sourceFile ~ ". If it is not a layer "
+		~ "configuration, set `cross_layer_import.layers_file` in dscanner.yaml to the one that is, or disable "
+		~ "`cross_layer_import`.");
+
+	assert(collectExceptionMsg!LayersFileException(
+		new CrossLayerImportCheck!ASTCodegen(sourceFile, TestCode.analyse, dataFile))
+		== dataFile ~ ": `layers.building.fields` has unknown key(s) render_height");
+
+	write(dataFile, `not json`);
+
+	assert(collectExceptionMsg!LayersFileException(
+		new CrossLayerImportCheck!ASTCodegen(sourceFile, TestCode.analyse, dataFile))
+		== dataFile ~ ": it is not valid JSON");
 }

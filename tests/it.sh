@@ -138,4 +138,19 @@ if (cd "$PROJECT_DIR/project/source" && "$DSCANNER" 2> "$PROJECT_DIR/error.txt")
 	false
 fi
 grep -F "$PROJECT_DIR/project/dscanner.yaml(2:3): unknown check \`stile\`" "$PROJECT_DIR/error.txt"
+
+# check that a layers.json that is no layer configuration is reported in one message, not as a crash
+section "Test a foreign layers.json is reported without a stack trace"
+printf 'checks:\n  cross_layer_import:\n    enabled: true\n' > "$PROJECT_DIR/project/dscanner.yaml"
+echo '{"layers": {"building": {"fields": {"render_height": "height"}}}}' > "$PROJECT_DIR/project/layers.json"
+if (cd "$PROJECT_DIR/project/source" && "$DSCANNER" > /dev/null 2> "$PROJECT_DIR/error.txt"); then
+	echo "dscanner accepted a layers.json that is no layer configuration"
+	false
+fi
+grep -F "$PROJECT_DIR/project/layers.json: \`layers.building.fields\` has unknown key(s) render_height" "$PROJECT_DIR/error.txt"
+grep -F "set \`cross_layer_import.layers_file\` in dscanner.yaml" "$PROJECT_DIR/error.txt"
+if grep -F "??:?" "$PROJECT_DIR/error.txt"; then
+	echo "dscanner printed a stack trace for a foreign layers.json"
+	false
+fi
 rm -r "$PROJECT_DIR"

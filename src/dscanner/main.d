@@ -34,6 +34,7 @@ import dscanner.analysis.config_reference : CATEGORIES, CHECKS_FOLDER, categoryP
 	referenceText = configReference, withReference;
 import dscanner.analysis.config_yaml : iniConfigToYaml, parseYamlConfig, toYaml, yamlDefaultConfig;
 import dscanner.analysis.autofix : listAutofixes;
+import dscanner.analysis.cross_layer_import : LayersFileException;
 import dscanner.dscanner_version;
 import dscanner.utils;
 
@@ -487,7 +488,15 @@ private int runCommand(CommandLineOptions options, string[] args, string[] expan
 
 	if (options.styleCheck || options.autofix || options.resolveMessage.length)
 	{
-		return runAnalysis();
+		try
+		{
+			return runAnalysis();
+		}
+		catch (LayersFileException error)
+		{
+			stderr.writeln(error.msg);
+			return 1;
+		}
 	}
 
 	if (options.syntaxCheck)
