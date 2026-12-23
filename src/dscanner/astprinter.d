@@ -12,24 +12,16 @@ import std.stdio;
 import std.string;
 import std.array;
 
-/**
-* AST visitor that outputs an XML representation of the AST to its file.
-*/
-class XMLPrinter : ASTVisitor
+/// Writes an XML representation of the syntax tree.
+final class XMLPrinter : ASTVisitor
 {
+
 	override void visit(const AddExpression addExpression)
 	{
 		output.writeln("<addExpression operator=\"", str(addExpression.operator), "\">");
-		output.writeln("<left>");
-		dynamicDispatch(addExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", addExpression.left);
 
-		if (addExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(addExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", addExpression.right);
 
 		output.writeln("</addExpression>");
 	}
@@ -37,7 +29,7 @@ class XMLPrinter : ASTVisitor
 	override void visit(const AliasDeclaration aliasDeclaration)
 	{
 		output.writeln("<aliasDeclaration>");
-		writeDdoc(aliasDeclaration.comment);
+		elements.writeDdoc(aliasDeclaration.comment);
 		aliasDeclaration.accept(this);
 		output.writeln("</aliasDeclaration>");
 	}
@@ -59,16 +51,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const AndAndExpression andAndExpression)
 	{
 		output.writeln("<andAndExpression>");
-		output.writeln("<left>");
-		dynamicDispatch(andAndExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", andAndExpression.left);
 
-		if (andAndExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(andAndExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", andAndExpression.right);
 
 		output.writeln("</andAndExpression>");
 	}
@@ -76,16 +61,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const AndExpression andExpression)
 	{
 		output.writeln("<andExpression>");
-		output.writeln("<left>");
-		dynamicDispatch(andExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", andExpression.left);
 
-		if (andExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(andExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", andExpression.right);
 
 		output.writeln("</andExpression>");
 	}
@@ -128,7 +106,7 @@ class XMLPrinter : ASTVisitor
 		}
 		else
 			output.writeln("<expression operator=\"",
-					xmlAttributeEscape(str(assignExpression.operator)), "\">");
+					elements.xmlAttributeEscape(str(assignExpression.operator)), "\">");
 
 		assignExpression.accept(this);
 		output.writeln("</expression>");
@@ -212,19 +190,8 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<caseRangeStatement>");
 
-		if (caseRangeStatement.low !is null)
-		{
-			output.writeln("<low>");
-			dynamicDispatch(caseRangeStatement.low);
-			output.writeln("</low>");
-		}
-
-		if (caseRangeStatement.high !is null)
-		{
-			output.writeln("<high>");
-			dynamicDispatch(caseRangeStatement.high);
-			output.writeln("</high>");
-		}
+		elements.writeOptionalExpression("low", caseRangeStatement.low);
+		elements.writeOptionalExpression("high", caseRangeStatement.high);
 
 		if (caseRangeStatement.declarationsAndStatements !is null)
 		{
@@ -244,8 +211,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const ClassDeclaration classDec)
 	{
 		output.writeln("<classDeclaration line=\"", classDec.name.line, "\">");
-		writeName(classDec.name.text);
-		writeDdoc(classDec.comment);
+		elements.writeName(classDec.name.text);
+		elements.writeDdoc(classDec.comment);
 		classDec.accept(this);
 		output.writeln("</classDeclaration>");
 	}
@@ -331,8 +298,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const Declarator declarator)
 	{
 		output.writeln("<declarator line=\"", declarator.name.line, "\">");
-		writeName(declarator.name.text);
-		writeDdoc(declarator.comment);
+		elements.writeName(declarator.name.text);
+		elements.writeDdoc(declarator.comment);
 		declarator.accept(this);
 		output.writeln("</declarator>");
 	}
@@ -352,9 +319,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const EnumDeclaration enumDec)
 	{
 		output.writeln("<enumDeclaration line=\"", enumDec.name.line, "\">");
-		writeDdoc(enumDec.comment);
+		elements.writeDdoc(enumDec.comment);
 
-		writeNameIfIdentifier(enumDec.name);
+		elements.writeNameIfIdentifier(enumDec.name);
 
 		enumDec.accept(this);
 		output.writeln("</enumDeclaration>");
@@ -364,14 +331,14 @@ class XMLPrinter : ASTVisitor
 	{
 		const name = enumMember.name;
 		output.writeln("<anonymousEnumMember line=\"", name.line, "\">");
-		writeDdoc(enumMember.comment);
+		elements.writeDdoc(enumMember.comment);
 
 		if (auto type = enumMember.type)
 		{
 			visit(type);
 		}
 
-		writeName(name.text);
+		elements.writeName(name.text);
 
 		if (auto assignExpression = enumMember.assignExpression)
 		{
@@ -384,7 +351,7 @@ class XMLPrinter : ASTVisitor
 	override void visit(const EnumMember enumMem)
 	{
 		output.writeln("<enumMember line=\"", enumMem.name.line, "\">");
-		writeDdoc(enumMem.comment);
+		elements.writeDdoc(enumMem.comment);
 		enumMem.accept(this);
 		output.writeln("</enumMember>");
 	}
@@ -392,12 +359,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const EqualExpression equalExpression)
 	{
 		output.writeln("<equalExpression operator=\"", str(equalExpression.operator), "\">");
-		output.writeln("<left>");
-		dynamicDispatch(equalExpression.left);
-		output.writeln("</left>");
-		output.writeln("<right>");
-		dynamicDispatch(equalExpression.right);
-		output.writeln("</right>");
+		elements.writeExpression("left", equalExpression.left);
+		elements.writeExpression("right", equalExpression.right);
 		output.writeln("</equalExpression>");
 	}
 
@@ -492,8 +455,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const FunctionDeclaration functionDec)
 	{
 		output.writeln("<functionDeclaration line=\"", functionDec.name.line, "\">");
-		writeName(functionDec.name.text);
-		writeDdoc(functionDec.comment);
+		elements.writeName(functionDec.name.text);
+		elements.writeDdoc(functionDec.comment);
 
 		if (functionDec.hasAuto)
 		{
@@ -522,24 +485,25 @@ class XMLPrinter : ASTVisitor
 		if (gotoStatement.label.type == tok!"default")
 		{
 			output.writeln("<gotoStatement default=\"true\"/>");
+			return;
 		}
-		else if (gotoStatement.label.type == tok!"identifier")
+
+		if (gotoStatement.label.type == tok!"identifier")
 		{
 			output.writeln("<gotoStatement label=\"", gotoStatement.label.text, "\"/>");
+			return;
 		}
-		else
+
+		output.writeln("<gotoStatement>");
+		output.writeln("<case>");
+
+		if (gotoStatement.expression)
 		{
-			output.writeln("<gotoStatement>");
-			output.writeln("<case>");
-
-			if (gotoStatement.expression)
-			{
-				visit(gotoStatement.expression);
-			}
-
-			output.writeln("</case>");
-			output.writeln("</gotoStatement>");
+			visit(gotoStatement.expression);
 		}
+
+		output.writeln("</case>");
+		output.writeln("</gotoStatement>");
 	}
 
 	override void visit(const IdentityExpression identityExpression)
@@ -551,12 +515,8 @@ class XMLPrinter : ASTVisitor
 		else
 			output.writeln("<identityExpression operator=\"is\">");
 
-		output.writeln("<left>");
-		dynamicDispatch(identityExpression.left);
-		output.writeln("</left>");
-		output.writeln("<right>");
-		dynamicDispatch(identityExpression.right);
-		output.writeln("</right>");
+		elements.writeExpression("left", identityExpression.left);
+		elements.writeExpression("right", identityExpression.right);
 		output.writeln("</identityExpression>");
 	}
 
@@ -566,19 +526,26 @@ class XMLPrinter : ASTVisitor
 
 		output.writeln("<condition>");
 
-		if (ifStatement.condition.identifier.type != tok!"")
-		{
-			if (ifStatement.condition.type is null)
-			{
-				output.writeln("<auto/>");
-			}
-			else
-				visit(ifStatement.condition.type);
+		auto condition = ifStatement.condition;
 
-			visit(ifStatement.condition.identifier);
+		const hasIdentifier = condition.identifier.type != tok!"";
+
+		if (hasIdentifier && condition.type is null)
+		{
+			output.writeln("<auto/>");
 		}
 
-		ifStatement.condition.expression.accept(this);
+		if (hasIdentifier && condition.type !is null)
+		{
+			visit(condition.type);
+		}
+
+		if (hasIdentifier)
+		{
+			visit(condition.identifier);
+		}
+
+		condition.expression.accept(this);
 		output.writeln("</condition>");
 
 		output.writeln("<then>");
@@ -615,12 +582,8 @@ class XMLPrinter : ASTVisitor
 		else
 			output.writeln("<inExpression operator=\"in\">");
 
-		output.writeln("<left>");
-		dynamicDispatch(inExpression.left);
-		output.writeln("</left>");
-		output.writeln("<right>");
-		dynamicDispatch(inExpression.right);
-		output.writeln("</right>");
+		elements.writeExpression("left", inExpression.left);
+		elements.writeExpression("right", inExpression.right);
 		output.writeln("</inExpression>");
 	}
 
@@ -655,8 +618,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const InterfaceDeclaration interfaceDec)
 	{
 		output.writeln("<interfaceDeclaration line=\"", interfaceDec.name.line, "\">");
-		writeName(interfaceDec.name.text);
-		writeDdoc(interfaceDec.comment);
+		elements.writeName(interfaceDec.name.text);
+		elements.writeDdoc(interfaceDec.comment);
 		interfaceDec.accept(this);
 		output.writeln("</interfaceDeclaration>");
 	}
@@ -664,7 +627,7 @@ class XMLPrinter : ASTVisitor
 	override void visit(const Invariant invariant_)
 	{
 		output.writeln("<invariant>");
-		writeDdoc(invariant_.comment);
+		elements.writeDdoc(invariant_.comment);
 		invariant_.accept(this);
 		output.writeln("</invariant>");
 	}
@@ -674,26 +637,22 @@ class XMLPrinter : ASTVisitor
 		output.writeln("<isExpression>");
 		visit(isExpression.type);
 
-		if (isExpression.identifier.type != tok!"")
+		visit(isExpression.identifier);
+
+		auto specialization = isExpression.typeSpecialization;
+
+		if (specialization)
 		{
-			visit(isExpression.identifier);
+			output.writeln(isExpression.equalsOrColon == tok!":" ? "<colon/>" : "<equals/>");
+
+			visit(specialization);
 		}
 
-		if (isExpression.typeSpecialization !is null)
+		auto parameters = isExpression.templateParameterList;
+
+		if (specialization && parameters)
 		{
-			if (isExpression.equalsOrColon == tok!":")
-			{
-				output.writeln("<colon/>");
-			}
-			else
-				output.writeln("<equals/>");
-
-			visit(isExpression.typeSpecialization);
-
-			if (isExpression.templateParameterList !is null)
-			{
-				visit(isExpression.templateParameterList);
-			}
+			visit(parameters);
 		}
 
 		output.writeln("</isExpression>");
@@ -725,34 +684,33 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const LinkageAttribute linkageAttribute)
 	{
-		if (linkageAttribute.hasPlusPlus)
+		if (!linkageAttribute.hasPlusPlus)
 		{
-			output.write("<linkageAttribute linkage=\"C++\"");
+			const linkage = linkageAttribute.identifier.text;
+			output.writeln("<linkageAttribute linkage=\"", linkage == "Objective" ? "Objective-C" : linkage, "\"/>");
+			return;
+		}
 
-			if (linkageAttribute.typeIdentifierPart !is null && linkageAttribute.typeIdentifierPart.typeIdentifierPart !is null)
-			{
-				output.write(" namespace=\"");
-				format(output.lockingTextWriter, linkageAttribute.typeIdentifierPart);
-				output.writeln("\"/>");
-			}
-			else if (linkageAttribute.classOrStruct == tok!"class")
-			{
-				output.writeln(" mangleAs=\"class\"/>");
-			}
-			else if (linkageAttribute.classOrStruct == tok!"struct")
-			{
-				output.writeln(" mangleAs=\"struct\"/>");
-			}
-			else
-				output.writeln("/>");
-		}
-		else if (linkageAttribute.identifier.text == "Objective")
+		output.write("<linkageAttribute linkage=\"C++\"");
+
+		if (linkageAttribute.typeIdentifierPart !is null
+			&& linkageAttribute.typeIdentifierPart.typeIdentifierPart !is null)
 		{
-			output.writeln("<linkageAttribute linkage=\"Objective-C\"/>");
+			output.write(" namespace=\"");
+			format(output.lockingTextWriter, linkageAttribute.typeIdentifierPart);
+			output.writeln("\"/>");
+			return;
 		}
-		else
-			output.writeln("<linkageAttribute linkage=\"",
-					linkageAttribute.identifier.text, "\"/>");
+
+		const kind = linkageAttribute.classOrStruct;
+
+		if (kind == tok!"class" || kind == tok!"struct")
+		{
+			output.writeln(" mangleAs=\"", str(kind), "\"/>");
+			return;
+		}
+
+		output.writeln("/>");
 	}
 
 	override void visit(const MemberFunctionAttribute memberFunctionAttribute)
@@ -780,16 +738,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const MulExpression mulExpression)
 	{
 		output.writeln("<mulExpression operator=\"", str(mulExpression.operator), "\">");
-		output.writeln("<left>");
-		dynamicDispatch(mulExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", mulExpression.left);
 
-		if (mulExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(mulExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", mulExpression.right);
 
 		output.writeln("</mulExpression>");
 	}
@@ -797,16 +748,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const OrOrExpression orOrExpression)
 	{
 		output.writeln("<orOrExpression>");
-		output.writeln("<left>");
-		dynamicDispatch(orOrExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", orOrExpression.left);
 
-		if (orOrExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(orOrExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", orOrExpression.right);
 
 		output.writeln("</orOrExpression>");
 	}
@@ -829,7 +773,7 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<parameter>");
 
-		writeNameIfIdentifier(param.name);
+		elements.writeNameIfIdentifier(param.name);
 
 		param.accept(this);
 
@@ -844,16 +788,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const PowExpression powExpression)
 	{
 		output.writeln("<powExpression>");
-		output.writeln("<left>");
-		dynamicDispatch(powExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", powExpression.left);
 
-		if (powExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(powExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", powExpression.right);
 
 		output.writeln("</powExpression>");
 	}
@@ -861,13 +798,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const RelExpression relExpression)
 	{
 		output.writeln("<relExpression operator=\"",
-				xmlAttributeEscape(str(relExpression.operator)), "\">");
-		output.writeln("<left>");
-		dynamicDispatch(relExpression.left);
-		output.writeln("</left>");
-		output.writeln("<right>");
-		dynamicDispatch(relExpression.right);
-		output.writeln("</right>");
+				elements.xmlAttributeEscape(str(relExpression.operator)), "\">");
+		elements.writeExpression("left", relExpression.left);
+		elements.writeExpression("right", relExpression.right);
 		output.writeln("</relExpression>");
 	}
 
@@ -888,13 +821,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const ShiftExpression shiftExpression)
 	{
 		output.writeln("<shiftExpression operator=\"",
-				xmlAttributeEscape(str(shiftExpression.operator)), "\">");
-		output.writeln("<left>");
-		dynamicDispatch(shiftExpression.left);
-		output.writeln("</left>");
-		output.writeln("<right>");
-		dynamicDispatch(shiftExpression.right);
-		output.writeln("</right>");
+				elements.xmlAttributeEscape(str(shiftExpression.operator)), "\">");
+		elements.writeExpression("left", shiftExpression.left);
+		elements.writeExpression("right", shiftExpression.right);
 		output.writeln("</shiftExpression>");
 	}
 
@@ -914,8 +843,8 @@ class XMLPrinter : ASTVisitor
 	override void visit(const StructDeclaration structDec)
 	{
 		output.writeln("<structDeclaration line=\"", structDec.name.line, "\">");
-		writeName(structDec.name.text);
-		writeDdoc(structDec.comment);
+		elements.writeName(structDec.name.text);
+		elements.writeDdoc(structDec.comment);
 		structDec.accept(this);
 		output.writeln("</structDeclaration>");
 	}
@@ -964,7 +893,7 @@ class XMLPrinter : ASTVisitor
 	{
 		import std.algorithm : filter;
 
-		writeTemplateHeader(templateDeclaration);
+		elements.writeTemplateHeader(templateDeclaration);
 		visit(templateDeclaration.templateParameters);
 
 		if (auto constraint = templateDeclaration.constraint)
@@ -972,20 +901,15 @@ class XMLPrinter : ASTVisitor
 			visit(constraint);
 		}
 
-		foreach (dec; templateDeclaration.declarations.filter!(dec => dec !is null))
+		foreach (dec; templateDeclaration.declarations)
 		{
-			visit(dec);
+			if (dec !is null)
+			{
+				visit(dec);
+			}
 		}
 
 		output.writeln("</templateDeclaration>");
-	}
-
-	private void writeTemplateHeader(const TemplateDeclaration templateDeclaration)
-	{
-		const name = templateDeclaration.name;
-		writeDdoc(templateDeclaration.comment);
-		output.writeln("<templateDeclaration line=\"", name.line, "\">");
-		writeName(name.text);
 	}
 
 	override void visit(const Token token)
@@ -1005,7 +929,7 @@ class XMLPrinter : ASTVisitor
 
 		if (isNumberLiteral(kind) || isStringLiteral(kind) || textTokens.canFind(kind))
 		{
-			output.writeln("<", tagName, ">", xmlEscape(token.text), "</", tagName, ">");
+			output.writeln("<", tagName, ">", elements.xmlEscape(token.text), "</", tagName, ">");
 			return;
 		}
 
@@ -1018,27 +942,26 @@ class XMLPrinter : ASTVisitor
 		auto app = appender!string();
 		auto formatter = new Formatter!(typeof(app))(app);
 		formatter.format(type);
-		output.writeln("<type pretty=\"", xmlAttributeEscape(app.data), "\">");
+		output.writeln("<type pretty=\"", elements.xmlAttributeEscape(app.data), "\">");
 		type.accept(this);
 		output.writeln("</type>");
 	}
 
 	override void visit(const Type2 type2)
 	{
-		if (type2.builtinType != tok!"")
-		{
-			output.writeln("<type2>", str(type2.builtinType), "</type2>");
-
-			if (type2.typeIdentifierPart !is null)
-			{
-				visit(type2.typeIdentifierPart);
-			}
-		}
-		else
+		if (type2.builtinType == tok!"")
 		{
 			output.writeln("<type2>");
 			type2.accept(this);
 			output.writeln("</type2>");
+			return;
+		}
+
+		output.writeln("<type2>", str(type2.builtinType), "</type2>");
+
+		if (type2.typeIdentifierPart !is null)
+		{
+			visit(type2.typeIdentifierPart);
 		}
 	}
 
@@ -1047,78 +970,38 @@ class XMLPrinter : ASTVisitor
 		if (typeSuffix.star != tok!"")
 		{
 			output.writeln("<typeSuffix type=\"*\"/>");
+			return;
 		}
-		else if (typeSuffix.array)
+
+		if (typeSuffix.array)
 		{
-			if (typeSuffix.low is null && typeSuffix.type is null)
-			{
-				output.writeln("<typeSuffix type=\"[]\"/>");
-			}
-			else
-			{
-				if (typeSuffix.low is null)
-				{
-					output.writeln("<typeSuffix type=\"[]\">");
-					visit(typeSuffix.type);
-					output.writeln("</typeSuffix>");
-				}
-				else
-				{
-					output.writeln("<typeSuffix type=\"[]\">");
-
-					if (typeSuffix.high !is null)
-					{
-						output.writeln("<low>");
-						dynamicDispatch(typeSuffix.low);
-						output.writeln("</low>");
-						output.writeln("<high>");
-						dynamicDispatch(typeSuffix.high);
-						output.writeln("</high>");
-					}
-					else
-						dynamicDispatch(typeSuffix.low);
-
-					output.writeln("</typeSuffix>");
-				}
-			}
+			return elements.writeArraySuffix(typeSuffix);
 		}
-		else
-		{
-			visit(typeSuffix.delegateOrFunction);
-			visit(typeSuffix.parameters);
 
-			foreach (attr; typeSuffix.memberFunctionAttributes)
-			{
-				if (attr !is null)
-				{
-					visit(attr);
-				}
-			}
-		}
+		elements.writeFunctionSuffix(typeSuffix);
 	}
 
 	override void visit(const UnaryExpression unaryExpression)
 	{
 		output.writeln("<unaryExpression>");
+		scope (success) output.writeln("</unaryExpression>");
 
 		if (unaryExpression.prefix != tok!"")
 		{
-			output.writeln("<prefix>", xmlEscape(str(unaryExpression.prefix.type)), "</prefix>");
+			output.writeln("<prefix>", elements.xmlEscape(str(unaryExpression.prefix.type)), "</prefix>");
 			unaryExpression.unaryExpression.accept(this);
-		}
-		else
-		{
-			if (unaryExpression.suffix != tok!"")
-			{
-				assert(unaryExpression.suffix.text == "");
-				unaryExpression.unaryExpression.accept(this);
-				output.writeln("<suffix>", str(unaryExpression.suffix.type), "</suffix>");
-			}
-			else
-				unaryExpression.accept(this);
+			return;
 		}
 
-		output.writeln("</unaryExpression>");
+		if (unaryExpression.suffix != tok!"")
+		{
+			assert(unaryExpression.suffix.text == "");
+			unaryExpression.unaryExpression.accept(this);
+			output.writeln("<suffix>", str(unaryExpression.suffix.type), "</suffix>");
+			return;
+		}
+
+		unaryExpression.accept(this);
 	}
 
 	override void visit(const UnionDeclaration unionDeclaration)
@@ -1128,7 +1011,7 @@ class XMLPrinter : ASTVisitor
 
 		if (name != tok!"")
 		{
-			writeName(name.text);
+			elements.writeName(name.text);
 		}
 
 		if (auto templateParameters = unionDeclaration.templateParameters)
@@ -1159,7 +1042,7 @@ class XMLPrinter : ASTVisitor
 	override void visit(const VariableDeclaration variableDeclaration)
 	{
 		output.writeln("<variableDeclaration>");
-		writeDdoc(variableDeclaration.comment);
+		elements.writeDdoc(variableDeclaration.comment);
 		variableDeclaration.accept(this);
 		output.writeln("</variableDeclaration>");
 	}
@@ -1167,16 +1050,9 @@ class XMLPrinter : ASTVisitor
 	override void visit(const XorExpression xorExpression)
 	{
 		output.writeln("<xorExpression>");
-		output.writeln("<left>");
-		dynamicDispatch(xorExpression.left);
-		output.writeln("</left>");
+		elements.writeExpression("left", xorExpression.left);
 
-		if (xorExpression.right !is null)
-		{
-			output.writeln("<right>");
-			dynamicDispatch(xorExpression.right);
-			output.writeln("</right>");
-		}
+		elements.writeOptionalExpression("right", xorExpression.right);
 
 		output.writeln("</xorExpression>");
 	}
@@ -1185,27 +1061,18 @@ class XMLPrinter : ASTVisitor
 	{
 		output.writeln("<index>");
 
-		if (index.high)
-		{
-			output.writeln("<low>");
-			dynamicDispatch(index.low);
-			output.writeln("</low>");
-
-			output.writeln("<high>");
-			dynamicDispatch(index.high);
-			output.writeln("</high>");
-		}
-		else
-			dynamicDispatch(index.low);
+		elements.writeBounds(index.low, index.high);
 
 		output.writeln("</index>");
 	}
 
 	override void visit(const NamedArgument arg)
 	{
-		if (arg.name.text.length)
+		const name = arg.name.text;
+
+		if (name.length)
 		{
-			output.writeln("<argument named=\"", arg.name.text, "\">");
+			output.writeln("<argument named=\"", name, "\">");
 		}
 		else
 			output.writeln("<argument>");
@@ -1217,9 +1084,15 @@ class XMLPrinter : ASTVisitor
 	// dfmt off
 	override void visit(const AliasInitializer aliasInitializer) { mixin (tagAndAccept!"aliasInitializer"); }
 
-	override void visit(const AliasThisDeclaration aliasThisDeclaration) { mixin (tagAndAccept!"aliasThisDeclaration"); }
+	override void visit(const AliasThisDeclaration aliasThisDeclaration)
+	{
+		mixin (tagAndAccept!"aliasThisDeclaration");
+	}
 
-	override void visit(const AnonymousEnumDeclaration anonymousEnumDeclaration) { mixin (tagAndAccept!"anonymousEnumDeclaration"); }
+	override void visit(const AnonymousEnumDeclaration anonymousEnumDeclaration)
+	{
+		mixin (tagAndAccept!"anonymousEnumDeclaration");
+	}
 
 	override void visit(const ArgumentList argumentList) { mixin (tagAndAccept!"argumentList"); }
 
@@ -1231,7 +1104,10 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const ArrayLiteral arrayLiteral) { mixin (tagAndAccept!"arrayLiteral"); }
 
-	override void visit(const ArrayMemberInitialization arrayMemberInitialization) { mixin (tagAndAccept!"arrayMemberInitialization"); }
+	override void visit(const ArrayMemberInitialization arrayMemberInitialization)
+	{
+		mixin (tagAndAccept!"arrayMemberInitialization");
+	}
 
 	override void visit(const AsmAddExp asmAddExp) { mixin (tagAndAccept!"asmAddExp"); }
 
@@ -1271,7 +1147,10 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const AssertArguments assertArguments) { mixin (tagAndAccept!"assertArguments"); }
 
-	override void visit(const AttributeDeclaration attributeDeclaration) { mixin (tagAndAccept!"attributeDeclaration"); }
+	override void visit(const AttributeDeclaration attributeDeclaration)
+	{
+		mixin (tagAndAccept!"attributeDeclaration");
+	}
 
 	override void visit(const BaseClass baseClass) { mixin (tagAndAccept!"baseClass"); }
 
@@ -1297,11 +1176,20 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const Declaration declaration) { mixin (tagAndAccept!"declaration"); }
 
-	override void visit(const DeclarationOrStatement declarationOrStatement) { mixin (tagAndAccept!"declarationOrStatement"); }
+	override void visit(const DeclarationOrStatement declarationOrStatement)
+	{
+		mixin (tagAndAccept!"declarationOrStatement");
+	}
 
-	override void visit(const DeclarationsAndStatements declarationsAndStatements) { mixin (tagAndAccept!"declarationsAndStatements"); }
+	override void visit(const DeclarationsAndStatements declarationsAndStatements)
+	{
+		mixin (tagAndAccept!"declarationsAndStatements");
+	}
 
-	override void visit(const DeclaratorIdentifierList declaratorIdentifierList) { mixin (tagAndAccept!"declaratorIdentifierList"); }
+	override void visit(const DeclaratorIdentifierList declaratorIdentifierList)
+	{
+		mixin (tagAndAccept!"declaratorIdentifierList");
+	}
 
 	override void visit(const DefaultStatement defaultStatement) { mixin (tagAndAccept!"defaultStatement"); }
 
@@ -1315,13 +1203,19 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const EnumBody enumBody) { mixin (tagAndAccept!"enumBody"); }
 
-	override void visit(const EponymousTemplateDeclaration eponymousTemplateDeclaration) { mixin (tagAndAccept!"eponymousTemplateDeclaration"); }
+	override void visit(const EponymousTemplateDeclaration eponymousTemplateDeclaration)
+	{
+		mixin (tagAndAccept!"eponymousTemplateDeclaration");
+	}
 
 	override void visit(const Expression expression) { mixin (tagAndAccept!"expression"); }
 
 	override void visit(const ExpressionStatement expressionStatement) { mixin (tagAndAccept!"expressionStatement"); }
 
-	override void visit(const FinalSwitchStatement finalSwitchStatement) { mixin (tagAndAccept!"finalSwitchStatement"); }
+	override void visit(const FinalSwitchStatement finalSwitchStatement)
+	{
+		mixin (tagAndAccept!"finalSwitchStatement");
+	}
 
 	override void visit(const ForeachTypeList foreachTypeList) { mixin (tagAndAccept!"foreachTypeList"); }
 
@@ -1329,13 +1223,22 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const FunctionBody functionBody) { mixin (tagAndAccept!"functionBody"); }
 
-	override void visit(const FunctionCallExpression functionCallExpression) { mixin (tagAndAccept!"functionCallExpression"); }
+	override void visit(const FunctionCallExpression functionCallExpression)
+	{
+		mixin (tagAndAccept!"functionCallExpression");
+	}
 
 	override void visit(const IdentifierChain identifierChain) { mixin (tagAndAccept!"identifierChain"); }
 
-	override void visit(const IdentifierOrTemplateChain identifierOrTemplateChain) { mixin (tagAndAccept!"identifierOrTemplateChain"); }
+	override void visit(const IdentifierOrTemplateChain identifierOrTemplateChain)
+	{
+		mixin (tagAndAccept!"identifierOrTemplateChain");
+	}
 
-	override void visit(const IdentifierOrTemplateInstance identifierOrTemplateInstance) { mixin (tagAndAccept!"identifierOrTemplateInstance"); }
+	override void visit(const IdentifierOrTemplateInstance identifierOrTemplateInstance)
+	{
+		mixin (tagAndAccept!"identifierOrTemplateInstance");
+	}
 
 	override void visit(const ImportBindings importBindings) { mixin (tagAndAccept!"importBindings"); }
 
@@ -1347,15 +1250,24 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const InStatement inStatement) { mixin (tagAndAccept!"inStatement"); }
 
-	override void visit(const InContractExpression inContractExpression) { mixin (tagAndAccept!"inContractExpression"); }
+	override void visit(const InContractExpression inContractExpression)
+	{
+		mixin (tagAndAccept!"inContractExpression");
+	}
 
-	override void visit(const InOutContractExpression inOutContractExpression) { mixin (tagAndAccept!"inOutContractExpression"); }
+	override void visit(const InOutContractExpression inOutContractExpression)
+	{
+		mixin (tagAndAccept!"inOutContractExpression");
+	}
 
 	override void visit(const KeyValuePairs keyValuePairs) { mixin (tagAndAccept!"keyValuePairs"); }
 
 	override void visit(const MixinExpression mixinExpression) { mixin (tagAndAccept!"mixinExpression"); }
 
-	override void visit(const MixinTemplateDeclaration mixinTemplateDeclaration) { mixin (tagAndAccept!"mixinTemplateDeclaration"); }
+	override void visit(const MixinTemplateDeclaration mixinTemplateDeclaration)
+	{
+		mixin (tagAndAccept!"mixinTemplateDeclaration");
+	}
 
 	override void visit(const MixinTemplateName mixinTemplateName) { mixin (tagAndAccept!"mixinTemplateName"); }
 
@@ -1379,7 +1291,10 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const Postblit postblit) { mixin (tagAndAccept!"postblit"); }
 
-	override void visit(const NewAnonClassExpression newAnonClassExpression) { mixin (tagAndAccept!"newAnonClassExpression"); }
+	override void visit(const NewAnonClassExpression newAnonClassExpression)
+	{
+		mixin (tagAndAccept!"newAnonClassExpression");
+	}
 
 	override void visit(const PragmaDeclaration pragmaDeclaration) { mixin (tagAndAccept!"pragmaDeclaration"); }
 
@@ -1391,15 +1306,30 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const ScopeGuardStatement scopeGuardStatement) { mixin (tagAndAccept!"scopeGuardStatement"); }
 
-	override void visit(const SharedStaticConstructor sharedStaticConstructor) { mixin (tagAndAccept!"sharedStaticConstructor"); }
+	override void visit(const SharedStaticConstructor sharedStaticConstructor)
+	{
+		mixin (tagAndAccept!"sharedStaticConstructor");
+	}
 
-	override void visit(const SharedStaticDestructor sharedStaticDestructor) { mixin (tagAndAccept!"sharedStaticDestructor"); }
+	override void visit(const SharedStaticDestructor sharedStaticDestructor)
+	{
+		mixin (tagAndAccept!"sharedStaticDestructor");
+	}
 
-	override void visit(const StatementNoCaseNoDefault statementNoCaseNoDefault) { mixin (tagAndAccept!"statementNoCaseNoDefault"); }
+	override void visit(const StatementNoCaseNoDefault statementNoCaseNoDefault)
+	{
+		mixin (tagAndAccept!"statementNoCaseNoDefault");
+	}
 
-	override void visit(const StaticAssertDeclaration staticAssertDeclaration) { mixin (tagAndAccept!"staticAssertDeclaration"); }
+	override void visit(const StaticAssertDeclaration staticAssertDeclaration)
+	{
+		mixin (tagAndAccept!"staticAssertDeclaration");
+	}
 
-	override void visit(const StaticAssertStatement staticAssertStatement) { mixin (tagAndAccept!"staticAssertStatement"); }
+	override void visit(const StaticAssertStatement staticAssertStatement)
+	{
+		mixin (tagAndAccept!"staticAssertStatement");
+	}
 
 	override void visit(const StaticConstructor staticConstructor) { mixin (tagAndAccept!"staticConstructor"); }
 
@@ -1413,43 +1343,79 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const StructInitializer structInitializer) { mixin (tagAndAccept!"structInitializer"); }
 
-	override void visit(const StructMemberInitializers structMemberInitializers) { mixin (tagAndAccept!"structMemberInitializers"); }
+	override void visit(const StructMemberInitializers structMemberInitializers)
+	{
+		mixin (tagAndAccept!"structMemberInitializers");
+	}
 
-	override void visit(const StructMemberInitializer structMemberInitializer) { mixin (tagAndAccept!"structMemberInitializer"); }
+	override void visit(const StructMemberInitializer structMemberInitializer)
+	{
+		mixin (tagAndAccept!"structMemberInitializer");
+	}
 
 	override void visit(const SwitchStatement switchStatement) { mixin (tagAndAccept!"switchStatement"); }
 
 	override void visit(const Symbol symbol) { mixin (tagAndAccept!"symbol"); }
 
-	override void visit(const SynchronizedStatement synchronizedStatement) { mixin (tagAndAccept!"synchronizedStatement"); }
+	override void visit(const SynchronizedStatement synchronizedStatement)
+	{
+		mixin (tagAndAccept!"synchronizedStatement");
+	}
 
 	override void visit(const Statement statement) { mixin (tagAndAccept!"statement"); }
 
-	override void visit(const TemplateArgumentList templateArgumentList) { mixin (tagAndAccept!"templateArgumentList"); }
+	override void visit(const TemplateArgumentList templateArgumentList)
+	{
+		mixin (tagAndAccept!"templateArgumentList");
+	}
 
 	override void visit(const TemplateArguments templateArguments) { mixin (tagAndAccept!"templateArguments"); }
 
 	override void visit(const TemplateArgument templateArgument) { mixin (tagAndAccept!"templateArgument"); }
 
-	override void visit(const TemplateMixinExpression templateMixinExpression) { mixin (tagAndAccept!"templateMixinExpression"); }
+	override void visit(const TemplateMixinExpression templateMixinExpression)
+	{
+		mixin (tagAndAccept!"templateMixinExpression");
+	}
 
-	override void visit(const TemplateParameterList templateParameterList) { mixin (tagAndAccept!"templateParameterList"); }
+	override void visit(const TemplateParameterList templateParameterList)
+	{
+		mixin (tagAndAccept!"templateParameterList");
+	}
 
 	override void visit(const TemplateParameters templateParameters) { mixin (tagAndAccept!"templateParameters"); }
 
 	override void visit(const TemplateParameter templateParameter) { mixin (tagAndAccept!"templateParameter"); }
 
-	override void visit(const TemplateSingleArgument templateSingleArgument) { mixin (tagAndAccept!"templateSingleArgument"); }
+	override void visit(const TemplateSingleArgument templateSingleArgument)
+	{
+		mixin (tagAndAccept!"templateSingleArgument");
+	}
 
-	override void visit(const TemplateThisParameter templateThisParameter) { mixin (tagAndAccept!"templateThisParameter"); }
+	override void visit(const TemplateThisParameter templateThisParameter)
+	{
+		mixin (tagAndAccept!"templateThisParameter");
+	}
 
-	override void visit(const TemplateTupleParameter templateTupleParameter) { mixin (tagAndAccept!"templateTupleParameter"); }
+	override void visit(const TemplateTupleParameter templateTupleParameter)
+	{
+		mixin (tagAndAccept!"templateTupleParameter");
+	}
 
-	override void visit(const TemplateTypeParameter templateTypeParameter) { mixin (tagAndAccept!"templateTypeParameter"); }
+	override void visit(const TemplateTypeParameter templateTypeParameter)
+	{
+		mixin (tagAndAccept!"templateTypeParameter");
+	}
 
-	override void visit(const TemplateValueParameterDefault templateValueParameterDefault) { mixin (tagAndAccept!"templateValueParameterDefault"); }
+	override void visit(const TemplateValueParameterDefault templateValueParameterDefault)
+	{
+		mixin (tagAndAccept!"templateValueParameterDefault");
+	}
 
-	override void visit(const TemplateValueParameter templateValueParameter) { mixin (tagAndAccept!"templateValueParameter"); }
+	override void visit(const TemplateValueParameter templateValueParameter)
+	{
+		mixin (tagAndAccept!"templateValueParameter");
+	}
 
 	override void visit(const TernaryExpression ternaryExpression) { mixin (tagAndAccept!"ternaryExpression"); }
 
@@ -1471,7 +1437,10 @@ class XMLPrinter : ASTVisitor
 
 	override void visit(const VersionCondition versionCondition) { mixin (tagAndAccept!"versionCondition"); }
 
-	override void visit(const VersionSpecification versionSpecification) { mixin (tagAndAccept!"versionSpecification"); }
+	override void visit(const VersionSpecification versionSpecification)
+	{
+		mixin (tagAndAccept!"versionSpecification");
+	}
 
 	override void visit(const WhileStatement whileStatement) { mixin (tagAndAccept!"whileStatement"); }
 
@@ -1483,46 +1452,132 @@ class XMLPrinter : ASTVisitor
 
 	alias visit = ASTVisitor.visit;
 
-	private static string xmlEscape(string s)
-	{
-		return s.translate(['<' : "&lt;", '>' : "&gt;", '&' : "&amp;"]);
-	}
-
-	private static string xmlAttributeEscape(string s)
-	{
-		return s.translate(['<' : "&lt;", '>' : "&gt;", '&' : "&amp;", '\"'
-				: "&quot;", '\'' : "&apos;"]);
-	}
-
-	private void writeNameIfIdentifier(const Token name)
-	{
-		if (name.type != tok!"identifier")
-		{
-			return;
-		}
-
-		writeName(name.text);
-	}
-
-	private void writeName(string name)
-	{
-		output.write("<name>", name, "</name>");
-	}
-
-	private void writeDdoc(string comment)
-	{
-		if (comment.ptr is null)
-		{
-			return;
-		}
-
-		output.writeln("<ddoc>", xmlEscape(comment), "</ddoc>");
-	}
-
-	/**
-	* File that output  is written to.
-	*/
+	/// Destination for the serialized XML.
 	File output;
+
+	/// Writes XML elements that refer back to this visitor for child nodes.
+	XmlElements elements;
+
+	/// Connects XML element output to this tree traversal.
+	this()
+	{
+		elements = XmlElements(this);
+	}
+
+	private static struct XmlElements
+	{
+		XMLPrinter analyzer;
+
+		void writeOptionalExpression(string tag, const ExpressionNode expression)
+		{
+			if (!expression)
+			{
+				return;
+			}
+
+			writeExpression(tag, expression);
+		}
+
+		void writeExpression(string tag, const ExpressionNode expression)
+		{
+			analyzer.output.writeln("<", tag, ">");
+			analyzer.dynamicDispatch(expression);
+			analyzer.output.writeln("</", tag, ">");
+		}
+
+		void writeBounds(const ExpressionNode low, const ExpressionNode high)
+		{
+			if (!high)
+			{
+				return analyzer.dynamicDispatch(low);
+			}
+
+			writeExpression("low", low);
+			writeExpression("high", high);
+		}
+
+		void writeTemplateHeader(const TemplateDeclaration templateDeclaration)
+		{
+			const name = templateDeclaration.name;
+			writeDdoc(templateDeclaration.comment);
+			analyzer.output.writeln("<templateDeclaration line=\"", name.line, "\">");
+			writeName(name.text);
+		}
+
+		void writeFunctionSuffix(const TypeSuffix typeSuffix)
+		{
+			import std.algorithm : filter;
+
+			analyzer.visit(typeSuffix.delegateOrFunction);
+			analyzer.visit(typeSuffix.parameters);
+
+			foreach (attr; typeSuffix.memberFunctionAttributes)
+			{
+				if (attr !is null)
+				{
+					analyzer.visit(attr);
+				}
+			}
+		}
+
+		void writeArraySuffix(const TypeSuffix suffix)
+		{
+			auto low = suffix.low;
+			auto type = suffix.type;
+
+			if (low is null && type is null)
+			{
+				analyzer.output.writeln("<typeSuffix type=\"[]\"/>");
+				return;
+			}
+
+			analyzer.output.writeln("<typeSuffix type=\"[]\">");
+
+			if (low)
+			{
+				return writeBounds(low, suffix.high);
+			}
+
+			analyzer.visit(type);
+			analyzer.output.writeln("</typeSuffix>");
+		}
+
+		static string xmlEscape(string s)
+		{
+			return s.translate(['<' : "&lt;", '>' : "&gt;", '&' : "&amp;"]);
+		}
+
+		static string xmlAttributeEscape(string s)
+		{
+			return s.translate(['<' : "&lt;", '>' : "&gt;", '&' : "&amp;", '\"'
+					: "&quot;", '\'' : "&apos;"]);
+		}
+
+		void writeNameIfIdentifier(const Token name)
+		{
+			if (name.type != tok!"identifier")
+			{
+				return;
+			}
+
+			writeName(name.text);
+		}
+
+		void writeName(string name)
+		{
+			analyzer.output.write("<name>", name, "</name>");
+		}
+
+		void writeDdoc(string comment)
+		{
+			if (comment.ptr is null)
+			{
+				return;
+			}
+
+			analyzer.output.writeln("<ddoc>", xmlEscape(comment), "</ddoc>");
+		}
+	}
 }
 
 private:

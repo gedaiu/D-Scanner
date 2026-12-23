@@ -1,12 +1,11 @@
 module dscanner.analysis.commented_code;
 
-import std.exception : enforce;
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents;
+import dscanner.analysis.source_range : isWithin, lineStartOf, unittestExtents, Comments;
 import dmd.tokens : TOK;
 
 /// Checks for comments that contain D code
-extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"commented_code_check";
@@ -14,18 +13,19 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.commented_code";
 	enum string MESSAGE = "Comment contains code; delete it, version control remembers.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module)
 	{
-		const skipped = skipTests ? unittestExtents(source) : null;
+		const skipped = testCode == TestCode.skip ? unittestExtents(source) : null;
 
-		foreach (comment; commentsIn(source))
+		foreach (comment; CommentText().commentsIn(source))
 		{
-			if (isCode(comment.text, source[lineStartOf(source, comment.start) .. comment.start]) && !skipped.isWithin(comment.start))
+			if (CodeFragment.isCode(comment.text.data, source[lineStartOf(source, comment.start) .. comment.start])
+				&& !skipped.isWithin(comment.start))
 			{
 				addErrorMessage([comment.start, comment.firstLineEnd], KEY, MESSAGE);
 		}
@@ -35,160 +35,212 @@ extern (C++) class CommentedCodeCheck(AST) : BaseAnalyzerDmd
 
 private struct Comment
 {
+	import std.array : Appender;
+
 	size_t start, end, firstLineEnd;
-	string text;
+	Appender!string text;
 	bool isLineRun;
 }
 
-private Comment[] commentsIn(const(char)[] source)
+private struct CommentText
 {
-	import dscanner.analysis.source_range : tokensFrom;
-	import dmd.tokens : TOK;
-	import std.algorithm : filter;
-	import std.string : chomp, lineSplitter, startsWith;
+	import std.array : Appender;
 
-	Comment[] comments;
+	Appender!(Comment[]) comments;
 
-	foreach (token; tokensFrom(source, 0, true).filter!(token => token.value == TOK.comment))
+	Comment[] commentsIn(const(char)[] source)
 	{
-		const raw = source[token.start .. token.end].chomp;
+		import dscanner.analysis.source_range : tokensFrom;
+		import dmd.tokens : TOK;
+		import std.string : chomp, lineSplitter, startsWith;
 
-		if (isDocumentation(raw))
+		import std.array : appender;
+
+
+		foreach (token; tokensFrom(source, 0, Comments.include))
 		{
-			continue;
+			if (token.value != TOK.comment)
+			{
+				continue;
+			}
+
+			const raw = source[token.start .. token.end].chomp;
+
+			if (isDocumentation(raw))
+			{
+				continue;
+			}
+
+			const end = token.start + raw.length;
+			const isRun = raw.startsWith("//") && isAloneOnLine(source, token.start);
+			const continuesRun = isRun && comments.data.length && comments.data[$ - 1].isLineRun
+				&& isOnNextLine(source[comments.data[$ - 1].end .. token.start]);
+
+			if (continuesRun)
+			{
+				comments.data[$ - 1].text.put("\n");
+				comments.data[$ - 1].text.put(contentOf(raw));
+				comments.data[$ - 1].end = end;
+				continue;
+			}
+
+			const firstLine = raw.lineSplitter.front;
+			auto text = appender!string(contentOf(raw).idup);
+			comments.put(Comment(token.start, end, token.start + firstLine.length, text, isRun));
 		}
 
-		const end = token.start + raw.length;
-		const isRun = raw.startsWith("//") && isAloneOnLine(source, token.start);
-		const continuesRun = isRun && comments.length && comments[$ - 1].isLineRun
-			&& isOnNextLine(source[comments[$ - 1].end .. token.start]);
+		return comments.data;
+	}
 
-		if (continuesRun)
+	static bool isDocumentation(const(char)[] raw)
+	{
+		import std.string : startsWith;
+
+		const isLineDoc = raw.startsWith("///") && (raw.length == 3 || raw[3] != '/');
+		const isBlockDoc = raw.length > 4 && (startsWith(raw, "/**", "/++"));
+		return isLineDoc || isBlockDoc;
+	}
+
+	static bool isAloneOnLine(const(char)[] source, size_t offset)
+	{
+		return isIndentation(source[lineStartOf(source, offset) .. offset]);
+	}
+
+	static bool isOnNextLine(const(char)[] gap)
+	{
+		import std.string : chompPrefix;
+
+		return isIndentation(gap.chompPrefix("\r\n").chompPrefix("\n").chompPrefix("\r"));
+	}
+
+	static bool isIndentation(const(char)[] text)
+	{
+		import std.string : strip;
+
+		return text.strip(" \t").length == 0;
+	}
+
+	static const(char)[] contentOf(const(char)[] raw)
+	{
+		import std.array : join;
+		import std.string : chompPrefix, lineSplitter, startsWith, stripLeft;
+
+		if (raw.startsWith("//"))
 		{
-			comments[$ - 1].text ~= "\n" ~ contentOf(raw);
-			comments[$ - 1].end = end;
-			continue;
+			return raw[2 .. $];
 		}
 
-		comments ~= Comment(token.start, end, token.start + raw.lineSplitter.front.length, contentOf(raw).idup, isRun);
+		const decoration = raw.startsWith("/+") ? "+" : "*";
+		import std.array : appender;
+		auto lines = appender!(const(char)[][])();
+
+		foreach (line; raw[2 .. $ - 2].lineSplitter)
+		{
+			lines.put(line.stripLeft.chompPrefix(decoration));
+		}
+
+		return lines.data.join("\n");
 	}
-
-	return comments;
 }
 
-private bool isDocumentation(const(char)[] raw)
+private struct CodeFragment
 {
-	import std.algorithm : any;
-	import std.string : startsWith;
-
-	const isLineDoc = raw.startsWith("///") && !raw.startsWith("////");
-	const isBlockDoc = raw.length > 4 && ["/**", "/++"].any!(opening => raw.startsWith(opening));
-	return isLineDoc || isBlockDoc;
-}
-
-private bool isAloneOnLine(const(char)[] source, size_t offset)
-{
-	return isIndentation(source[lineStartOf(source, offset) .. offset]);
-}
-
-private bool isOnNextLine(const(char)[] gap)
-{
-	import std.string : chompPrefix;
-
-	return isIndentation(gap.chompPrefix("\r\n").chompPrefix("\n").chompPrefix("\r"));
-}
-
-private bool isIndentation(const(char)[] text)
-{
-	import std.algorithm : all;
-
-	return text.all!(character => character == ' ' || character == '\t');
-}
-
-private const(char)[] contentOf(const(char)[] raw)
-{
-	import std.algorithm : map;
-	import std.array : join;
-	import std.string : chompPrefix, lineSplitter, startsWith, stripLeft;
-
-	if (raw.startsWith("//"))
+	static bool isCode(const(char)[] text, const(char)[] precedingCode)
 	{
-		return raw[2 .. $];
+		return hasStatementOrBlockToken(text, precedingCode)
+			&& (parsesWithoutErrors(text) || parsesWithoutErrors("void statements() {\n" ~ text ~ "\n}"));
 	}
 
-	const decoration = raw.startsWith("/+") ? "+" : "*";
-	return raw[2 .. $ - 2].lineSplitter.map!(line => line.stripLeft.chompPrefix(decoration)).join("\n");
-}
+	static bool hasStatementOrBlockToken(const(char)[] text, const(char)[] precedingCode)
+	{
+		bool hasStatementToken;
+		bool hasOtherToken;
 
-private bool isCode(const(char)[] text, const(char)[] precedingCode)
-{
-	return hasStatementOrBlockToken(text, precedingCode)
-		&& (parsesWithoutErrors(text) || parsesWithoutErrors("void statements() {\n" ~ text ~ "\n}"));
-}
+		foreach (kind; tokenKindsOf(text))
+		{
+			hasStatementToken = hasStatementToken || kind == TOK.semicolon || kind == TOK.leftCurly;
+			hasOtherToken = hasOtherToken || kind != TOK.semicolon;
+		}
 
-private bool hasStatementOrBlockToken(const(char)[] text, const(char)[] precedingCode)
-{
-	import std.algorithm : any;
+		return hasStatementToken && hasOtherToken && !isProse(text, precedingCode);
+	}
 
-	const kinds = tokenKindsOf(text);
-	return !isProse(text, precedingCode) && kinds.any!(kind => kind == TOK.semicolon || kind == TOK.leftCurly)
-		&& kinds.any!(kind => kind != TOK.semicolon);
-}
+	/// Lines such as `Note that;` read as prose, unless the first word is a type named just before the comment.
+	static bool isProse(const(char)[] text, const(char)[] precedingCode)
+	{
+		import std.algorithm : canFind;
+		import std.string : lineSplitter;
 
-/// Lines such as `Note that;` read as prose, unless the first word is a type named just before the comment.
-private bool isProse(const(char)[] text, const(char)[] precedingCode)
-{
-	import std.algorithm : all, any, canFind;
-	import std.range : take;
-	import std.string : lineSplitter;
+		foreach (line; text.lineSplitter)
+		{
+			if (!isTwoWordsAndSemicolon(line))
+			{
+				return false;
+			}
+		}
 
-	const namesPrecedingType = identifiersIn(text).take(1).any!(first => identifiersIn(precedingCode).canFind(first));
-	return text.lineSplitter.all!isTwoWordsAndSemicolon && !namesPrecedingType;
-}
+		const names = identifiersIn(text);
+		return !names.length || !identifiersIn(precedingCode).canFind(names[0]);
+	}
 
-private bool isTwoWordsAndSemicolon(const(char)[] line)
-{
-	return tokenKindsOf(line) == [TOK.identifier, TOK.identifier, TOK.semicolon];
-}
+	static bool isTwoWordsAndSemicolon(const(char)[] line)
+	{
+		return tokenKindsOf(line) == [TOK.identifier, TOK.identifier, TOK.semicolon];
+	}
 
-private TOK[] tokenKindsOf(const(char)[] text)
-{
-	import dscanner.analysis.source_range : tokensFrom;
-	import std.algorithm : map;
-	import std.array : array;
+	static TOK[] tokenKindsOf(const(char)[] text)
+	{
+		import dscanner.analysis.source_range : tokensFrom;
 
-	const terminated = text ~ '\0';
-	return tokensFrom(terminated[0 .. $ - 1], 0).map!(token => token.value).array;
-}
+		const terminated = text ~ '\0';
+		import std.array : appender;
+		auto kinds = appender!(TOK[])();
 
-private string[] identifiersIn(const(char)[] text)
-{
-	import dscanner.analysis.source_range : tokensFrom;
-	import std.algorithm : filter, map;
-	import std.array : array;
+		foreach (token; tokensFrom(terminated[0 .. $ - 1], 0))
+		{
+			kinds.put(token.value);
+		}
 
-	const terminated = text ~ '\0';
-	return tokensFrom(terminated[0 .. $ - 1], 0)
-		.filter!(token => token.value == TOK.identifier)
-		.map!(token => terminated[token.start .. token.end].idup)
-		.array;
-}
+		return kinds.data;
+	}
 
-/// Parses `text` as a module, silencing the diagnostics: dmd reports them to the sink, never to the user.
-private bool parsesWithoutErrors(const(char)[] text)
-{
-	import dmd.astcodegen : ASTCodegen;
-	import dmd.errorsink : ErrorSinkLatch;
-	import dmd.identifier : Identifier;
-	import dmd.parse : Parser;
+	static string[] identifiersIn(const(char)[] text)
+	{
+		import dscanner.analysis.source_range : tokensFrom;
 
-	const terminated = text ~ '\0';
-	auto errors = new ErrorSinkLatch;
-	auto module_ = new ASTCodegen.Module("commented.d", Identifier.idPool("commented"), false, false);
-	scope parser = new Parser!ASTCodegen(module_, terminated[0 .. $ - 1], false, errors, null, false);
-	parser.nextToken();
-	parser.parseModule();
-	return !errors.sawErrors;
+		const terminated = text ~ '\0';
+		import std.array : appender;
+		auto names = appender!(string[])();
+
+		foreach (token; tokensFrom(terminated[0 .. $ - 1], 0))
+		{
+			if (token.value == TOK.identifier)
+			{
+				names.put(terminated[token.start .. token.end].idup);
+			}
+		}
+
+		return names.data;
+	}
+
+	/// Parses `text` as a module, silencing the diagnostics: dmd reports them to the sink, never to the user.
+	static bool parsesWithoutErrors(const(char)[] text)
+	{
+		import dmd.astcodegen : ASTCodegen;
+		import dmd.errorsink : ErrorSinkLatch;
+		import dmd.identifier : Identifier;
+		import dmd.parse : Parser;
+
+		const terminated = text ~ '\0';
+		auto errors = new ErrorSinkLatch;
+		auto module_ = new ASTCodegen.Module("commented.d", Identifier.idPool("commented"),
+			doDocComment: false, doHdrGen: false);
+		scope parser = new Parser!ASTCodegen(module_, terminated[0 .. $ - 1],
+			doDocComment: false, errors, null, doUnittests: false);
+		parser.nextToken();
+		parser.parseModule();
+		return !errors.sawErrors;
+	}
 }
 
 version (unittest)
@@ -202,29 +254,7 @@ version (unittest)
 		return config;
 	}
 
-	/// Asserts the check warns exactly on `expectedLines`, for code whose first lines cannot carry `[warn]` markers.
-	private void assertWarnedLines(string code, const StaticAnalysisConfig config, size_t[] expectedLines,
-		string file = __FILE__, size_t line = __LINE__)
-	{
-		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
-		import core.exception : AssertError;
-		import std.algorithm : map;
-		import std.array : array;
-		import std.file : remove, write;
-		import std.format : format;
-
-		enum fileName = "test.d";
-		write(fileName, code);
-		scope (exit)
-			remove(fileName);
-
-		auto parsed = parseDmdModule(fileName, code);
-		auto warnedLines = analyzeDmd(fileName, parsed, "test", config)[].map!(message => message.startLine).array;
-
-		enforce(warnedLines == expectedLines,
-			new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
-				file, line));
-	}
+	import dscanner.analysis.helpers : assertWarnedLines;
 }
 
 unittest

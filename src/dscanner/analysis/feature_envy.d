@@ -5,7 +5,7 @@ import std.algorithm : canFind;
 import std.format : format;
 
 /// Checks for methods that use another object's members more than their own: the behaviour belongs on that object
-extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"feature_envy_check";
@@ -13,22 +13,17 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.feature_envy";
 	enum string MESSAGE = "`%s` uses `%s` %s times and its own members %s times; move it to `%s`'s type.";
 
-	private size_t minAccesses;
-	private size_t ratio;
-	private string[] ignoredTypes;
-	private string[][] fieldScopes;
-	private Usage* usage;
+	string[][] fieldScopes;
+	Usage* usage;
 
-	extern (D) this(string fileName, bool skipTests = false, int minAccesses = 5, int ratio = 2, string ignoredTypes = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse,
+		int minAccesses = 5, int ratio = 2, string ignoredTypes = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
 
-		super(fileName, skipTests);
-		this.minAccesses = minAccesses;
-		this.ratio = ratio;
-		this.ignoredTypes = ignoredTypes.splitter(',').map!strip.filter!"a.length".array;
+		super(fileName, testCode);
+		policy.minAccesses = minAccesses;
+		policy.ratio = ratio;
+		policy.ignoredTypes = configuredNames(ignoredTypes);
 	}
 
 	override void visit(AST.ClassDeclaration classDeclaration)
@@ -44,33 +39,13 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 	extern (D) private void withFields(AST.AggregateDeclaration aggregate, scope void delegate() visitMembers)
 	{
 		string[] fields;
-		collectFields(aggregate.members, fields);
+		FieldAccess.collectFields(aggregate.members, fields);
 		fieldScopes ~= fields;
 		auto outerUsage = usage;
 		usage = null;
 		visitMembers();
 		usage = outerUsage;
 		fieldScopes = fieldScopes[0 .. $ - 1];
-	}
-
-	extern (D) private static void collectFields(AST.Dsymbols* symbols, ref string[] fields)
-	{
-		if (symbols is null)
-		{
-			return;
-		}
-
-		foreach (symbol; (*symbols)[])
-		{
-			if (auto variable = symbol.isVarDeclaration())
-			{
-				fields ~= variable.ident.toString().idup;
-			}
-			else if (auto attribute = symbol.isAttribDeclaration())
-			{
-				collectFields(attribute.decl, fields);
-			}
-		}
 	}
 
 	override void visit(AST.FuncDeclaration method)
@@ -85,28 +60,27 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		Usage methodUsage;
 		auto functionType = method.type ? method.type.isTypeFunction() : null;
 
-		if (functionType && functionType.parameterList.parameters)
+		auto parameters = functionType ? functionType.parameterList.parameters : null;
+
+		foreach (parameter; parameters ? (*parameters)[] : null)
 		{
-			foreach (parameter; (*functionType.parameterList.parameters)[])
+			if (parameter.ident !is null)
 			{
-				if (parameter.ident)
-				{
-					methodUsage.variables[parameter.ident.toString().idup] = typeName(parameter.type);
-		}
+				methodUsage.variables[parameter.ident.toString().idup] = FieldAccess.typeName(parameter.type);
 			}
-				}
+		}
 
 		usage = &methodUsage;
 		super.visit(method);
 		usage = null;
-		report(method, methodUsage);
+		FieldAccess(this).report(method, methodUsage);
 	}
 
 	override void visit(AST.VarDeclaration variable)
 	{
 		if (usage !is null)
 		{
-			usage.variables[variable.ident.toString().idup] = typeName(variable.type);
+			usage.variables[variable.ident.toString().idup] = FieldAccess.typeName(variable.type);
 		}
 
 		super.visit(variable);
@@ -122,7 +96,7 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		}
 		else if (usage !is null && owner !is null)
 		{
-			countForeign(owner.ident.toString().idup);
+			FieldAccess(this).countForeign(owner.ident.toString().idup);
 		}
 
 		super.visit(access);
@@ -151,69 +125,106 @@ extern (C++) class FeatureEnvyCheck(AST) : BaseAnalyzerDmd
 		super.visit(identifier);
 	}
 
-	extern (D) private void countForeign(string name)
-	{
-		const isOwnField = fieldScopes[$ - 1].canFind(name);
-		auto type = name in usage.variables;
-
-		if (!isOwnField && type !is null && !isIgnored(*type))
-		{
-			usage.foreign[name]++;
-		}
-	}
-
-	extern (D) private void report(AST.FuncDeclaration method, ref Usage methodUsage)
-	{
-		foreach (name, count; methodUsage.foreign)
-		{
-			const isEnvious = count >= minAccesses && count > methodUsage.own * ratio && !methodUsage.built.canFind(name);
-
-			if (isEnvious)
-			{
-				addErrorMessage(nameRange(method), KEY,
-					MESSAGE.format(method.ident.toString(), name, count, methodUsage.own, name));
-			}
-		}
-	}
-
-	/// Ignoring a template such as `Nullable` also ignores its instances, like `Nullable!Cursor`
-	extern (D) private bool isIgnored(string type)
-	{
-		import std.algorithm.searching : findSplitBefore;
-
-		return ignoredTypes.canFind(type.findSplitBefore("!")[0]);
-	}
-
-	/// The declared type without its qualifiers, or null for an inferred `auto` type
-	extern (D) private static string typeName(AST.Type type)
-	{
-		import std.algorithm.searching : startsWith;
-		import std.string : fromStringz;
-
-		if (type is null)
-		{
-			return null;
-		}
-
-		string name = type.toChars().fromStringz.idup;
-
-		foreach (qualifier; ["const(", "immutable(", "inout(", "shared("])
-		{
-			if (name.startsWith(qualifier) && name[$ - 1] == ')')
-			{
-				name = name[qualifier.length .. $ - 1];
-		}
-			}
-
-		return name;
-	}
-
 	private static struct Usage
 	{
 		string[string] variables;
 		size_t[string] foreign;
 		size_t own;
 		string[] built;
+	}
+
+	private extern (D) static struct AccessPolicy
+	{
+		size_t minAccesses;
+		size_t ratio;
+		string[] ignoredTypes;
+
+		/// Ignoring a template such as `Nullable` also ignores its instances, like `Nullable!Cursor`
+		bool isIgnored(string type)
+		{
+			import std.algorithm.searching : findSplitBefore;
+
+			return ignoredTypes.canFind(type.findSplitBefore("!")[0]);
+		}
+	}
+
+	AccessPolicy policy;
+
+	private extern (D) static struct FieldAccess
+	{
+		FeatureEnvyCheck analyzer;
+
+		static void collectFields(AST.Dsymbols* symbols, ref string[] fields)
+		{
+			if (symbols is null)
+			{
+				return;
+			}
+
+			fields.reserve(fields.length + symbols.length);
+
+			foreach (symbol; (*symbols)[])
+			{
+				if (auto variable = symbol.isVarDeclaration())
+				{
+					fields ~= variable.ident.toString().idup;
+				}
+				else if (auto attribute = symbol.isAttribDeclaration())
+				{
+					collectFields(attribute.decl, fields);
+				}
+			}
+		}
+
+		void countForeign(string name)
+		{
+			const isOwnField = analyzer.fieldScopes[$ - 1].canFind(name);
+			auto type = name in analyzer.usage.variables;
+
+			if (!isOwnField && type !is null && !analyzer.policy.isIgnored(*type))
+			{
+				analyzer.usage.foreign[name]++;
+			}
+		}
+
+		void report(AST.FuncDeclaration method, ref Usage methodUsage)
+		{
+			foreach (name, count; methodUsage.foreign)
+			{
+				const isEnvious = count >= analyzer.policy.minAccesses
+					&& count > methodUsage.own * analyzer.policy.ratio && !methodUsage.built.canFind(name);
+
+				if (isEnvious)
+				{
+					analyzer.addErrorMessage(analyzer.nameRange(method), KEY,
+						MESSAGE.format(method.ident.toString(), name, count, methodUsage.own, name));
+				}
+			}
+		}
+
+		/// The declared type without its qualifiers, or null for an inferred `auto` type
+		static string typeName(AST.Type type)
+		{
+			import std.algorithm.searching : startsWith;
+			import std.string : fromStringz;
+
+			if (type is null)
+			{
+				return null;
+			}
+
+			string name = type.toChars().fromStringz.idup;
+
+			foreach (qualifier; ["const(", "immutable(", "inout(", "shared("])
+			{
+				if (name.startsWith(qualifier) && name[$ - 1] == ')')
+				{
+					name = name[qualifier.length .. $ - 1];
+				}
+			}
+
+			return name;
+		}
 	}
 }
 

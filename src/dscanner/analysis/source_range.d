@@ -6,32 +6,107 @@
 /// memory, as string literals and `BaseAnalyzerDmd.source` are.
 module dscanner.analysis.source_range;
 
+import dmd.statement : Statement;
 import dmd.expression : Expression;
 import dmd.lexer : Lexer;
 import dmd.tokens : TOK, Token;
 
+/// Selects the terminator of a declaration.
+enum DeclarationTerminator
+{
+	/// Stop at the next top-level semicolon.
+	semicolon,
+	/// Also stop at the end of a declaration body.
+	block
+}
+
+/// Controls whether the lexer emits comment tokens.
+enum Comments
+{
+	/// Skip comment tokens.
+	omit,
+	/// Yield comment tokens alongside other tokens.
+	include
+}
+
+/// Which tokens a file-based analyzer needs from the lexer.
+package enum FileTokens
+{
+	/// Skip comments, whitespace and EOF.
+	syntax,
+	/// Keep the EOF sentinel.
+	syntaxWithEnd,
+	/// Keep whitespace between syntax tokens.
+	whitespace,
+	/// Keep comments, whitespace and EOF.
+	all
+}
+
+package Token[] lexFileTokens(string fileName, FileTokens mode = FileTokens.syntax)
+{
+	import dmd.errorsink : ErrorSinkNull;
+	import dmd.globals : global;
+	import dscanner.utils : readFile;
+	import std.array : appender;
+
+	auto bytes = readFile(fileName) ~ '\0';
+	const comments = mode == FileTokens.all;
+	const whitespace = comments || mode == FileTokens.whitespace;
+	scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, comments, comments,
+		whitespace, new ErrorSinkNull, &global.compileEnv);
+	auto tokens = appender!(Token[])();
+
+	while (lexer.nextToken() != TOK.endOfFile)
+	{
+		tokens.put(lexer.token);
+	}
+
+	if (comments || mode == FileTokens.syntaxWithEnd)
+	{
+		tokens.put(lexer.token);
+	}
+
+	return tokens.data;
+}
+
 /// A token and the byte offsets `[start, end)` it occupies in the source.
 struct SourceToken
 {
+	/// Token kind emitted by the DMD lexer.
 	TOK value;
+
+	/// Byte offsets of the half-open token span.
 	size_t start, end;
 }
 
-/**
- * `[start, end)` of the type written before the declaration name at
- * `nameOffset`, without leading attributes such as `public`, `static` or
- * `@safe`.
- */
+/// Half-open range of the written type before `nameOffset`, excluding leading attributes.
 size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
 {
 	import std.algorithm : canFind;
+
+	auto tokens = tokensFrom(source, declarationStart(source, nameOffset));
+
+	void skipAttribute(TOK kind)
+	{
+		tokens.popFront();
+
+		// `@name`, `@name(args)` and `extern(C)`
+		if (kind == TOK.at && !tokens.empty)
+		{
+			tokens.popFront();
+		}
+
+		if (!tokens.empty && tokens.front.value == TOK.leftParenthesis)
+		{
+			tokens = tokensFrom(source, balancedEnd(source, tokens.front.start, tokens.front.start));
+		}
+	}
 
 	static immutable attributes = [TOK.public_, TOK.private_, TOK.protected_, TOK.package_,
 		TOK.export_, TOK.static_, TOK.final_, TOK.override_, TOK.abstract_, TOK.synchronized_,
 		TOK.deprecated_, TOK.pure_, TOK.nothrow_, TOK.extern_, TOK.at];
 
 	size_t[2] type = [size_t.max, nameOffset];
-	auto tokens = tokensFrom(source, declarationStart(source, nameOffset));
 
 	while (!tokens.empty && tokens.front.start < nameOffset)
 	{
@@ -39,19 +114,7 @@ size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
 
 		if (type[0] == size_t.max && attributes.canFind(token.value))
 		{
-			tokens.popFront();
-
-			// `@name`, `@name(args)` and `extern(C)`
-			if (token.value == TOK.at && !tokens.empty)
-			{
-				tokens.popFront();
-			}
-
-			if (!tokens.empty && tokens.front.value == TOK.leftParenthesis)
-			{
-				tokens = tokensFrom(source, balancedEnd(source, tokens.front.start, tokens.front.start));
-			}
-
+			skipAttribute(token.value);
 			continue;
 		}
 
@@ -67,32 +130,27 @@ size_t[2] typeBeforeName(const(char)[] source, size_t nameOffset)
 	return type;
 }
 
-/// Lazily lexes `source` starting at `offset`, ending before the end of file.
-/// Comments are skipped unless `includeComments` is set, which yields them as `TOK.comment`.
-auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = false)
+/// Lexes from `offset` up to EOF, yielding `TOK.comment` only in `Comments.include` mode.
+auto tokensFrom(const(char)[] source, size_t offset, Comments comments = Comments.omit)
 {
 	import std.algorithm : startsWith;
 	import std.string : indexOf;
 
 	static struct Tokens
 	{
-		private Lexer lexer;
-		private const(char)[] source;
-		private SourceToken current;
+		Lexer lexer;
+		const(char)[] source;
+		SourceToken front;
 
 		bool empty() const
 		{
-			return current.value == TOK.endOfFile;
+			return front.value == TOK.endOfFile;
 		}
 
-		SourceToken front() const
-		{
-			return current;
-		}
 
 		void popFront()
 		{
-			lexNextFrom(current.end);
+			lexNextFrom(front.end);
 		}
 
 		private void lexNextFrom(size_t offset)
@@ -104,55 +162,79 @@ auto tokensFrom(const(char)[] source, size_t offset, bool includeComments = fals
 			lexer.baseLoc.lines = lexer.baseLoc.lines[0 .. 1];
 			lexer.baseLoc.substitutions = null;
 			lexer.nextToken();
-			current = SourceToken(lexer.token.value, lexer.token.ptr - source.ptr,
-				endOfToken(source, lexer.p - source.ptr));
+			front = SourceToken(lexer.token.value, lexer.token.ptr - source.ptr,
+				TokenCursor.endOfToken(source, lexer.p - source.ptr));
 		}
 	}
 
-	auto tokens = Tokens(lexerFor(source, includeComments), source);
+	auto tokens = Tokens(TokenCursor.lexerFor(source, comments), source);
 	tokens.lexNextFrom(offset == 0 && source.startsWith("#!") ? source.indexOf('\n') + 1 : offset);
 	return tokens;
 }
 
-/// Creating a lexer reserves a source location range as long as the source in a table that is never
-/// freed, so the lexers are kept for the last source instead of one being created per call.
-private Lexer lexerFor(const(char)[] source, bool includeComments)
+private struct TokenCursor
 {
-	import dmd.errorsink : ErrorSinkNull;
-
-	static Lexer[2] lexers;
-	static const(char)* cachedBase;
-	static size_t cachedLength;
-
-	if (cachedBase != source.ptr || cachedLength != source.length)
+	/// Reuse lexers because DMD never frees the source location table entry reserved by a new lexer.
+	static Lexer lexerFor(const(char)[] source, Comments comments)
 	{
-		lexers = [null, null];
-		cachedBase = source.ptr;
-		cachedLength = source.length;
+		import dmd.errorsink : ErrorSinkNull;
+
+		static Lexer[2] lexers;
+		static const(char)* cachedBase;
+		static size_t cachedLength;
+
+		const base = source.ptr;
+		const length = source.length;
+
+		if (cachedBase != base || cachedLength != length)
+		{
+			lexers = [null, null];
+			cachedBase = base;
+			cachedLength = length;
+		}
+
+		if (!lexers[comments])
+		{
+			lexers[comments] = new Lexer(null, base, 0, length, doDocComment: false,
+				commentToken: comments == Comments.include, new ErrorSinkNull, null);
+		}
+
+		return lexers[comments];
 	}
 
-	if (!lexers[includeComments])
+	/// dmd leaves a line comment ended by U+2028 or U+2029 pointing at the last byte of the separator
+	static size_t endOfToken(const(char)[] source, size_t end)
 	{
-		lexers[includeComments] = new Lexer(null, source.ptr, 0, source.length, false, includeComments,
-			new ErrorSinkNull, null);
+		const isInsideSeparator = end >= 2 && (source.ptr[end] == 0xA8 || source.ptr[end] == 0xA9)
+			&& source[end - 1] == 0x80 && source[end - 2] == 0xE2;
+		return isInsideSeparator ? end - 2 : end;
 	}
 
-	return lexers[includeComments];
+	static SourceToken firstToken(const(char)[] source, size_t offset, scope bool delegate(SourceToken) matches)
+	{
+		foreach (token; tokensFrom(source, offset))
+		{
+			if (matches(token))
+			{
+				return token;
+		}
+			}
+
+		return SourceToken(TOK.endOfFile, source.length, source.length);
+	}
+
+	static bool isOpening(TOK value)
+	{
+		return value == TOK.leftParenthesis || value == TOK.leftBracket || value == TOK.leftCurly;
+	}
+
+	static bool isClosing(TOK value)
+	{
+		return value == TOK.rightParenthesis || value == TOK.rightBracket || value == TOK.rightCurly;
+	}
 }
 
-/// dmd leaves a line comment ended by U+2028 or U+2029 pointing at the last byte of the separator
-private size_t endOfToken(const(char)[] source, size_t end)
-{
-	const isInsideSeparator = end >= 2 && (source.ptr[end] == 0xA8 || source.ptr[end] == 0xA9)
-		&& source[end - 1] == 0x80 && source[end - 2] == 0xE2;
-	return isInsideSeparator ? end - 2 : end;
-}
-
-/**
- * Start offset of the declaration whose name is at `nameOffset`: the first
- * token after the preceding `{`, `}`, `;` or `:`, so return types and
- * attributes are included.
- */
+/// Finds the declaration's first token, including attributes and the return type.
 size_t declarationStart(const(char)[] source, size_t nameOffset)
 {
 	import std.string : lastIndexOfAny;
@@ -191,43 +273,25 @@ size_t qualifiedNameEnd(const(char)[] source, size_t offset)
 	return end;
 }
 
-/// The first identifier spelled `name` at or after `offset`, or a token of
-/// kind `TOK.endOfFile` when there is none.
+/// Finds the first identifier named `name` at or after `offset`, or returns an EOF token.
 SourceToken findIdentifier(const(char)[] source, size_t offset, const(char)[] name)
 {
-	return firstToken(source, offset,
+	return TokenCursor.firstToken(source, offset,
 		(SourceToken token) => token.value == TOK.identifier && source[token.start .. token.end] == name);
 }
 
-private SourceToken firstToken(const(char)[] source, size_t offset, scope bool delegate(SourceToken) matches)
-{
-	foreach (token; tokensFrom(source, offset))
-	{
-		if (matches(token))
-		{
-			return token;
-	}
-		}
-
-	return SourceToken(TOK.endOfFile, source.length, source.length);
-}
-
-/**
- * End offset of the code that starts at `start` and whose last token starts
- * at `lastTokenStart`. Brackets opened in between are followed to their
- * closing token, so `[1, 2, 3]` ends after `]` although dmd only records `3`.
- */
+/// Finds the exclusive end, following brackets opened through `lastTokenStart` to their closing tokens.
 size_t balancedEnd(const(char)[] source, size_t start, size_t lastTokenStart)
 {
 	size_t depth;
 
 	foreach (token; tokensFrom(source, start))
 	{
-		if (isOpening(token.value))
+		if (TokenCursor.isOpening(token.value))
 		{
 			depth++;
 		}
-		else if (isClosing(token.value) && depth > 0)
+		else if (TokenCursor.isClosing(token.value) && depth > 0)
 		{
 			depth--;
 		}
@@ -241,20 +305,12 @@ size_t balancedEnd(const(char)[] source, size_t start, size_t lastTokenStart)
 	return source.length;
 }
 
-private bool isOpening(TOK value)
-{
-	return value == TOK.leftParenthesis || value == TOK.leftBracket || value == TOK.leftCurly;
-}
-
-private bool isClosing(TOK value)
-{
-	return value == TOK.rightParenthesis || value == TOK.rightBracket || value == TOK.rightCurly;
-}
-
 /// `[start, end)` of every `unittest` block, from the keyword to the closing brace.
 size_t[2][] unittestExtents(const(char)[] source)
 {
-	size_t[2][] extents;
+	import std.array : appender;
+
+	auto extents = appender!(size_t[2][])();
 	TOK previous;
 
 	foreach (token; tokensFrom(source, 0))
@@ -268,30 +324,53 @@ size_t[2][] unittestExtents(const(char)[] source)
 		}
 
 		const opening = findToken(source, token.end, TOK.leftCurly).start;
-		extents ~= [token.start, balancedEnd(source, opening, opening)];
+		const size_t[2] extent = [token.start, balancedEnd(source, opening, opening)];
+		extents.put(extent);
 	}
 
-	return extents;
+	return extents.data;
 }
 
-/// The first token of kind `value` at or after `offset`, or a token of kind
-/// `TOK.endOfFile` when there is none.
+/// Finds the first token of kind `value` at or after `offset`, or returns an EOF token.
 SourceToken findToken(const(char)[] source, size_t offset, TOK value)
 {
-	return firstToken(source, offset, (SourceToken token) => token.value == value);
+	return TokenCursor.firstToken(source, offset, (SourceToken token) => token.value == value);
 }
 
 /// Whether `offset` lies inside one of `extents`.
 bool isWithin(const size_t[2][] extents, size_t offset)
 {
-	import std.algorithm : any;
+	foreach (extent; extents)
+	{
+		if (extent[0] <= offset && offset < extent[1])
+		{
+			return true;
+		}
+	}
 
-	return extents.any!(extent => extent[0] <= offset && offset < extent[1]);
+	return false;
+}
+
+/// Whether the text consists entirely of ASCII whitespace.
+package bool isWhitespace(const(char)[] text)
+{
+	import std.ascii : isWhite;
+
+	foreach (character; text)
+	{
+		if (!isWhite(character))
+		{
+			return false;
+		}
+	}
+
+	return true;
 }
 
 /// 1-based lines and byte columns of a `[start, end)` offset pair.
 struct SourcePositions
 {
+	/// Line and column coordinates for the two endpoints.
 	size_t[2] lines, columns;
 }
 
@@ -323,21 +402,41 @@ size_t lineStartOf(const(char)[] source, size_t offset)
 	return 0;
 }
 
+/// Skips horizontal indentation without consuming a line break.
+package size_t skipIndentation(const(char)[] source, size_t offset)
+{
+	size_t cursor = offset;
+
+	while (cursor < source.length && (source[cursor] == ' ' || source[cursor] == '\t'))
+	{
+		cursor++;
+	}
+
+	return cursor;
+}
+
 /// The whitespace before the first token on the line holding `offset`
 const(char)[] indentAt(const(char)[] source, size_t offset)
 {
-	import std.algorithm.searching : countUntil;
 
 	const lineStart = lineStartOf(source, offset);
 	const line = source[lineStart .. offset];
-	const indentLength = line.countUntil!(character => character != ' ' && character != '\t');
-	return indentLength < 0 ? line : line[0 .. indentLength];
+
+	foreach (index, character; line)
+	{
+		if (character != ' ' && character != '\t')
+		{
+			return line[0 .. index];
+		}
+	}
+
+	return line;
 }
 
 /// One indent level: a tab when the owner line is tab indented, otherwise the file's smallest space indent
 const(char)[] indentUnit(const(char)[] source, const(char)[] ownerIndent)
 {
-	import std.algorithm : filter, map, minElement;
+	import std.algorithm : min;
 	import std.string : lineSplitter, stripLeft;
 
 	if (ownerIndent.length > 0 && ownerIndent[0] == '\t')
@@ -345,10 +444,19 @@ const(char)[] indentUnit(const(char)[] source, const(char)[] ownerIndent)
 		return "\t";
 	}
 
-	auto spaceIndents = source.lineSplitter
-		.filter!(line => line.length > 0 && line[0] == ' ' && line.stripLeft.length > 0)
-		.map!(line => cast(ptrdiff_t) line.length - line.stripLeft.length);
-	return spaceIndents.empty ? "\t" : "          "[0 .. spaceIndents.minElement];
+	size_t smallest = size_t.max;
+
+	foreach (line; source.lineSplitter)
+	{
+		const content = line.stripLeft;
+
+		if (line.length && line[0] == ' ' && content.length)
+		{
+			smallest = min(smallest, cast(size_t)(content.ptr - line.ptr));
+		}
+	}
+
+	return smallest == size_t.max ? "\t" : "          "[0 .. smallest];
 }
 
 /// The line break the source uses: `\r\n` when it contains one, otherwise `\n`
@@ -362,6 +470,11 @@ string lineEndingOf(const(char)[] source)
 /// Offset just past the first `;` after `offset` that is outside any brackets
 size_t statementEnd(const(char)[] source, size_t offset)
 {
+	return declarationEnd(source, offset, DeclarationTerminator.semicolon);
+}
+
+package size_t declarationEnd(const(char)[] source, size_t offset, DeclarationTerminator terminator)
+{
 	size_t depth;
 
 	foreach (token; tokensFrom(source, offset))
@@ -371,17 +484,22 @@ size_t statementEnd(const(char)[] source, size_t offset)
 			return token.end;
 		}
 
-		if (isOpening(token.value))
+		if (terminator == DeclarationTerminator.block && depth == 0 && token.value == TOK.leftCurly)
+		{
+			return balancedEnd(source, token.start, token.start);
+		}
+
+		if (TokenCursor.isOpening(token.value))
 		{
 			depth++;
 		}
 
-		if (isClosing(token.value) && depth == 0)
+		if (TokenCursor.isClosing(token.value) && depth == 0)
 		{
 			return token.start;
 		}
 
-		if (isClosing(token.value))
+		if (TokenCursor.isClosing(token.value))
 		{
 			depth--;
 		}
@@ -392,13 +510,108 @@ size_t statementEnd(const(char)[] source, size_t offset)
 
 private size_t lineBreaksBefore(const(char)[] source, size_t offset)
 {
-	import std.algorithm : count;
-	import std.range : iota;
 
-	return iota(offset).count!(i => endsLineBreak(source, i)
-		&& !(source[i] == '\r' && i + 1 < source.length && source[i + 1] == '\n'));
+	size_t breaks;
+
+	foreach (index; 0 .. offset)
+	{
+		breaks += endsLineBreak(source, index)
+			&& !(source[index] == '\r' && index + 1 < source.length && source[index + 1] == '\n');
+	}
+
+	return breaks;
 }
 
+/// Offset just past the statement, following nested bodies and `else` branches through the AST
+size_t statementEnd(const(char)[] source, Statement statement)
+{
+	if (auto ifStatement = statement.isIfStatement())
+	{
+		return statementEnd(source, ifStatement.elsebody is null ? ifStatement.ifbody : ifStatement.elsebody);
+	}
+
+	if (auto loop = statement.isForStatement())
+	{
+		return statementEnd(source, loop._body);
+	}
+
+	if (auto loop = statement.isForeachStatement())
+	{
+		return statementEnd(source, loop._body);
+	}
+
+	if (auto loop = statement.isForeachRangeStatement())
+	{
+		return statementEnd(source, loop._body);
+	}
+
+	if (auto loop = statement.isWhileStatement())
+	{
+		return statementEnd(source, loop._body);
+	}
+
+	if (auto switchStatement = statement.isSwitchStatement())
+	{
+		return statementEnd(source, switchStatement._body);
+	}
+
+	if (auto tryFinally = statement.isTryFinallyStatement())
+	{
+		return statementEnd(source, tryFinally.finalbody);
+	}
+
+	if (auto tryCatch = statement.isTryCatchStatement())
+	{
+		return statementEnd(source, (*tryCatch.catches)[$ - 1].handler);
+	}
+
+	if (auto conditional = statement.isConditionalStatement())
+	{
+		return statementEnd(source, conditional.elsebody is null ? conditional.ifbody : conditional.elsebody);
+	}
+
+	if (auto staticLoop = statement.isStaticForeachStatement())
+	{
+		return statementEnd(source, staticLoop.sfe.aggrfe is null ? staticLoop.sfe.rangefe : staticLoop.sfe.aggrfe);
+	}
+
+	if (auto doLoop = statement.isDoStatement())
+	{
+		return statementEnd(source, statementEnd(source, doLoop._body));
+	}
+
+	if (auto withStatement = statement.isWithStatement())
+	{
+		return statementEnd(source, withStatement._body);
+	}
+
+	if (auto synchronizedStatement = statement.isSynchronizedStatement())
+	{
+		return statementEnd(source, synchronizedStatement._body);
+	}
+
+	if (auto scopeGuard = statement.isScopeGuardStatement())
+	{
+		return statementEnd(source, scopeGuard.statement);
+	}
+
+	if (auto debugStatement = statement.isDebugStatement())
+	{
+		return statementEnd(source, debugStatement.statement);
+	}
+
+	if (auto label = statement.isLabelStatement())
+	{
+		return statementEnd(source, label.statement);
+	}
+
+	const start = statement.loc.fileOffset;
+	const isBlock = statement.isScopeStatement() !is null || statement.isCompoundStatement() !is null;
+	return isBlock ? balancedEnd(source, start, start)
+		: statementEnd(source, start);
+}
+
+/// Tests whether this byte finishes a source line break.
 bool endsLineBreak(const(char)[] source, size_t i)
 {
 	const isSeparatorEnd = i >= 2 && (source[i] == 0xA8 || source[i] == 0xA9)
@@ -416,7 +629,13 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 	{
 		alias visit = typeof(super).visit;
 		const(char)[] source;
-		size_t first = size_t.max, last;
+		static struct TokenOffsets
+		{
+			size_t first = size_t.max;
+			size_t last;
+		}
+
+		TokenOffsets offsets;
 
 		extern (D) this(const(char)[] source)
 		{
@@ -433,16 +652,16 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 
 			const offset = e.loc.fileOffset;
 
-			if (offset < first)
+			if (offset < offsets.first)
 			{
-				first = offset;
+				offsets.first = offset;
 			}
 
 			const lastOffset = lastTokenStart(e, offset);
 
-			if (lastOffset > last)
+			if (lastOffset > offsets.last)
 			{
-				last = lastOffset;
+				offsets.last = lastOffset;
 			}
 		}
 
@@ -468,12 +687,12 @@ size_t[2] extentOf(const(char)[] source, Expression expression)
 	scope bounds = new LocationBounds(source);
 	walkPostorder(expression, bounds);
 
-	if (bounds.first == size_t.max)
+	if (bounds.offsets.first == size_t.max)
 	{
 		return [0, 0];
 	}
 
-	return [bounds.first, balancedEnd(source, bounds.first, bounds.last)];
+	return [bounds.offsets.first, balancedEnd(source, bounds.offsets.first, bounds.offsets.last)];
 }
 
 /// The token following the one starting at `offset`.
@@ -484,14 +703,25 @@ SourceToken tokenAfter(const(char)[] source, size_t offset)
 	return tokens.front;
 }
 
+version (unittest)
+private string[] tokenTexts(string source)
+{
+	import std.array : appender;
+
+	auto words = appender!(string[]);
+
+	foreach (token; tokensFrom(source, 0))
+	{
+		words.put(source[token.start .. token.end]);
+	}
+
+	return words.data;
+}
+
 unittest
 {
-	import std.algorithm : map;
-	import std.array : array;
-
 	enum source = "int[] a = [1, (2 + 3)];\nfoo(a);";
-	assert(tokensFrom(source, 0).map!(t => source[t.start .. t.end]).array
-		== ["int", "[", "]", "a", "=", "[", "1", ",", "(", "2", "+", "3", ")", "]", ";",
+	assert(tokenTexts(source) == ["int", "[", "]", "a", "=", "[", "1", ",", "(", "2", "+", "3", ")", "]", ";",
 			"foo", "(", "a", ")", ";"]);
 	assert(tokenAt(source, 6) == SourceToken(TOK.identifier, 6, 7));
 	assert(tokenAfter(source, 6) == SourceToken(TOK.assign, 8, 9));
@@ -510,37 +740,63 @@ unittest
 	assert(positionsOf(source, [10, 27]) == SourcePositions([1, 2], [11, 4]));
 }
 
+version (unittest)
+private bool tokenEndsInBounds(string source, size_t repetitions)
+{
+	foreach (offset; 0 .. repetitions)
+	{
+		if (tokenAt(source, offset % source.length).end > source.length)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
 unittest
 {
 	import dmd.errorsink : ErrorSinkNull;
 	import dmd.lexer : Lexer;
-	import std.algorithm : all, map;
-	import std.range : iota;
+	import std.algorithm : all;
 
 	static size_t nextLocationIndex()
 	{
-		return new Lexer(null, "".ptr, 0, 0, false, false, new ErrorSinkNull, null).baseLoc.startIndex;
+		return new Lexer(null, "".ptr, 0, 0, doDocComment: false, commentToken: false,
+			new ErrorSinkNull, null).baseLoc.startIndex;
 	}
 
 	enum source = "void f(bool a) { if (a) {} if (a) {} }";
 	const before = nextLocationIndex();
 
-	auto tokens = iota(50).map!(offset => tokenAt(source, offset % source.length));
-	assert(tokens.all!(token => token.end <= source.length));
+	assert(tokenEndsInBounds(source, 50));
 
 	assert(nextLocationIndex() - before <= 2 * (source.length + 1) + 1);
 }
 
+version (unittest)
+private bool repeatedNextToken(string source, size_t repetitions, TOK expected)
+{
+	foreach (iteration; 0 .. repetitions)
+	{
+		if (tokenAfter(source, 0).value != expected)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
 unittest
 {
-	import std.algorithm : all;
-	import std.range : iota;
 
 	enum source = "int\nvalue;";
 
-	assert(iota(1000).all!(i => tokenAfter(source, 0).value == TOK.identifier));
+	assert(repeatedNextToken(source, 1000, TOK.identifier));
 
-	assert(lexerFor(source, false).baseLoc.lines.length <= 2);
+	auto location = TokenCursor.lexerFor(source, Comments.omit).baseLoc;
+	assert(location.lines.length <= 2);
 }
 
 unittest
@@ -577,11 +833,24 @@ unittest
 	assert(unittestExtents(source) == []);
 }
 
+version (unittest)
+private size_t[2][] tokenSpansWithComments(string source)
+{
+	import std.array : appender;
+
+	auto spans = appender!(size_t[2][]);
+
+	foreach (token; tokensFrom(source, 0, Comments.include))
+	{
+		size_t[2] span = [token.start, token.end];
+		spans.put(span);
+	}
+
+	return spans.data;
+}
+
 unittest
 {
-	import std.algorithm : map;
-	import std.array : array;
-
 	enum source = "} // end\xE2\x80\xA8int n;";
-	assert(tokensFrom(source, 0, true).map!(t => [t.start, t.end]).array == [[0, 1], [2, 8], [11, 14], [15, 16], [16, 17]]);
+	assert(tokenSpansWithComments(source) == [[0, 1], [2, 8], [11, 14], [15, 16], [16, 17]]);
 }

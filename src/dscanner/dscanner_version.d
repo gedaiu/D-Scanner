@@ -7,9 +7,7 @@ module dscanner.dscanner_version;
 
 import std.string : strip;
 
-/**
- * Human-readable version number
- */
+/// Human-readable D-Scanner version.
 
 version (built_with_dub)
 {
@@ -17,8 +15,6 @@ version (built_with_dub)
 }
 else
 {
-	/**
-	 * Current build's Git commit hash
-	 */
+	/// Git commit identifier for this build.
 	enum DSCANNER_VERSION = import("githash.txt").strip;
 }

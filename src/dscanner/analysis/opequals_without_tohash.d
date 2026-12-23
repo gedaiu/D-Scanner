@@ -8,18 +8,15 @@ module dscanner.analysis.opequals_without_tohash;
 import dscanner.analysis.base;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for when a class/struct has the method opEquals without toHash, or
- * toHash without opEquals.
- */
-extern(C++) class OpEqualsWithoutToHashCheck(AST) : BaseAnalyzerDmd
+/// Checks that classes and structs define `opEquals` and `toHash` together.
+extern(C++) final class OpEqualsWithoutToHashCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"opequals_tohash_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	extern(D) this(string fileName, bool skipTests = false)
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.ClassDeclaration cd)
@@ -33,61 +30,74 @@ extern(C++) class OpEqualsWithoutToHashCheck(AST) : BaseAnalyzerDmd
 		visitAggregate(sd);
 	}
 
-	private void isInteresting(AST.FuncDeclaration fd, ref bool hasOpEquals, ref bool hasToHash)
+	private struct EqualityMethods
 	{
-		import dmd.astenums : STC;
+		bool hasOpEquals;
+		bool hasToHash;
 
-		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "opEquals")
+		void recordMethod(AST.FuncDeclaration fd)
 		{
-			hasOpEquals = true;
-		}
+			import dmd.astenums : STC;
 
-		if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "toHash")
-		{
-			hasToHash = true;
+			if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "opEquals")
+			{
+				hasOpEquals = true;
+			}
+
+			if (!(fd.storage_class & STC.disable) && fd.ident.toString() == "toHash")
+			{
+				hasToHash = true;
+			}
 		}
 	}
 
 	private void visitAggregate(AST.AggregateDeclaration ad)
 	{
-		bool hasOpEquals, hasToHash;
 
 		if (!ad.members)
 		{
 			return;
 		}
 	
-		foreach(member; *ad.members)
+		EqualityMethods methods;
+		void visitMember(AST.Dsymbol member)
 		{
-			if (auto fd = member.isFuncDeclaration())
+			if (auto function_ = member.isFuncDeclaration())
 			{
-				isInteresting(fd, hasOpEquals, hasToHash);
-				member.accept(this);
+				methods.recordMethod(function_);
 			}
-			else if (auto scd = member.isStorageClassDeclaration())
-			{
-				foreach (smember; *scd.decl)
-				{
-					if (auto fd2 = smember.isFuncDeclaration())
-					{
-						isInteresting(fd2, hasOpEquals, hasToHash);
-						smember.accept(this);
-					}
-					else
-						smember.accept(this);
-				}
-			}
-			else
-				member.accept(this);
+
+			member.accept(this);
 		}
 
-		if (hasOpEquals && !hasToHash)
+		void visitStorage(AST.StorageClassDeclaration storage)
+		{
+			foreach (symbol; *storage.decl)
+			{
+				visitMember(symbol);
+			}
+		}
+
+		foreach (member; *ad.members)
+		{
+			auto storage = member.isStorageClassDeclaration();
+
+			if (storage is null)
+			{
+				visitMember(member);
+				continue;
+			}
+
+			visitStorage(storage);
+		}
+
+		if (methods.hasOpEquals && !methods.hasToHash)
 		{
 			string message = ad.ident.toString().dup;
 			message = "'" ~ message ~ "' has method 'opEquals', but not 'toHash'.";
 			addErrorMessage(nameRange(ad), KEY, message);
 		}
-		else if (!hasOpEquals && hasToHash)
+		else if (!methods.hasOpEquals && methods.hasToHash)
 		{
 			string message = ad.ident.toString().dup;
 			message = "'" ~ message ~ "' has method 'toHash', but not 'opEquals'.";

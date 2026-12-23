@@ -3,12 +3,8 @@ module dscanner.analysis.missing_nogc;
 import dscanner.analysis.base;
 import dmd.astenums : STC;
 
-/**
- * Checks for functions that are not marked `@nogc`. Templates, nested functions, lambdas and
- * functions with an inferred return type are skipped, because the compiler infers their attributes.
- * Functions inside `version (unittest)` are test helpers and are skipped too.
- */
-extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
+/// Flags missing `@nogc` outside test helpers and functions with inferred attributes.
+extern (C++) final class MissingNogcCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"missing_nogc_check";
@@ -16,12 +12,12 @@ extern (C++) class MissingNogcCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.performance.missing_nogc";
 	enum string MESSAGE = "Function `%s` is not `@nogc`; mark it so the compiler rejects hidden allocations.";
 
-	private int nogcDepth;
-	private int inferredDepth;
+	int nogcDepth;
+	int inferredDepth;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.StorageClassDeclaration section)
@@ -88,6 +84,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.missing_nogc_check = Check.enabled;
@@ -132,7 +130,7 @@ unittest
 		else
 		{
 			int releaseOnly() { return 1; } /+
-			    ^^^^^^^^^^^ [warn]: Function `releaseOnly` is not `@nogc`; mark it so the compiler rejects hidden allocations. +/
+			    ^^^^^^^^^^^ [warn]: %s +/
 		}
 
 		version (unittest) int inlineTestHelper() { return 1; }
@@ -140,7 +138,10 @@ unittest
 		version (Posix)
 		{
 			int platform() { return 1; } /+
-			    ^^^^^^^^ [warn]: Function `platform` is not `@nogc`; mark it so the compiler rejects hidden allocations. +/
+			    ^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		MissingNogcCheck!ASTCodegen.MESSAGE.format("releaseOnly"),
+		MissingNogcCheck!ASTCodegen.MESSAGE.format("platform"),
+	), sac);
 }

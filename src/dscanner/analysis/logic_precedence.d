@@ -9,35 +9,32 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : extentOf;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for code with confusing && and || operator precedence
- * ---
- * if (a && b || c) // bad
- * if (a && (b || c)) // good
- * ---
- */
-extern (C++) class LogicPrecedenceCheck(AST) : BaseAnalyzerDmd
+/// Flags mixed `&&` and `||` expressions without explicit grouping.
+extern (C++) final class LogicPrecedenceCheck(AST) : BaseAnalyzerDmd
 {
 	enum string KEY = "dscanner.confusing.logical_precedence";
 	mixin AnalyzerInfo!"logical_precedence_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.LogicalExp le)
 	{
 		import dmd.tokens : EXP;
 
+		scope (success) super.visit(le);
+
 		auto left = le.e1.isLogicalExp();
-		auto right = le.e2.isLogicalExp();
 
 		if (left)
 		{
 			left = left.op == EXP.andAnd ? left : null;
 		}
+
+		auto right = le.e2.isLogicalExp();
 
 		if (right)
 		{
@@ -46,29 +43,30 @@ extern (C++) class LogicPrecedenceCheck(AST) : BaseAnalyzerDmd
 
 		if (le.op != EXP.orOr)
 		{
-			goto END;
+			return;
 		}
 
 		if (!left && !right)
 		{
-			goto END;
+			return;
 		}
 
-		if ((left && left.parens) || (right && right.parens))
+		const leftHasParens = left && left.parens;
+
+		if (leftHasParens || (right && right.parens))
 		{
-			goto END;
+			return;
 		}
 
-		if ((left !is null && left.e2 is null) && (right !is null && right.e2 is null))
+		const leftHasNoOperand = left !is null && left.e2 is null;
+
+		if (leftHasNoOperand && (right !is null && right.e2 is null))
 		{
-			goto END;
+			return;
 		}
 
 		addErrorMessage(extentOf(source, le),
 				KEY, "Use parenthesis to clarify this expression.");
-
-	END:
-		super.visit(le);
 	}
 }
 

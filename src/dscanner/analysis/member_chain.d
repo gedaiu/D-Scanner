@@ -9,7 +9,7 @@ import std.algorithm.comparison : max;
 import std.format : format;
 
 /// Checks for member access chains with more than a configurable number of dots
-extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class MemberChainCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"member_chain_check";
@@ -18,56 +18,32 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Member chain has %s links; the maximum is %s.";
 	enum string ARGUMENT_MESSAGE = "Member chain broken across lines inside call arguments; extract a named local.";
 
-	immutable int maxLinks;
-	private string[] valueSteps;
-	private string[][] importedModules;
-	private int argumentDepth;
-
-	extern (D) this(string fileName, bool skipTests = false, int maxLinks = 2, string valueSteps = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxLinks = 2, string valueSteps = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
 
-		super(fileName, skipTests);
-		this.maxLinks = maxLinks;
-		this.valueSteps = valueSteps.splitter(',').map!strip.filter!"a.length".array;
+		super(fileName, testCode);
+		policy = ChainPolicy(configuredNames(valueSteps), maxLinks);
 	}
 
 	override void visit(AST.Module mod)
 	{
 		auto collector = new ScopeImportCollector!AST;
 		mod.accept(collector);
-		importedModules = collector.modules;
+		scopeImports.importedModules = collector.modules;
 		super.visit(mod);
 	}
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		const outerArgumentDepth = argumentDepth;
-		argumentDepth = 0;
-		withScopeImports(func.fbody, () => super.visitFuncBody(func));
-		argumentDepth = outerArgumentDepth;
+		const outerArgumentDepth = argumentsScope.argumentDepth;
+		argumentsScope.argumentDepth = 0;
+		scopeImports.withScopeImports(func.fbody, () => super.visitFuncBody(func));
+		argumentsScope.argumentDepth = outerArgumentDepth;
 	}
 
 	override void visit(AST.ScopeStatement block)
 	{
-		withScopeImports(block.statement, () => super.visit(block));
-	}
-
-	extern (D) private void withScopeImports(AST.Statement scopeBody, scope void delegate() visitScope)
-	{
-		auto collector = new ScopeImportCollector!AST;
-
-		if (scopeBody !is null)
-		{
-			scopeBody.accept(collector);
-		}
-
-		auto enclosingImports = importedModules;
-		importedModules = enclosingImports ~ collector.modules;
-		visitScope();
-		importedModules = enclosingImports;
+		scopeImports.withScopeImports(block.statement, () => super.visit(block));
 	}
 
 	override void visit(AST.DotIdExp chain)
@@ -82,23 +58,11 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		if (callee is null)
 		{
 			call.e1.accept(this);
-			return visitArguments(call);
+			return argumentsScope.visitArguments(call, this);
 		}
 
 		checkChain(callee, 1);
-		visitArguments(call);
-	}
-
-	extern (D) private void visitArguments(AST.CallExp call)
-	{
-		argumentDepth++;
-
-		foreach (argument; call.arguments ? (*call.arguments)[] : null)
-		{
-			argument.accept(this);
-		}
-
-		argumentDepth--;
+		argumentsScope.visitArguments(call, this);
 	}
 
 	/// A chain broken one step per line reads as a pipeline, so each line is measured on its own
@@ -106,9 +70,12 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.algorithm.searching : any, canFind, maxElement;
 
-		const startsLine = linksStartingLine(chain);
-		const names = linkNames(chain);
+		const names = ChainExpression(source).linkNames(chain);
 		int[] lineLinks = [0];
+
+		lineLinks.reserve(names.length + 1);
+
+		const startsLine = ChainExpression(source).linksStartingLine(chain);
 
 		foreach (index, name; names)
 		{
@@ -117,15 +84,10 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 				lineLinks ~= 0;
 			}
 
-			if (!valueSteps.canFind(name))
+			if (!policy.valueSteps.canFind(name))
 			{
 				lineLinks[$ - 1]++;
 			}
-		}
-
-		if (valueSteps.canFind(names[$ - 1]))
-		{
-			calledLinks = 0;
 		}
 
 		string[] identifiers;
@@ -146,6 +108,8 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		{
 			string[] typeIdentifiers = [rootType.ident.toString().idup];
 
+			typeIdentifiers.reserve(rootType.idents.length + 1);
+
 			foreach (member; rootType.idents[])
 			{
 				typeIdentifiers ~= member.toString().idup;
@@ -156,136 +120,174 @@ extern (C++) class MemberChainCheck(AST) : BaseAnalyzerDmd
 		}
 
 		const startsWithReceiver = root.isThisExp() !is null || root.isSuperExp() !is null;
-		lineLinks[0] -= (startsWithReceiver ? 1 : 0) + cast(int) importedPrefixLength(importedModules, identifiers);
-		lineLinks[$ - 1] -= calledLinks;
+		lineLinks[0] -= (startsWithReceiver ? 1 : 0) + cast(int) importedPrefixLength(scopeImports.importedModules,
+			identifiers);
+		const terminalCalls = policy.valueSteps.canFind(names[$ - 1]) ? 0 : calledLinks;
+		lineLinks[$ - 1] -= terminalCalls;
 		const links = max(0, lineLinks.maxElement);
 
-		if (links > maxLinks)
+		if (links > policy.maxLinks)
 		{
-			addErrorMessage(chainExtent(chain), KEY, format!MESSAGE(links, maxLinks));
+			addErrorMessage(ChainExpression(source).chainExtent(chain), KEY, format!MESSAGE(links, policy.maxLinks));
 		}
 
-		if (argumentDepth > 0 && names.length > 1 && startsLine.any)
+		if (argumentsScope.argumentDepth > 0 && names.length > 1 && startsLine.any)
 		{
-			addErrorMessage(receiverExtent(root), KEY, ARGUMENT_MESSAGE);
+			addErrorMessage(ChainExpression(source).receiverExtent(root), KEY, ARGUMENT_MESSAGE);
 		}
 
 		root.accept(this);
 	}
 
-	/// Names of the links of `chain`, from the root outwards
-	extern (D) private static string[] linkNames(AST.DotIdExp chain)
+	private static struct ChainPolicy
 	{
-		string[] names;
-
-		for (AST.Expression link = chain; link.isDotIdExp() !is null; link = link.isDotIdExp().e1)
-		{
-			names = link.isDotIdExp().ident.toString().idup ~ names;
-		}
-
-		return names;
+		string[] valueSteps;
+		int maxLinks;
 	}
 
-	/// Whether the dot of each link, from the root outwards, is the first token on its line
-	extern (D) private bool[] linksStartingLine(AST.DotIdExp chain)
+	ChainPolicy policy;
+
+	private extern (D) static struct ChainExpression
 	{
-		AST.Expression[] links;
-		AST.Expression root = chain;
+		const(char)[] source;
 
-		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+		/// Names of the links of `chain`, from the root outwards
+		static string[] linkNames(AST.DotIdExp chain)
 		{
-			links ~= root;
+			string[] names;
+
+			for (AST.Expression link = chain; link.isDotIdExp() !is null; link = link.isDotIdExp().e1)
+			{
+				names = link.isDotIdExp().ident.toString().idup ~ names;
+			}
+
+			return names;
 		}
 
-		bool[] startsLine;
-		size_t end = receiverExtent(root)[1];
-
-		foreach_reverse (link; links)
+		static AST.Expression chainRoot(AST.Expression chain, out size_t linkCount)
 		{
-			const dot = findToken(source, end, TOK.dot).start;
-			startsLine ~= isFirstOnLine(source, dot);
-			end = tokenAfter(source, dot).end;
+			auto root = chain;
+
+			for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+			{
+				linkCount++;
+			}
+
+			return root;
 		}
 
-		return startsLine;
+		/// Whether the dot of each link, from the root outwards, is the first token on its line
+		bool[] linksStartingLine(AST.DotIdExp chain)
+		{
+			size_t linkCount;
+			auto root = chainRoot(chain, linkCount);
+
+			bool[] startsLine;
+			startsLine.reserve(linkCount);
+			size_t end = receiverExtent(root)[1];
+
+			foreach (_; 0 .. linkCount)
+			{
+				const dot = findToken(source, end, TOK.dot).start;
+				startsLine ~= ChainExpression.isFirstOnLine(source, dot);
+				end = tokenAfter(source, dot).end;
+			}
+
+			return startsLine;
+		}
+
+		/// Extent of `chain`, found by one walk from its root instead of a recursive walk per link
+		size_t[2] chainExtent(AST.DotIdExp chain)
+		{
+			size_t linkCount;
+			auto root = chainRoot(chain, linkCount);
+
+			const rootExtent = receiverExtent(root);
+			size_t end = rootExtent[1];
+
+			foreach (_; 0 .. linkCount)
+			{
+				end = tokenAfter(source, findToken(source, end, TOK.dot).start).end;
+			}
+
+			return [rootExtent[0], end];
+		}
+
+		/// A call receiver is measured through its callee chain, as `extentOf` would walk that chain once per link
+		size_t[2] receiverExtent(AST.Expression receiver)
+		{
+			auto call = receiver.isCallExp();
+			auto callee = call is null ? null : call.e1.isDotIdExp();
+
+			if (callee is null)
+			{
+				return extentOf(source, receiver);
+			}
+
+			const calleeExtent = chainExtent(callee);
+			const opening = findToken(source, calleeExtent[1], TOK.leftParenthesis).start;
+			return [calleeExtent[0], balancedEnd(source, calleeExtent[0], opening)];
+		}
+
+		/// Whether only spaces and tabs come between the start of the line and `offset`
+		static bool isFirstOnLine(const(char)[] source, size_t offset)
+		{
+			import std.string : lastIndexOf;
+
+			const lineStart = source[0 .. offset].lastIndexOf('\n') + 1;
+
+			foreach (character; source[lineStart .. offset])
+			{
+				if (character != ' ' && character != '\t' && character != '\r')
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
 	}
 
-	/// Extent of `chain`, found by one walk from its root instead of a recursive walk per link
-	extern (D) private size_t[2] chainExtent(AST.DotIdExp chain)
+	private extern (D) static struct ScopeImports
 	{
-		AST.Expression[] links;
-		AST.Expression root = chain;
+		string[][] importedModules;
 
-		for (; root.isDotIdExp() !is null; root = root.isDotIdExp().e1)
+		void withScopeImports(AST.Statement scopeBody, scope void delegate() visitScope)
 		{
-			links ~= root;
-		}
+			auto collector = new ScopeImportCollector!AST;
 
-		const rootExtent = receiverExtent(root);
-		size_t end = rootExtent[1];
+			if (scopeBody !is null)
+			{
+				scopeBody.accept(collector);
+			}
 
-		foreach_reverse (link; links)
-		{
-			end = tokenAfter(source, findToken(source, end, TOK.dot).start).end;
-		}
-
-		return [rootExtent[0], end];
-	}
-
-	/// A call receiver is measured through its callee chain, as `extentOf` would walk that chain once per link
-	extern (D) private size_t[2] receiverExtent(AST.Expression receiver)
-	{
-		auto call = receiver.isCallExp();
-		auto callee = call is null ? null : call.e1.isDotIdExp();
-
-		if (callee is null)
-		{
-			return extentOf(source, receiver);
-		}
-
-		const calleeExtent = chainExtent(callee);
-		const opening = findToken(source, calleeExtent[1], TOK.leftParenthesis).start;
-		return [calleeExtent[0], balancedEnd(source, calleeExtent[0], opening)];
-	}
-}
-
-/// Imports of one scope, leaving out those local to the functions and blocks nested in it
-extern (C++) private class ScopeImportCollector(AST) : ImportedModuleCollector!AST
-{
-	alias visit = ImportedModuleCollector!AST.visit;
-
-	override void visit(AST.FuncDeclaration) {}
-
-	override void visit(AST.ScopeStatement) {}
-
-	override void visit(AST.TemplateDeclaration declaration)
-	{
-		if (!isEponymousFunction(declaration))
-		{
-			super.visit(declaration);
+			auto enclosingImports = importedModules;
+			importedModules = enclosingImports ~ collector.modules;
+			visitScope();
+			importedModules = enclosingImports;
 		}
 	}
 
-	private static bool isEponymousFunction(AST.TemplateDeclaration declaration)
+	ScopeImports scopeImports;
+
+	private extern (D) static struct ScopedArguments
 	{
-		if (declaration.members is null || declaration.members.length != 1)
+		int argumentDepth;
+
+		void visitArguments(AST.CallExp call, MemberChainCheck visitor)
 		{
-			return false;
+			argumentDepth++;
+
+			foreach (argument; call.arguments ? (*call.arguments)[] : null)
+			{
+				argument.accept(visitor);
+			}
+
+			argumentDepth--;
 		}
-
-		auto member = (*declaration.members)[0];
-		return member.ident == declaration.ident && member.isFuncDeclaration() !is null;
 	}
-}
 
-/// Whether only spaces and tabs come between the start of the line and `offset`
-private bool isFirstOnLine(const(char)[] source, size_t offset)
-{
-	import std.algorithm.searching : all;
-	import std.string : lastIndexOf;
-
-	const lineStart = source[0 .. offset].lastIndexOf('\n') + 1;
-	return source[lineStart .. offset].all!(character => character == ' ' || character == '\t' || character == '\r');
+	ScopedArguments argumentsScope;
 }
 
 /// Number of leading identifiers of the longest imported module path that starts `identifiers`
@@ -310,6 +312,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.array : replicate;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.member_chain_check = Check.enabled;
@@ -360,13 +364,15 @@ unittest
 		void test()
 		{
 			auto value = Lazy!Type(operationContext /+
-			                       ^^^^^^^^^^^^^^^^ [warn]: Member chain broken across lines inside call arguments; extract a named local. +/
+			                       ^^^^^^^^^^^^^^^^ [warn]: %s +/
 				.query
 				.items, resolver);
 			expect(response.should.equal(`{"a": 1}`
 				.parseJsonString));
 		}
-	}c, sac);
+	}c.format(
+		MemberChainCheck!ASTCodegen.ARGUMENT_MESSAGE,
+	), sac);
 
 	sac.member_chain_value_steps = "";
 
@@ -564,9 +570,12 @@ unittest
 		void f(S x)
 		{
 			auto p = x.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b; /+
-			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 44 links; the maximum is 2. +/
+			         %s [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		"^".replicate(89),
+		MemberChainCheck!ASTCodegen.MESSAGE.format("44", "2"),
+	), sac);
 
 	StaticAnalysisConfig lenient = disabledConfig();
 	lenient.member_chain_check = Check.enabled;
@@ -736,9 +745,15 @@ unittest
 		struct S { S* next; S* get() { return next; } }
 		void f(S* x)
 		{
-			auto p = x.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.next.get().next.next.next; /+
-			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 27 links; the maximum is 2.
-			         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Member chain has 3 links; the maximum is 2. +/
+			auto p = x%s.get().next.next.next; /+
+			         %s [warn]: %s
+			         %s [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		".next".replicate(27),
+		"^".replicate(140),
+		MemberChainCheck!ASTCodegen.MESSAGE.format("27", "2"),
+		"^".replicate(157),
+		MemberChainCheck!ASTCodegen.MESSAGE.format("3", "2"),
+	), sac);
 }

@@ -4,13 +4,11 @@
 
 module dscanner.analysis.has_public_example;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 
-/**
- * Checks for public declarations without a documented unittests.
- * For now, variable and enum declarations aren't checked.
- */
-extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
+/// Checks public declarations for documented unittests, excluding variables and enums.
+extern (C++) final class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"has_public_example";
@@ -26,18 +24,15 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 		size_t[2] nameRange;
 	}
 
-	private DeclarationInfo lastDecl = DeclarationInfo(true);
-	private bool isDocumented;
-
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module mod)
 	{
 		super.visit(mod);
-		checkLastDecl();
+		coverage.checkLastDecl(this);
 	}
 
 	override void visit(AST.ConditionalStatement _) {}
@@ -46,37 +41,30 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (testCode == TestCode.skip)
 		{
 			return;
 		}
 
 		if (unitTestDecl.comment() !is null)
 		{
-			isDocumented = true;
+			coverage.isDocumented = true;
 		}
 	}
 
 	override void visit(AST.DeprecatedDeclaration _)
 	{
-		lastDecl = DeclarationInfo(true);
+		coverage.lastDecl = DeclarationInfo(ignore: true);
 	}
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
 	{
-		if (!hasIgnorableStorageClass(storageClassDecl.stc))
+		if (!ExampleEligibility.hasIgnorableStorageClass(storageClassDecl.stc))
 		{
 			super.visit(storageClassDecl);
 		}
 		else
-			lastDecl = DeclarationInfo(true);
-	}
-
-	private bool hasIgnorableStorageClass(ulong storageClass)
-	{
-		import dmd.astenums : STC;
-
-		return (storageClass & STC.deprecated_) || (storageClass & STC.manifest);
+			coverage.lastDecl = DeclarationInfo(ignore: true);
 	}
 
 	override void visit(AST.VisibilityDeclaration visibilityDecl)
@@ -90,20 +78,15 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 		if (isPrivate)
 		{
-			checkLastDecl();
+			coverage.checkLastDecl(this);
 		}
 		else
 			super.visit(visibilityDecl);
 	}
 
-	mixin VisitDeclaration!(AST.ClassDeclaration);
-	mixin VisitDeclaration!(AST.InterfaceDeclaration);
-	mixin VisitDeclaration!(AST.StructDeclaration);
-	mixin VisitDeclaration!(AST.UnionDeclaration);
-	mixin VisitDeclaration!(AST.FuncDeclaration);
-	mixin VisitDeclaration!(AST.TemplateDeclaration);
-
-	private template VisitDeclaration(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.ClassDeclaration, AST.InterfaceDeclaration, AST.StructDeclaration, AST.UnionDeclaration,
+		AST.FuncDeclaration, AST.TemplateDeclaration))
 	{
 		override void visit(NodeType node)
 		{
@@ -112,7 +95,7 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 			static if (is(NodeType == AST.TemplateDeclaration))
 			{
-				if (shouldTemplateBeSkipped(node))
+				if (ExampleEligibility.shouldTemplateBeSkipped(node))
 				{
 					return;
 				}
@@ -120,17 +103,12 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 
 			bool isCommented = node.comment() !is null;
 
-			if (isCommented)
+			if (isCommented && to!string(node.comment()).strip.toLower == "ditto")
 			{
-				string comment = to!string(node.comment());
-
-				if (comment.strip().toLower() == "ditto")
-				{
-					return;
-				}
+				return;
 			}
 
-			checkLastDecl();
+			coverage.checkLastDecl(this);
 
 			if (isCommented)
 			{
@@ -139,46 +117,63 @@ extern (C++) class HasPublicExampleCheck(AST) : BaseAnalyzerDmd
 				string name = node.ident ? cast(string) node.ident.toString() : null;
 				const nameToken = name ? findIdentifier(source, node.loc.fileOffset, name)
 					: tokenAt(source, node.loc.fileOffset);
-				lastDecl = DeclarationInfo(false, name, [nameToken.start, nameToken.end]);
+				coverage.lastDecl = DeclarationInfo(name: name, nameRange: [nameToken.start, nameToken.end]);
 			}
 
-			isDocumented = false;
+			coverage.isDocumented = false;
 		}
 	}
 
-	private bool shouldTemplateBeSkipped(AST.TemplateDeclaration templateDecl)
+	private extern (D) static struct ExampleEligibility
 	{
-		if (templateDecl.members is null)
+		static bool hasIgnorableStorageClass(ulong storageClass)
 		{
-			return false;
+			import dmd.astenums : STC;
+
+			return (storageClass & STC.deprecated_) || (storageClass & STC.manifest);
 		}
 
-		foreach (member; *(templateDecl.members))
+		static bool shouldTemplateBeSkipped(AST.TemplateDeclaration templateDecl)
 		{
-			if (auto var = member.isVarDeclaration())
+			if (templateDecl.members is null)
 			{
-				if (hasIgnorableStorageClass(var.storage_class))
+				return false;
+			}
+
+			foreach (member; *(templateDecl.members))
+			{
+				auto var = member.isVarDeclaration();
+
+				if (var && hasIgnorableStorageClass(var.storage_class))
 				{
 					return true;
-		}
-			}
 				}
+			}
 
-		return false;
-	}
-
-	private void checkLastDecl()
-	{
-		import std.format : format;
-
-		if (!lastDecl.ignore && !isDocumented)
-		{
-			string msg = lastDecl.name ? MSG.format(lastDecl.name) : DEFAULT_MSG;
-			addErrorMessage(lastDecl.nameRange, KEY, msg);
+			return false;
 		}
-
-		lastDecl = DeclarationInfo(true);
 	}
+
+	private extern (D) static struct ExampleCoverage
+	{
+		DeclarationInfo lastDecl = DeclarationInfo(ignore: true);
+		bool isDocumented;
+
+		void checkLastDecl(HasPublicExampleCheck analyzer)
+		{
+			import std.format : format;
+
+			if (!lastDecl.ignore && !isDocumented)
+			{
+				string msg = lastDecl.name ? MSG.format(lastDecl.name) : DEFAULT_MSG;
+				analyzer.addErrorMessage(lastDecl.nameRange, KEY, msg);
+			}
+
+			lastDecl = DeclarationInfo(ignore: true);
+		}
+	}
+
+	ExampleCoverage coverage;
 }
 
 unittest

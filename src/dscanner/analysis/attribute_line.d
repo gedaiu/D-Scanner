@@ -2,12 +2,8 @@ module dscanner.analysis.attribute_line;
 
 import dscanner.analysis.base;
 
-/**
- * Checks for function attributes (`pure @safe nothrow` ...) written on their own line after the
- * parameter list. They belong on the line of the parameter list, unless joining would make the
- * line longer than `max_line_length`.
- */
-extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
+/// Checks that trailing attributes share the parameter list's line when they fit.
+extern (C++) final class AttributeLineCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"attribute_line_check";
@@ -18,9 +14,9 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 
 	immutable int maxLineLength;
 
-	extern (D) this(string fileName, bool skipTests = false, int maxLineLength = 120)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxLineLength = 120)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.maxLineLength = maxLineLength;
 	}
 
@@ -51,17 +47,18 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 	{
 		import dscanner.analysis.source_range : tokenAt;
 		import dmd.tokens : TOK;
-		import std.algorithm.searching : all;
-		import std.ascii : isWhite;
+		import dscanner.analysis.source_range : isWhitespace;
 
 		const nameEnd = tokenAt(source, nameStart).end;
-		const parametersEnd = parameterListEnd(nameEnd);
+		const parametersEnd = SignatureLayout(source).parameterListEnd(nameEnd);
 		const first = tokenAt(source, parametersEnd);
 		const gap = source[parametersEnd .. first.start];
 		const hasAttributes = first.value != TOK.leftCurly;
-		const isOnOwnLine = parametersEnd != nameEnd && hasAttributes && gap.all!isWhite && hasLineBreak(gap);
+		const isOnOwnLine = parametersEnd != nameEnd && hasAttributes && isWhitespace(gap)
+			&& SignatureLayout(source).hasLineBreak(gap);
 
-		if (!isOnOwnLine || !onlyAttributesBeforeBody(first.start) || joinedLength(parametersEnd, first.start) > maxLineLength)
+		if (!isOnOwnLine || !SignatureLayout(source).onlyAttributesBeforeBody(first.start)
+			|| SignatureLayout(source).joinedLength(parametersEnd, first.start) > maxLineLength)
 		{
 			return;
 		}
@@ -71,84 +68,90 @@ extern (C++) class AttributeLineCheck(AST) : BaseAnalyzerDmd
 			[AutoFix.replacement(parametersEnd, first.start, " ", FIX_NAME)]);
 	}
 
-	/// End of the parameter list after the name, skipping the template parameter list before it
-	extern (D) private size_t parameterListEnd(size_t nameEnd)
+	private extern (D) static struct SignatureLayout
 	{
-		import dscanner.analysis.source_range : balancedEnd, tokenAt;
-		import dmd.tokens : TOK;
+		const(char)[] source;
 
-		size_t end = nameEnd;
-
-		foreach (_; 0 .. 2)
+		/// End of the parameter list after the name, skipping the template parameter list before it
+		size_t parameterListEnd(size_t nameEnd)
 		{
-			const next = tokenAt(source, end);
+			import dscanner.analysis.source_range : balancedEnd, tokenAt;
+			import dmd.tokens : TOK;
 
-			if (next.value != TOK.leftParenthesis)
+			size_t end = nameEnd;
+
+			foreach (_; 0 .. 2)
 			{
-				break;
+				const next = tokenAt(source, end);
+
+				if (next.value != TOK.leftParenthesis)
+				{
+					break;
+				}
+
+				end = balancedEnd(source, next.start, next.start);
 			}
 
-			end = balancedEnd(source, next.start, next.start);
+			return end;
 		}
 
-		return end;
-	}
-
-	/// True when the tokens from `start` up to the body's `{` are attributes, not a constraint or contract
-	extern (D) private bool onlyAttributesBeforeBody(size_t start)
-	{
-		import dscanner.analysis.source_range : tokensFrom;
-		import dmd.tokens : TOK;
-
-		size_t depth;
-
-		foreach (token; tokensFrom(source, start))
+		/// True when the tokens from `start` up to the body's `{` are attributes, not a constraint or contract
+		bool onlyAttributesBeforeBody(size_t start)
 		{
-			if (depth == 0 && token.value == TOK.leftCurly)
+			import dscanner.analysis.source_range : tokensFrom;
+			import dmd.tokens : TOK;
+
+			size_t depth;
+
+			foreach (token; tokensFrom(source, start))
 			{
-				return true;
+				if (depth == 0 && token.value == TOK.leftCurly)
+				{
+					return true;
+				}
+
+				switch (token.value)
+				{
+				case TOK.if_, TOK.in_, TOK.out_, TOK.do_, TOK.goesTo, TOK.semicolon:
+					return depth > 0;
+				case TOK.leftParenthesis:
+					depth++;
+					break;
+				case TOK.rightParenthesis:
+					depth--;
+					break;
+				default:
+					break;
+				}
 			}
 
-			switch (token.value)
-			{
-			case TOK.if_, TOK.in_, TOK.out_, TOK.do_, TOK.goesTo, TOK.semicolon:
-				return depth > 0;
-			case TOK.leftParenthesis:
-				depth++;
-				break;
-			case TOK.rightParenthesis:
-				depth--;
-				break;
-			default:
-				break;
-			}
+			return false;
 		}
 
-		return false;
-	}
-
-	/// Length of the line the parameter list ends on once the attributes line is joined to it
-	extern (D) private size_t joinedLength(size_t parametersEnd, size_t attributesStart)
-	{
-		import dscanner.analysis.source_range : lineStartOf;
-		import std.string : stripRight;
-
-		size_t attributesLineEnd = attributesStart;
-
-		while (attributesLineEnd < source.length && !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1]))
+		/// Length of the line the parameter list ends on once the attributes line is joined to it
+		size_t joinedLength(size_t parametersEnd, size_t attributesStart)
 		{
-			attributesLineEnd++;
+			import dscanner.analysis.source_range : lineStartOf;
+			import std.string : stripRight;
+
+			size_t attributesLineEnd = attributesStart;
+
+			while (attributesLineEnd < source.length
+				&& !hasLineBreak(source[attributesLineEnd .. attributesLineEnd + 1]))
+			{
+				attributesLineEnd++;
+			}
+
+			const before = source[lineStartOf(source, parametersEnd) .. parametersEnd];
+			return before.length + 1 + source[attributesStart .. attributesLineEnd].stripRight.length;
 		}
 
-		const before = source[lineStartOf(source, parametersEnd) .. parametersEnd];
-		return before.length + 1 + source[attributesStart .. attributesLineEnd].stripRight.length;
-	}
+		static bool hasLineBreak(const(char)[] text)
+		{
+			import std.algorithm.searching : canFind;
 
-	extern (D) private static bool hasLineBreak(const(char)[] text)
-	{
-		import std.algorithm.searching : canFind;
-
-		return text.canFind('\n') || text.canFind('\r');
+			return text.canFind('\n') || text.canFind('\r');
+		}
 	}
 }
 

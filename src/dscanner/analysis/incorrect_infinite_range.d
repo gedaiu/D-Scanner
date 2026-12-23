@@ -8,10 +8,8 @@ module dscanner.analysis.incorrect_infinite_range;
 import dscanner.analysis.base;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for incorrect infinite range definitions
- */
-extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
+/// Flags an infinite range whose `empty` property returns false at runtime.
+extern(C++) final class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 
@@ -57,17 +55,17 @@ extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		AST.ReturnStatement rs = fd.fbody ? fd.fbody.isReturnStatement() : null;
-
-		if (rs)
+		void checkReturn(AST.ReturnStatement statement)
 		{
-			AST.IntegerExp ie = cast(AST.IntegerExp) rs.exp;
+			auto literal = statement ? cast(AST.IntegerExp) statement.exp : null;
 
-			if (ie && ie.getInteger() == 0)
+			if (literal && literal.getInteger() == 0)
 			{
 				addErrorMessage(declarationRange(fd), KEY, MESSAGE);
 			}
 		}
+
+		checkReturn(fd.fbody ? fd.fbody.isReturnStatement() : null);
 
 		AST.CompoundStatement cs = fd.fbody ? fd.fbody.isCompoundStatement() : null;
 		
@@ -76,15 +74,7 @@ extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		if (auto rs1 = cs.statements[0].isReturnStatement())
-		{
-			AST.IntegerExp ie = cast(AST.IntegerExp) rs1.exp;
-
-			if (ie && ie.getInteger() == 0)
-			{
-				addErrorMessage(declarationRange(fd), KEY, MESSAGE);
-			}
-		}
+		checkReturn(cs.statements[0].isReturnStatement());
 
 		super.visit(fd);
 	}
@@ -102,7 +92,7 @@ extern(C++) class IncorrectInfiniteRangeCheck(AST) : BaseAnalyzerDmd
 	}
 
 private:
-	uint inAggregate;
+	public uint inAggregate;
 	enum string KEY = "dscanner.suspicious.incorrect_infinite_range";
 	enum string MESSAGE = "Use `enum bool empty = false;` to define an infinite range.";
 }
@@ -168,8 +158,7 @@ class C { bool empty() { return false; } } /+
 			.format(IncorrectInfiniteRangeCheck!ASTCodegen.MESSAGE), sac);
 }
 
-// test for https://github.com/dlang-community/D-Scanner/issues/656
-// unittests are skipped but D-Scanner sources are self checked
+// Regression for issue 656: self-lint sees this declaration even when unittests are skipped.
 version(none) struct Foo
 {
 	void empty()

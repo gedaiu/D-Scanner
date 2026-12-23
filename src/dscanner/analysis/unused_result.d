@@ -4,19 +4,11 @@
 //          http://www.boost.org/LICENSE_1_0.txt)
 module dscanner.analysis.unused_result;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 
-/**
- * Checks for function call statements which call non-void functions.
- *
- * In case the function returns a value indicating success/failure,
- * ignoring this return value and continuing execution can lead to
- * undesired results.
- *
- * When the return value is intentionally discarded, `cast(void)` can
- * be prepended to silence the check.
- */
-extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
+/// Flags discarded non-void results unless the caller explicitly uses `cast(void)`.
+extern (C++) final class UnusedResultChecker(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unused_result";
@@ -24,9 +16,7 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 	private enum KEY = "dscanner.suspicious.unused_result";
 	private enum string MSG = "Function return value is discarded";
 
-	private bool[string] nonVoidFuncs;
-	private bool[string] voidFuncs;
-	private DiscardedCall[] discardedCalls;
+	DiscardedCall[] discardedCalls;
 
 	private static struct DiscardedCall
 	{
@@ -34,14 +24,15 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		size_t[2] range;
 	}
 
-	private string[] aggregateStack;
+	string[] aggregateStack;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
-	private template VisitAggregate(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.StructDeclaration, AST.ClassDeclaration, AST.InterfaceDeclaration))
 	{
 		override void visit(NodeType aggregate)
 		{
@@ -52,17 +43,13 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	mixin VisitAggregate!(AST.StructDeclaration);
-	mixin VisitAggregate!(AST.ClassDeclaration);
-	mixin VisitAggregate!(AST.InterfaceDeclaration);
-
 	override void visit(AST.Module mod)
 	{
 		super.visit(mod);
 
 		foreach (call; discardedCalls)
 		{
-			if (call.funcName in nonVoidFuncs && call.funcName !in voidFuncs)
+			if (call.funcName in functions.nonVoidFuncs && call.funcName !in functions.voidFuncs)
 			{
 				addErrorMessage(call.range, KEY, MSG);
 			}
@@ -75,20 +62,24 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 
 		auto typeFunc = funcDeclaration.type.isTypeFunction();
 
-		if (typeFunc && typeFunc.next && typeFunc.next.ty == TY.Tvoid)
+		if (!typeFunc || !typeFunc.next)
 		{
-			voidFuncs[buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString())] = true;
+			return super.visit(funcDeclaration);
 		}
-		else if (typeFunc && typeFunc.next && typeFunc.next.ty != TY.Tnoreturn)
-		{
-			auto typeIdent = typeFunc.next.isTypeIdentifier();
-			bool canReturn = typeIdent is null || typeIdent.ident.toString() != "noreturn";
 
-			if (canReturn)
-			{
-				string funcName = buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString());
-				nonVoidFuncs[funcName] = true;
-			}
+		const name = DiscardedCalls(this).buildFullyQualifiedName(cast(string) funcDeclaration.ident.toString());
+
+		if (typeFunc.next.ty == TY.Tvoid)
+		{
+			functions.voidFuncs[name] = true;
+			return super.visit(funcDeclaration);
+		}
+
+		auto identifier = typeFunc.next.isTypeIdentifier();
+
+		if (typeFunc.next.ty != TY.Tnoreturn && (!identifier || identifier.ident.toString() != "noreturn"))
+		{
+			functions.nonVoidFuncs[name] = true;
 		}
 
 		super.visit(funcDeclaration);
@@ -110,113 +101,121 @@ extern (C++) class UnusedResultChecker(AST) : BaseAnalyzerDmd
 		string aliasName = cast(string) aliasDecl.ident.toString();
 		string targetName = cast(string) typeIdent.ident.toString();
 
-		foreach(func; nonVoidFuncs.byKey())
+		foreach(func; functions.nonVoidFuncs.byKey())
 		{
 			if (func.endsWith(targetName) || func.canFind(targetName ~ "."))
 			{
 				string newAliasName = func.replace(targetName, aliasName);
-				nonVoidFuncs[newAliasName] = true;
+				functions.nonVoidFuncs[newAliasName] = true;
 			}
 		}
 	}
 
-	private extern (D) string buildFullyQualifiedName(string funcName)
+	static foreach (NodeType; AliasSeq!(
+		AST.WhileStatement, AST.ForStatement, AST.DoStatement, AST.ForeachRangeStatement,
+		AST.ForeachStatement, AST.SwitchStatement, AST.SynchronizedStatement, AST.WithStatement,
+		AST.TryCatchStatement, AST.TryFinallyStatement))
 	{
-		import std.algorithm : fold;
-
-		if (aggregateStack.length == 0)
+		override void visit(NodeType statement)
 		{
-			return funcName;
+			DiscardedCalls(this).recordDiscardedCall(statement._body);
+			super.visit(statement);
 		}
-
-		return aggregateStack.fold!((a, b) => a ~ "." ~ b) ~ "." ~ funcName;
 	}
-
-	mixin VisitInstructionBlock!(AST.WhileStatement);
-	mixin VisitInstructionBlock!(AST.ForStatement);
-	mixin VisitInstructionBlock!(AST.DoStatement);
-	mixin VisitInstructionBlock!(AST.ForeachRangeStatement);
-	mixin VisitInstructionBlock!(AST.ForeachStatement);
-	mixin VisitInstructionBlock!(AST.SwitchStatement);
-	mixin VisitInstructionBlock!(AST.SynchronizedStatement);
-	mixin VisitInstructionBlock!(AST.WithStatement);
-	mixin VisitInstructionBlock!(AST.TryCatchStatement);
-	mixin VisitInstructionBlock!(AST.TryFinallyStatement);
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
 		foreach (statement; compoundStatement.statements)
 		{
-			recordDiscardedCall(statement);
+			DiscardedCalls(this).recordDiscardedCall(statement);
 			statement.accept(this);
 		}
 	}
 
 	override void visit(AST.IfStatement ifStatement)
 	{
-		recordDiscardedCall(ifStatement.ifbody);
-		recordDiscardedCall(ifStatement.elsebody);
+		DiscardedCalls(this).recordDiscardedCall(ifStatement.ifbody);
+		DiscardedCalls(this).recordDiscardedCall(ifStatement.elsebody);
 		super.visit(ifStatement);
 	}
 
-	private template VisitInstructionBlock(NodeType)
+	private static struct FunctionIndex
 	{
-		override void visit(NodeType statement)
-		{
-			recordDiscardedCall(statement._body);
-			super.visit(statement);
-		}
+		bool[string] nonVoidFuncs;
+		bool[string] voidFuncs;
 	}
 
-	/// Remembers a call statement; it is reported once every declaration of the module is known.
-	extern (D) private void recordDiscardedCall(AST.Statement statement)
+	FunctionIndex functions;
+
+	private extern (D) static struct DiscardedCalls
 	{
-		import dscanner.analysis.source_range : extentOf;
+		UnusedResultChecker analyzer;
 
-		auto exprStatement = statement is null ? null : statement.isExpStatement();
-		auto callExpr = exprStatement is null ? null : exprStatement.exp.isCallExp();
-
-		if (callExpr is null)
+		string buildFullyQualifiedName(string funcName)
 		{
-			return;
+			import std.array : join;
+
+			if (analyzer.aggregateStack.length == 0)
+			{
+				return funcName;
+			}
+
+			return analyzer.aggregateStack.join(".") ~ "." ~ funcName;
 		}
 
-		string funcName;
-
-		if (auto identExpr = callExpr.e1.isIdentifierExp())
+		/// Remembers a call statement; it is reported once every declaration of the module is known.
+		void recordDiscardedCall(AST.Statement statement)
 		{
-			funcName = cast(string) identExpr.ident.toString();
-		}
-		else if (auto dotIdExpr = callExpr.e1.isDotIdExp())
-		{
-			funcName = buildFullyQualifiedCallName(dotIdExpr);
-		}
+			import dscanner.analysis.source_range : extentOf;
 
-		discardedCalls ~= DiscardedCall(funcName, extentOf(source, callExpr.e1));
-	}
+			auto exprStatement = statement is null ? null : statement.isExpStatement();
+			auto callExpr = exprStatement is null ? null : exprStatement.exp.isCallExp();
 
-	private extern (D) string buildFullyQualifiedCallName(AST.DotIdExp dotIdExpr)
-	{
-		import std.algorithm : fold, reverse;
+			if (callExpr is null)
+			{
+				return;
+			}
 
-		string[] nameStack;
-		nameStack ~= cast(string) dotIdExpr.ident.toString();
+			string funcName;
 
-		auto lastExpr = dotIdExpr.e1;
+			if (auto identExpr = callExpr.e1.isIdentifierExp())
+			{
+				funcName = cast(string) identExpr.ident.toString();
+			}
+			else if (auto dotIdExpr = callExpr.e1.isDotIdExp())
+			{
+				funcName = buildFullyQualifiedCallName(dotIdExpr);
+			}
 
-		while (lastExpr.isDotIdExp())
-		{
-			auto current = lastExpr.isDotIdExp();
-			nameStack ~= cast(string) current.ident.toString();
-			lastExpr = current.e1;
+			analyzer.discardedCalls ~= DiscardedCall(funcName, extentOf(analyzer.source, callExpr.e1));
 		}
 
-		if (auto identExpr = lastExpr.isIdentifierExp())
+		string buildFullyQualifiedCallName(AST.DotIdExp dotIdExpr)
 		{
-			nameStack ~= cast(string) identExpr.ident.toString();
-		}
+			import std.algorithm : reverse;
+			import std.array : join;
 
-		return nameStack.reverse.fold!((a, b) => a ~ "." ~ b);
+			import std.array : appender;
+
+			auto nameStack = appender!(string[])();
+			nameStack.put(cast(string) dotIdExpr.ident.toString());
+
+			auto lastExpr = dotIdExpr.e1;
+
+			while (lastExpr.isDotIdExp())
+			{
+				auto current = lastExpr.isDotIdExp();
+				nameStack.put(cast(string) current.ident.toString());
+				lastExpr = current.e1;
+			}
+
+			if (auto identExpr = lastExpr.isIdentifierExp())
+			{
+				nameStack.put(cast(string) identExpr.ident.toString());
+			}
+
+			return nameStack.data.reverse.join(".");
+		}
 	}
 }
 
@@ -227,7 +226,6 @@ unittest
 	import std.stdio : stderr;
 	import std.format : format;
 
-	enum string MSG = "Function return value is discarded";
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.unused_result = Check.enabled;
 
@@ -248,6 +246,7 @@ unittest
         }
     }c, sac);
 
+	enum string MSG = "Function return value is discarded";
 	assertAnalyzerWarningsDMD(q{
         int fun() { return 1; }
         void main()

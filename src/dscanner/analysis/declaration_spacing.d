@@ -1,17 +1,13 @@
 module dscanner.analysis.declaration_spacing;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : balancedEnd, indentAt, lineEndingOf, SourceToken, tokensFrom;
+import dscanner.analysis.source_range : Comments, DeclarationTerminator, SourceToken, declarationEnd, indentAt,
+	lineEndingOf, tokensFrom;
 import dmd.dsymbol : DSYM;
 import dmd.tokens : TOK;
 
-/**
- * Checks the blank lines between declarations in module, aggregate and template scopes.
- * A declaration with a body (function, unittest, aggregate, template, enum) needs exactly one
- * blank line before and after it, and so does a declaration with its own doc comment (not `ditto`);
- * other declarations may be grouped, but never with more than one blank line between them.
- */
-extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
+/// Checks blank lines between declarations, including declarations with bodies or their own Ddoc.
+extern (C++) final class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"declaration_spacing_check";
@@ -27,215 +23,204 @@ extern (C++) class DeclarationSpacingCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		checkScope(mod.members);
+		DeclarationGroup(this).checkScope(mod.members);
 	}
 
-	extern (D) private void checkScope(AST.Dsymbols* members)
+	private extern (D) static struct DeclarationExtent
 	{
-		Member[] flattened;
-		collect(members, flattened);
+		const(char)[] source;
 
-		foreach (index; 1 .. flattened.length)
+		size_t endOf(AST.Dsymbol symbol)
 		{
-			checkGap(flattened[index - 1], flattened[index]);
-		}
-	}
+			const start = symbol.loc.fileOffset;
 
-	extern (D) private void collect(AST.Dsymbols* members, ref Member[] flattened)
-	{
-		if (members is null)
-		{
-			return;
-		}
+			auto func = symbol.isFuncDeclaration();
 
-		foreach (symbol; *members)
-		{
-			if (auto attribute = symbol.isAttribDeclaration())
-			{
-				collectAttribute(attribute, flattened);
-				continue;
-			}
-
-			flattened ~= Member(symbol.loc.fileOffset, endOf(symbol), hasBody(symbol), hasOwnDocComment(symbol));
-
-			if (auto aggregate = symbol.isAggregateDeclaration())
-			{
-				checkScope(aggregate.members);
-			}
-
-			if (auto templateDeclaration = symbol.isTemplateDeclaration())
-			{
-				checkScope(templateDeclaration.members);
-			}
-		}
-	}
-
-	extern (D) private void collectAttribute(AST.AttribDeclaration attribute, ref Member[] flattened)
-	{
-		if (attribute.decl is null)
-		{
-			const start = attribute.loc.fileOffset;
-			flattened ~= Member(start, statementEnd(start), false, false);
-			return;
-		}
-
-		collect(attribute.decl, flattened);
-		const isConditional = attribute.dsym == DSYM.conditionalDeclaration
-			|| attribute.dsym == DSYM.staticIfDeclaration;
-
-		if (isConditional)
-		{
-			collect((cast(AST.ConditionalDeclaration) cast(void*) attribute).elsedecl, flattened);
-		}
-	}
-
-	extern (D) private size_t endOf(AST.Dsymbol symbol)
-	{
-		const start = symbol.loc.fileOffset;
-
-		if (auto func = symbol.isFuncDeclaration())
-		{
-			if (func.fbody is null)
+			if (func && func.fbody is null)
 			{
 				return statementEnd(start);
 			}
 
-			const closing = func.endloc.fileOffset;
-			const endsWithBrace = closing > start && closing < source.length && source[closing] == '}';
-			return endsWithBrace ? closing + 1 : bodyEnd(start);
-		}
-
-		if (auto templateDeclaration = symbol.isTemplateDeclaration())
-		{
-			auto members = templateDeclaration.members;
-			const isFunctionTemplate = members !is null && members.length == 1
-				&& (*members)[0].isFuncDeclaration() !is null;
-			return isFunctionTemplate ? endOf((*members)[0]) : bodyEnd(start);
-		}
-
-		const hasOwnBody = symbol.isAggregateDeclaration() !is null || symbol.isEnumDeclaration() !is null;
-		return hasOwnBody ? bodyEnd(start) : statementEnd(start);
-	}
-
-	extern (D) private static bool hasBody(AST.Dsymbol symbol)
-	{
-		if (auto func = symbol.isFuncDeclaration())
-		{
-			return func.fbody !is null;
-		}
-
-		if (auto aggregate = symbol.isAggregateDeclaration())
-		{
-			return aggregate.members !is null;
-		}
-
-		if (auto enumDeclaration = symbol.isEnumDeclaration())
-		{
-			return enumDeclaration.members !is null;
-		}
-
-		return symbol.isTemplateDeclaration() !is null;
-	}
-
-	extern (D) private static bool hasOwnDocComment(AST.Dsymbol symbol)
-	{
-		import std.string : fromStringz, strip, toLower;
-
-		auto comment = symbol.comment();
-		return comment !is null && comment.fromStringz.strip.toLower != "ditto";
-	}
-
-	/// End of the declaration starting at `start`: its first top-level `;`.
-	extern (D) private size_t statementEnd(size_t start)
-	{
-		return scanEnd(start, false);
-	}
-
-	/// End of the declaration starting at `start`: its first top-level `{ }` block, or `;` when it has none.
-	extern (D) private size_t bodyEnd(size_t start)
-	{
-		return scanEnd(start, true);
-	}
-
-	extern (D) private size_t scanEnd(size_t start, bool endsAtBlock)
-	{
-		size_t depth;
-
-		foreach (token; tokensFrom(source, start))
-		{
-			if (depth == 0 && token.value == TOK.semicolon)
+			if (func)
 			{
-				return token.end;
+				const closing = func.endloc.fileOffset;
+				const endsWithBrace = closing > start && closing < source.length && source[closing] == '}';
+				return endsWithBrace ? closing + 1 : bodyEnd(start);
 			}
 
-			if (depth == 0 && endsAtBlock && token.value == TOK.leftCurly)
+			if (auto templateDeclaration = symbol.isTemplateDeclaration())
 			{
-				return balancedEnd(source, token.start, token.start);
+				auto members = templateDeclaration.members;
+				const isFunctionTemplate = members !is null && members.length == 1
+					&& (*members)[0].isFuncDeclaration() !is null;
+				return isFunctionTemplate ? endOf((*members)[0]) : bodyEnd(start);
 			}
 
-			if (isOpening(token.value))
+			const hasOwnBody = hasAggregateOrEnumBody(symbol);
+			return hasOwnBody ? bodyEnd(start) : statementEnd(start);
+		}
+
+		static bool hasAggregateOrEnumBody(AST.Dsymbol symbol)
+		{
+			return symbol.isAggregateDeclaration() !is null || symbol.isEnumDeclaration() !is null;
+		}
+
+		static bool hasBody(AST.Dsymbol symbol)
+		{
+			if (auto func = symbol.isFuncDeclaration())
 			{
-				depth++;
+				return func.fbody !is null;
 			}
 
-			if (isClosing(token.value) && depth == 0)
+			if (auto aggregate = symbol.isAggregateDeclaration())
 			{
-				return token.start;
+				return aggregate.members !is null;
 			}
 
-			if (isClosing(token.value))
+			if (auto enumDeclaration = symbol.isEnumDeclaration())
 			{
-				depth--;
+				return enumDeclaration.members !is null;
+			}
+
+			return symbol.isTemplateDeclaration() !is null;
+		}
+
+		static bool hasOwnDocComment(AST.Dsymbol symbol)
+		{
+			import std.string : fromStringz, strip, toLower;
+
+			auto comment = symbol.comment();
+			return comment !is null && toLower(strip(comment.fromStringz)) != "ditto";
+		}
+
+		/// End of the declaration starting at `start`: its first top-level `;`.
+		size_t statementEnd(size_t start)
+		{
+			return declarationEnd(source, start, DeclarationTerminator.semicolon);
+		}
+
+		/// End of the declaration starting at `start`: its first top-level `{ }` block, or `;` when it has none.
+		size_t bodyEnd(size_t start)
+		{
+			return declarationEnd(source, start, DeclarationTerminator.block);
+		}
+	}
+
+	private extern (D) static struct DeclarationGroup
+	{
+		DeclarationSpacingCheck analyzer;
+
+		void checkScope(AST.Dsymbols* members)
+		{
+			Member[] flattened;
+			collect(members, flattened);
+
+			foreach (index; 1 .. flattened.length)
+			{
+				checkGap(flattened[index - 1], flattened[index]);
 			}
 		}
 
-		return source.length;
-	}
-
-	extern (D) private void checkGap(Member previous, Member current)
-	{
-		import std.algorithm.searching : canFind, count;
-
-		if (previous.end == current.end || previous.end > current.start)
+		void collect(AST.Dsymbols* members, ref Member[] flattened)
 		{
-			return;
-		}
-
-		size_t gapStart = previous.end;
-		SourceToken next;
-
-		foreach (token; tokensFrom(source, previous.end, true))
-		{
-			const isTrailingComment = token.value == TOK.comment && !source[gapStart .. token.start].canFind('\n');
-
-			if (!isTrailingComment)
+			if (members is null)
 			{
-				next = token;
-				break;
+				return;
 			}
 
-			gapStart = token.end;
+			flattened.reserve(flattened.length + members.length);
+
+			foreach (symbol; *members)
+			{
+				if (auto attribute = symbol.isAttribDeclaration())
+				{
+					collectAttribute(attribute, flattened);
+					continue;
+				}
+
+				flattened ~= Member(symbol.loc.fileOffset, DeclarationExtent(analyzer.source).endOf(symbol),
+					DeclarationExtent(analyzer.source).hasBody(symbol),
+					DeclarationExtent(analyzer.source).hasOwnDocComment(symbol));
+
+				if (auto aggregate = symbol.isAggregateDeclaration())
+				{
+					checkScope(aggregate.members);
+				}
+
+				if (auto templateDeclaration = symbol.isTemplateDeclaration())
+				{
+					checkScope(templateDeclaration.members);
+				}
+			}
 		}
 
-		if (next.value == TOK.rightCurly || next.value == TOK.endOfFile || next.start > current.start)
+		void collectAttribute(AST.AttribDeclaration attribute, ref Member[] flattened)
 		{
-			return;
+			auto declarations = attribute.decl;
+
+			if (declarations is null)
+			{
+				const start = attribute.loc.fileOffset;
+				flattened ~= Member(start, DeclarationExtent(analyzer.source).statementEnd(start));
+				return;
+			}
+
+			collect(declarations, flattened);
+			const isConditional = attribute.dsym == DSYM.conditionalDeclaration
+				|| attribute.dsym == DSYM.staticIfDeclaration;
+
+			if (isConditional)
+			{
+				collect((cast(AST.ConditionalDeclaration) cast(void*) attribute).elsedecl, flattened);
+			}
 		}
 
-		const gap = source[gapStart .. next.start];
-		const blankLines = cast(long) gap.count('\n') - 1;
-		const needsOneBlankLine = previous.hasBody || current.hasBody || current.isDocumented;
-		const isSpacedWell = needsOneBlankLine ? blankLines == 1 : blankLines <= 1;
-
-		if (isSpacedWell)
+		void checkGap(Member previous, Member current)
 		{
-			return;
-		}
+			import std.algorithm.searching : canFind, count;
 
-		const indent = indentAt(source, next.start);
-		const lineEnding = lineEndingOf(source);
-		addErrorMessage([next.start, next.end], KEY, MESSAGE,
-			[AutoFix.replacement(gapStart, next.start, (lineEnding ~ lineEnding ~ indent).idup, FIX_NAME)]);
+			if (previous.end == current.end || previous.end > current.start)
+			{
+				return;
+			}
+
+			size_t gapStart = previous.end;
+			SourceToken next;
+
+			foreach (token; tokensFrom(analyzer.source, previous.end, Comments.include))
+			{
+				const isTrailingComment = token.value == TOK.comment && !analyzer.source[gapStart
+					.. token.start].canFind('\n');
+
+				if (!isTrailingComment)
+				{
+					next = token;
+					break;
+				}
+
+				gapStart = token.end;
+			}
+
+			if (next.value == TOK.rightCurly || next.value == TOK.endOfFile || next.start > current.start)
+			{
+				return;
+			}
+
+			const gap = analyzer.source[gapStart .. next.start];
+			const blankLines = cast(long) gap.count('\n') - 1;
+			const needsOneBlankLine = previous.hasBody || current.hasBody || current.isDocumented;
+			const isSpacedWell = needsOneBlankLine ? blankLines == 1 : blankLines <= 1;
+
+			if (isSpacedWell)
+			{
+				return;
+			}
+
+			const indent = indentAt(analyzer.source, next.start);
+			const lineEnding = lineEndingOf(analyzer.source);
+			analyzer.addErrorMessage([next.start, next.end], KEY, MESSAGE,
+				[AutoFix.replacement(gapStart, next.start, (lineEnding ~ lineEnding ~ indent).idup, FIX_NAME)]);
+		}
 	}
 }
 
@@ -247,20 +232,12 @@ private struct Member
 	bool isDocumented;
 }
 
-private bool isOpening(TOK value)
-{
-	return value == TOK.leftParenthesis || value == TOK.leftBracket || value == TOK.leftCurly;
-}
-
-private bool isClosing(TOK value)
-{
-	return value == TOK.rightParenthesis || value == TOK.rightBracket || value == TOK.rightCurly;
-}
-
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD, assertAutoFix;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.declaration_spacing_check = Check.enabled;
@@ -357,10 +334,12 @@ unittest
 			/// The item before the change
 			int before;
 			/** The item after the change */ /+
-			^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Separate this declaration from the previous one with exactly one blank line. +/
+			^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: %s +/
 			int after;
 		}
-	}c, sac);
+	}c.format(
+		DeclarationSpacingCheck!ASTCodegen.MESSAGE,
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void a() {}

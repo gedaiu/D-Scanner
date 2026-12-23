@@ -9,6 +9,7 @@ import std.stdio;
 import std.algorithm;
 import dparse.lexer;
 
+/// Prints and returns the token count for one file.
 ulong printTokenCount(Tokens)(File output, string fileName, ref Tokens tokens)
 {
 	ulong c;
@@ -22,6 +23,7 @@ ulong printTokenCount(Tokens)(File output, string fileName, ref Tokens tokens)
 	return c;
 }
 
+/// Prints and returns the source line count for one file.
 ulong printLineCount(Tokens)(File output, string fileName, ref Tokens tokens)
 {
 	ulong count;
@@ -38,6 +40,7 @@ ulong printLineCount(Tokens)(File output, string fileName, ref Tokens tokens)
 	return count;
 }
 
+/// Tests whether a token contributes to a line of code.
 pure nothrow bool isLineOfCode(IdType t)
 {
 	switch (t)

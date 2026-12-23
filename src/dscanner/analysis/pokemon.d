@@ -9,25 +9,15 @@ import std.stdio;
 import dscanner.analysis.base;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for Pokémon exception handling, i.e. "gotta' catch 'em all".
- *
- * ---
- * try {
- *    choose(pikachu);
- * } catch (Throwable e) {
- *    ...
- * }
- * ---
- */
-extern(C++) class PokemonExceptionCheck(AST) : BaseAnalyzerDmd
+/// Flags catch clauses that catch every exception or throwable.
+extern(C++) final class PokemonExceptionCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"exception_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	extern(D) this(string fileName, bool skipTests = false)
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Catch c)

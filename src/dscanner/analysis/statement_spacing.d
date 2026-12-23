@@ -2,11 +2,8 @@ module dscanner.analysis.statement_spacing;
 
 import dscanner.analysis.base;
 
-/**
- * Checks that control statements (`if`, loops, `switch`, `try`, blocks) are separated from the
- * statements around them by a blank line. A comment directly above a statement belongs to it.
- */
-extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
+/// Checks for blank lines around control statements, treating leading comments as part of the statement.
+extern (C++) final class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"statement_spacing_check";
@@ -15,124 +12,137 @@ extern (C++) class StatementSpacingCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Separate this statement from the previous one with a blank line.";
 	enum string FIX_NAME = "Insert a blank line";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.CompoundStatement compound)
 	{
 		if (compound.isCompoundDeclarationStatement() is null)
 		{
-			checkSiblings(compound.statements);
+			SiblingStatements(this).checkSiblings(compound.statements);
 		}
 
 		super.visit(compound);
 	}
 
-	extern (D) private void checkSiblings(ref AST.Statements statements)
+	private extern (D) static struct StatementLines
 	{
-		AST.Statement previous;
+		const(char)[] source;
 
-		foreach (statement; statements)
+		/// True when only the statement's own leading keywords, such as `const` or `auto`, come before `start` on its line
+		bool startsStatementLine(size_t lineStart, size_t start)
 		{
-			if (statement is null)
+			import dscanner.analysis.source_range : tokensFrom;
+			import dmd.tokens : TOK;
+
+			foreach (token; tokensFrom(source, lineStart))
 			{
-				continue;
+				if (token.start >= start)
+				{
+					return true;
+				}
+
+				if (token.value == TOK.semicolon || token.value == TOK.rightCurly || token.value == TOK.leftCurly)
+				{
+					return false;
+				}
 			}
 
-			if (previous !is null && (isControl(previous) || isControl(statement)))
-			{
-				checkGap(statement);
-			}
-
-			previous = statement;
-		}
-	}
-
-	extern (D) private static bool isControl(AST.Statement statement)
-	{
-		import dmd.astenums : STMT;
-
-		switch (statement.stmt)
-		{
-		case STMT.If, STMT.For, STMT.Foreach, STMT.ForeachRange, STMT.While, STMT.Do,
-			STMT.Switch, STMT.TryCatch, STMT.TryFinally, STMT.With, STMT.Synchronized,
-			STMT.Scope, STMT.Conditional, STMT.StaticForeach:
 			return true;
-		default:
-			return false;
+		}
+
+		/// The text of the line before the one starting at `lineStart`
+		const(char)[] lineAbove(size_t lineStart)
+		{
+			import dscanner.analysis.source_range : lineStartOf;
+
+			const end = lineStart - 1;
+			return source[lineStartOf(source, end) .. end];
+		}
+
+		static bool isCommentLine(const(char)[] line)
+		{
+			import std.algorithm.searching : endsWith, startsWith;
+			import std.string : strip;
+
+			const text = line.strip;
+			return startsWith(text, "//", "/*", "/+")
+				|| text.startsWith("*") || text.startsWith("+") || endsWith(text, "*/", "+/");
 		}
 	}
 
-	extern (D) private void checkGap(AST.Statement statement)
+	private extern (D) static struct SiblingStatements
 	{
-		import dscanner.analysis.source_range : lineEndingOf, lineStartOf, tokenAt;
-		import std.string : strip;
+		StatementSpacingCheck analyzer;
 
-		const start = statement.loc.fileOffset;
-		const lineStart = lineStartOf(source, start);
-
-		if (source[lineStart .. start].strip.length > 0 && !startsStatementLine(lineStart, start))
+		void checkSiblings(ref AST.Statements statements)
 		{
-			return;
-		}
+			AST.Statement previous;
 
-		size_t topLine = lineStart;
-
-		while (topLine > 0 && isCommentLine(lineAbove(topLine)))
-		{
-			topLine = lineStartOf(source, topLine - 1);
-		}
-
-		if (topLine == 0 || lineAbove(topLine).strip.length == 0)
-		{
-			return;
-		}
-
-		addErrorMessage([start, tokenAt(source, start).end], KEY, MESSAGE,
-			[AutoFix.insertionAt(topLine, lineEndingOf(source), FIX_NAME)]);
-	}
-
-	/// True when only the statement's own leading keywords, such as `const` or `auto`, come before `start` on its line
-	extern (D) private bool startsStatementLine(size_t lineStart, size_t start)
-	{
-		import dscanner.analysis.source_range : tokensFrom;
-		import dmd.tokens : TOK;
-
-		foreach (token; tokensFrom(source, lineStart))
-		{
-			if (token.start >= start)
+			foreach (statement; statements)
 			{
-				return true;
+				if (statement is null)
+				{
+					continue;
+				}
+
+				if (previous !is null && (isControl(previous) || isControl(statement)))
+				{
+					checkGap(statement);
+				}
+
+				previous = statement;
 			}
+		}
 
-			if (token.value == TOK.semicolon || token.value == TOK.rightCurly || token.value == TOK.leftCurly)
+		static bool isControl(AST.Statement statement)
+		{
+			import dmd.astenums : STMT;
+
+			switch (statement.stmt)
 			{
+			case STMT.If, STMT.For, STMT.Foreach, STMT.ForeachRange, STMT.While, STMT.Do,
+				STMT.Switch, STMT.TryCatch, STMT.TryFinally, STMT.With, STMT.Synchronized,
+				STMT.Scope, STMT.Conditional, STMT.StaticForeach:
+				return true;
+			default:
 				return false;
 			}
 		}
 
-		return true;
-	}
+		void checkGap(AST.Statement statement)
+		{
+			import dscanner.analysis.source_range : lineEndingOf, lineStartOf, tokenAt;
+			import std.string : strip;
 
-	/// The text of the line before the one starting at `lineStart`
-	extern (D) private const(char)[] lineAbove(size_t lineStart)
-	{
-		import dscanner.analysis.source_range : lineStartOf;
+			const start = statement.loc.fileOffset;
+			const lineStart = lineStartOf(analyzer.source, start);
 
-		const end = lineStart - 1;
-		return source[lineStartOf(source, end) .. end];
-	}
+			if (analyzer.source[lineStart .. start].strip.length > 0
+				&& !StatementLines(analyzer.source).startsStatementLine(lineStart, start))
+			{
+				return;
+			}
 
-	extern (D) private static bool isCommentLine(const(char)[] line)
-	{
-		import std.algorithm.searching : endsWith, startsWith;
-		import std.string : strip;
+			size_t topLine = lineStart;
 
-		const text = line.strip;
-		return text.startsWith("//") || text.startsWith("/*") || text.startsWith("/+")
-			|| text.startsWith("*") || text.startsWith("+") || text.endsWith("*/") || text.endsWith("+/");
+			while (topLine > 0
+				&& StatementLines(analyzer.source).isCommentLine(
+				StatementLines(analyzer.source).lineAbove(topLine)))
+			{
+				topLine = lineStartOf(analyzer.source, topLine - 1);
+			}
+
+			if (topLine == 0 || StatementLines(analyzer.source).lineAbove(topLine).strip.length == 0)
+			{
+				return;
+			}
+
+			analyzer.addErrorMessage([start, tokenAt(analyzer.source, start).end], KEY, MESSAGE,
+				[AutoFix.insertionAt(topLine, lineEndingOf(analyzer.source), FIX_NAME)]);
+		}
 	}
 }
 

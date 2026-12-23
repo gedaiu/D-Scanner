@@ -23,7 +23,17 @@ import std.stdio;
 import std.file;
 import std.conv : to;
 
-extern(C++) class ImportVisitor(AST) : ParseTimeTransitiveVisitor!AST
+/// Selects how far to follow imports.
+enum ImportTraversal
+{
+	/// List imports in the input files.
+	direct,
+	/// Also follow imports in discovered modules.
+	recursive
+}
+
+/// Collects the qualified names of imported modules.
+extern(C++) final class ImportVisitor(AST) : ParseTimeTransitiveVisitor!AST
 {
     alias visit = ParseTimeTransitiveVisitor!AST.visit;
 
@@ -49,24 +59,21 @@ extern(C++) class ImportVisitor(AST) : ParseTimeTransitiveVisitor!AST
 	RedBlackTree!string imports;
 }
 
-private void doNothing(string, size_t, size_t, string, bool)
+/// Writes the modules imported by the input files.
+void printImports(InputSource inputSource, string[] args, string[] importPaths, ImportTraversal traversal)
 {
-}
-
-void printImports(bool usingStdin, string[] args, string[] importPaths, bool recursive)
-{
-	string[] fileNames = usingStdin ? ["stdin"] : expandArgs(args);
 	import std.path : buildPath, dirSeparator;
 	import std.file : isFile, exists;
 	import std.array : replace, empty;
+	import std.range : chain;
 
-	auto resolvedModules = new RedBlackTree!(string);
-	auto resolvedLocations = new RedBlackTree!(string);
 	auto importedFiles = new RedBlackTree!(string);
+
+	const fileNames = inputSource == InputSource.standardInput ? ["stdin"] : expandArgs(args);
 
 	foreach (name; fileNames)
 	{
-		visitFile(usingStdin, name, importedFiles);
+		visitFile(inputSource, name, importedFiles);
 	}
 
 	if (importPaths.empty)
@@ -79,49 +86,74 @@ void printImports(bool usingStdin, string[] args, string[] importPaths, bool rec
 		return;
 	}
 
-	while (!importedFiles.empty)
+	string resolveImport(string item)
 	{
-		auto newlyDiscovered = new RedBlackTree!(string);
-		itemLoop: foreach (item; importedFiles[])
+		string moduleAt(string base)
 		{
-			foreach (path; importPaths)
+			foreach (candidate; [base ~ ".d", base ~ ".di", buildPath(base, "package.d"),
+				buildPath(base, "package.di")])
 			{
-				auto d = buildPath(path, item.replace(".", dirSeparator) ~ ".d");
-				auto di = buildPath(path, item.replace(".", dirSeparator) ~ ".di");
-				auto p = buildPath(path, item.replace(".", dirSeparator), "package.d");
-				auto pi = buildPath(path, item.replace(".", dirSeparator), "package.di");
-
-				foreach (alt; [d, di, p, pi])
+				if (exists(candidate) && isFile(candidate))
 				{
-					if (exists(alt) && isFile(alt))
-					{
-						resolvedModules.insert(item);
-						resolvedLocations.insert(alt);
-
-						if (recursive)
-						{
-							visitFile(false, alt, newlyDiscovered);
-						}
-
-						continue itemLoop;
-					}
+					return candidate;
 				}
 			}
 
-			writeln("Could not resolve location of ", item);
+			return null;
 		}
+
+		const relative = item.replace(".", dirSeparator);
+
+		foreach (path; importPaths)
+		{
+			const base = buildPath(path, relative);
+			auto resolved = moduleAt(base);
+
+			if (resolved.length)
+			{
+				return resolved;
+			}
+		}
+
+		return null;
+	}
+
+	auto resolvedModules = new RedBlackTree!(string);
+	auto resolvedLocations = new RedBlackTree!(string);
+	auto discoverImports()
+	{
+		auto discovered = new RedBlackTree!string;
 
 		foreach (item; importedFiles[])
 		{
-			newlyDiscovered.removeKey(item);
+			const path = resolveImport(item);
+
+			if (path is null)
+			{
+				writeln("Could not resolve location of ", item);
+				continue;
+			}
+
+			resolvedModules.insert(item);
+			resolvedLocations.insert(path);
+
+			if (traversal == ImportTraversal.recursive)
+			{
+				visitFile(InputSource.file, path, discovered);
+			}
 		}
 
-		foreach (resolved; resolvedModules[])
+		foreach (known; chain(importedFiles[], resolvedModules[]))
 		{
-			newlyDiscovered.removeKey(resolved);
+			discovered.removeKey(known);
 		}
 
-		importedFiles = newlyDiscovered;
+		return discovered;
+	}
+
+	while (!importedFiles.empty)
+	{
+		importedFiles = discoverImports();
 	}
 
 	foreach (resolved; resolvedLocations[])
@@ -130,7 +162,7 @@ void printImports(bool usingStdin, string[] args, string[] importPaths, bool rec
 	}
 }
 
-private void visitFile(bool usingStdin, string fileName, RedBlackTree!string importedModules)
+private void visitFile(InputSource inputSource, string fileName, RedBlackTree!string importedModules)
 {
 	import dmd.errorsink : ErrorSinkNull;
 
@@ -141,20 +173,13 @@ private void visitFile(bool usingStdin, string fileName, RedBlackTree!string imp
 
 	import std.string : toStringz;
 
-	auto id = Identifier.idPool(fileName);
-	auto m = new ASTBase.Module(fileName.toStringz, id, false, false);
-	ubyte[] bytes = usingStdin ? readStdin() : readFile(fileName);
+	const bytes = inputSource == InputSource.standardInput ? readStdin() : readFile(fileName);
 	// the lexer stops at a terminating zero, so without one it reads past the buffer
 	auto input = cast(char[]) bytes ~ '\0';
 
-	__gshared ErrorSinkNull errorSinkNull;
-
-	if (!errorSinkNull)
-	{
-		errorSinkNull = new ErrorSinkNull;
-	}
-
-	scope p = new Parser!ASTBase(m, input, false, new ErrorSinkNull, null, false);
+	auto id = Identifier.idPool(fileName);
+	auto m = new ASTBase.Module(fileName.toStringz, id, doDocComment: false, doHdrGen: false);
+	scope p = new Parser!ASTBase(m, input, doDocComment: false, new ErrorSinkNull, null, doUnittests: false);
 	p.nextToken();
 	m.members = p.parseModule();
 
@@ -166,15 +191,11 @@ private void visitFile(bool usingStdin, string fileName, RedBlackTree!string imp
 unittest
 {
 	import std.stdio : File;
-	import std.file : exists, remove;
+	import dscanner.analysis.helpers : removeTestFile;
 
 	auto deleteme = "test.txt";
 	File file = File(deleteme, "w");
-	scope(exit)
-	{
-		assert(exists(deleteme));
-        remove(deleteme);
-	}
+	scope (exit) removeTestFile(deleteme);
 
 	file.write(q{
 		import std.stdio;
@@ -186,7 +207,7 @@ unittest
 	file.close();
 
 	auto importedFiles = new RedBlackTree!(string);
-	visitFile(false, deleteme, importedFiles);
+	visitFile(InputSource.file, deleteme, importedFiles);
 
 	auto expected = new RedBlackTree!(string);
 	expected.insert("std.stdio");

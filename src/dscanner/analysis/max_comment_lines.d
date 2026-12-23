@@ -1,32 +1,39 @@
 module dscanner.analysis.max_comment_lines;
 
-import std.exception : enforce;
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : isWithin, lineStartOf, positionsOf, tokensFrom, unittestExtents;
+import dscanner.analysis.source_range : isWithin, lineStartOf, positionsOf, tokensFrom, unittestExtents, Comments;
 import dmd.tokens : TOK;
 import std.format : format;
 
 /// The comment syntaxes D supports, each with its own line limit
 enum CommentKind
 {
+	/// Consecutive ordinary line comments.
 	line,
+	/// An ordinary delimited block comment.
 	block,
+	/// An ordinary nesting block comment.
 	nesting,
+	/// Consecutive documentation line comments.
 	docLine,
+	/// A delimited documentation block.
 	docBlock,
+	/// A nesting documentation block.
 	docNesting,
 }
 
 /// Maximum number of lines per comment kind; a negative limit means unlimited
 struct CommentLineLimits
 {
+	/// Maximum length per comment syntax, with negative values allowing any length.
 	int[CommentKind.max + 1] byKind = [5, 5, 5, -1, -1, -1];
 
+	/// Returns the limit for the selected comment syntax.
 	int opIndex(CommentKind kind) const => byKind[kind];
 }
 
 /// Checks for comments spanning more lines than the limit configured for their kind
-extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"max_comment_lines_check";
@@ -36,23 +43,27 @@ extern (C++) class MaxCommentLinesCheck(AST) : BaseAnalyzerDmd
 
 	immutable CommentLineLimits limits;
 
-	extern (D) this(string fileName, bool skipTests = false, CommentLineLimits limits = CommentLineLimits.init)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse,
+		CommentLineLimits limits = CommentLineLimits.init)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.limits = limits;
 	}
 
 	override void visit(AST.Module mod)
 	{
-		import std.algorithm.iteration : filter;
 
-		const skipped = skipTests ? unittestExtents(source) : null;
-		auto tooLong = commentBlocks(source)
-			.filter!(block => limits[block.kind] >= 0 && block.lineCount > limits[block.kind])
-			.filter!(block => !skipped.isWithin(block.firstLine[0]));
+		const skipped = testCode == TestCode.skip ? unittestExtents(source) : null;
 
-		foreach (block; tooLong)
+		foreach (block; CommentBlockScanner().commentBlocks(source))
 		{
+			const limit = limits[block.kind];
+
+			if (limit < 0 || block.lineCount <= limit || skipped.isWithin(block.firstLine[0]))
+			{
+				continue;
+			}
+
 			addErrorMessage(block.firstLine, KEY, format!MESSAGE(block.lineCount, limits[block.kind]));
 		}
 	}
@@ -67,99 +78,129 @@ private struct CommentBlock
 	CommentKind kind;
 }
 
-private CommentBlock[] commentBlocks(const(char)[] source)
+private struct CommentBlockScanner
 {
-	import std.string : lineSplitter, stripRight;
+	import std.array : Appender;
 
-	CommentBlock[] blocks;
-	bool isBeforeFirstToken = true;
+	Appender!(CommentBlock[]) blocks;
 
-	foreach (token; tokensFrom(source, 0, true))
+	CommentBlock[] commentBlocks(const(char)[] source)
 	{
-		if (token.value != TOK.comment)
+		import std.string : lineSplitter, stripRight;
+
+
+		bool isBeforeFirstToken = true;
+
+		foreach (token; tokensFrom(source, 0, Comments.include))
 		{
-			isBeforeFirstToken = false;
+			if (token.value != TOK.comment)
+			{
+				isBeforeFirstToken = false;
+			}
+
+			if (token.value != TOK.comment || isBeforeFirstToken)
+			{
+				continue;
+			}
+
+			const text = source[token.start .. token.end].stripRight;
+			const kind = kindOf(text);
+			const firstLine = text.lineSplitter.front;
+			const firstLineEnd = token.start + firstLine.length;
+			const isLineComment = kind == CommentKind.line || kind == CommentKind.docLine;
+
+			const end = token.start + text.length;
+
+			if (!isLineComment)
+			{
+				blocks.put(CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), kind: kind));
+				continue;
+			}
+
+			const isOwnLine = startsLine(source, token.start);
+			const followsOwnLine = blocks.data.length && blocks.data[$ - 1].isOwnLine
+				&& blocks.data[$ - 1].kind == kind;
+
+			if (isOwnLine && followsOwnLine
+				&& isOnNextLine(source, blocks.data[$ - 1].end, token.start))
+			{
+				blocks.data[$ - 1].end = end;
+				blocks.data[$ - 1].lineCount++;
+				continue;
+			}
+
+			blocks.put(CommentBlock([token.start, end], end, 1, isOwnLine, kind));
 		}
 
-		if (token.value != TOK.comment || isBeforeFirstToken)
+		return blocks.data;
+	}
+
+	static CommentKind kindOf(const(char)[] text)
+	{
+		import std.algorithm.searching : startsWith;
+
+		if (text.startsWith("//"))
 		{
-			continue;
+			return isDocLine(text) ? CommentKind.docLine : CommentKind.line;
 		}
 
-		const text = source[token.start .. token.end].stripRight;
-		const kind = kindOf(text);
-		const end = token.start + text.length;
-		const firstLineEnd = token.start + text.lineSplitter.front.length;
-		const isOwnLine = startsLine(source, token.start);
-		const isLineComment = kind == CommentKind.line || kind == CommentKind.docLine;
-
-		if (!isLineComment)
+		if (text.startsWith("/**") && text != "/**/")
 		{
-			blocks ~= CommentBlock([token.start, firstLineEnd], end, lineCountOf(text), false, kind);
+			return CommentKind.docBlock;
 		}
-		else if (isOwnLine && blocks.length && blocks[$ - 1].isOwnLine && blocks[$ - 1].kind == kind
-			&& isOnNextLine(source, blocks[$ - 1].end, token.start))
+
+		if (text.startsWith("/++") && text != "/++/")
 		{
-			blocks[$ - 1].end = end;
-			blocks[$ - 1].lineCount++;
+			return CommentKind.docNesting;
 		}
-		else
-			blocks ~= CommentBlock([token.start, end], end, 1, isOwnLine, kind);
+
+		return text.startsWith("/*") ? CommentKind.block : CommentKind.nesting;
 	}
 
-	return blocks;
-}
-
-private CommentKind kindOf(const(char)[] text)
-{
-	import std.algorithm.searching : startsWith;
-
-	if (text.startsWith("///"))
+	static bool isDocLine(const(char)[] text)
 	{
-		return CommentKind.docLine;
+		import std.algorithm.searching : startsWith;
+
+		return text.startsWith("///");
 	}
 
-	if (text.startsWith("//"))
+	static int lineCountOf(const(char)[] text)
 	{
-		return CommentKind.line;
+		import std.range : walkLength;
+		import std.string : lineSplitter;
+
+		return cast(int) text.lineSplitter.walkLength;
 	}
 
-	if (text.startsWith("/**") && text != "/**/")
+	static bool startsLine(const(char)[] source, size_t offset)
 	{
-		return CommentKind.docBlock;
+		import std.uni : isWhite;
+
+		return isWhitespace(source[lineStartOf(source, offset) .. offset]);
 	}
 
-	if (text.startsWith("/++") && text != "/++/")
+	static bool isWhitespace(const(char)[] text)
 	{
-		return CommentKind.docNesting;
+		import std.uni : isWhite;
+
+		foreach (dchar character; text)
+		{
+			if (!character.isWhite)
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
-	return text.startsWith("/*") ? CommentKind.block : CommentKind.nesting;
-}
+	static bool isOnNextLine(const(char)[] source, size_t previousEnd, size_t offset)
+	{
+		import std.uni : isWhite;
 
-private int lineCountOf(const(char)[] text)
-{
-	import std.range : walkLength;
-	import std.string : lineSplitter;
-
-	return cast(int) text.lineSplitter.walkLength;
-}
-
-private bool startsLine(const(char)[] source, size_t offset)
-{
-	import std.algorithm.searching : all;
-	import std.uni : isWhite;
-
-	return source[lineStartOf(source, offset) .. offset].all!isWhite;
-}
-
-private bool isOnNextLine(const(char)[] source, size_t previousEnd, size_t offset)
-{
-	import std.algorithm : all;
-	import std.uni : isWhite;
-
-	const lines = positionsOf(source, [previousEnd, offset]).lines;
-	return lines[1] - lines[0] == 1 && source[previousEnd .. offset].all!isWhite;
+		const lines = positionsOf(source, [previousEnd, offset]).lines;
+		return lines[1] - lines[0] == 1 && isWhitespace(source[previousEnd .. offset]);
+	}
 }
 
 version (unittest)
@@ -173,28 +214,7 @@ version (unittest)
 		config.max_nesting_comment_lines = maxLines;
 	}
 
-	private void assertWarnedLines(string code, const StaticAnalysisConfig config, size_t[] expectedLines,
-		string file = __FILE__, size_t line = __LINE__)
-	{
-		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
-		import core.exception : AssertError;
-		import std.algorithm : map;
-		import std.array : array;
-		import std.file : remove, write;
-		import std.format : format;
-
-		enum fileName = "test.d";
-		write(fileName, code);
-		scope (exit)
-			remove(fileName);
-
-		auto parsed = parseDmdModule(fileName, code);
-		auto warnedLines = analyzeDmd("test.d", parsed, "test", config)[].map!(message => message.startLine).array;
-
-		enforce(warnedLines == expectedLines,
-			new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
-				file, line));
-	}
+	import dscanner.analysis.helpers : assertWarnedLines;
 }
 
 unittest

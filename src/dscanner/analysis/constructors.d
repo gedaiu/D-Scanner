@@ -5,7 +5,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : extentOf;
 import dscanner.analysis.helpers;
 
-extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
+/// Finds constructors whose default arguments conflict with a zero-argument overload.
+extern(C++) final class ConstructorCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"constructor_check";
@@ -17,33 +18,47 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration d)
 	{
-		AST.CtorDeclaration zeroArgConstructor, defaultArgConstructor;
 
-		if (d.members)
+		if (d.members is null)
 		{
-			foreach (s; *d.members)
+			return;
+		}
+
+		AST.CtorDeclaration zeroArgConstructor, defaultArgConstructor;
+		void recordConstructor(AST.Dsymbol member)
+		{
+
+			auto constructor = member.isCtorDeclaration();
+			auto functionType = constructor ? constructor.type.isTypeFunction() : null;
+
+			if (functionType is null)
 			{
-				if (auto cd = s.isCtorDeclaration())
-				{
-					auto tf = cd.type.isTypeFunction();
-
-					if (tf)
-					{
-						import std.algorithm : all;
-
-						if (tf.parameterList.parameters.length == 0)
-						{
-							zeroArgConstructor = cd;
-						}
-						else if ((*tf.parameterList.parameters)[].all!(param => param.defaultArg !is null))
-						{
-							defaultArgConstructor = cd;
-						}
-					}
-				}
-
-				s.accept(this);
+				return;
 			}
+
+			auto parameters = functionType.parameterList.parameters;
+
+			if (parameters.length == 0)
+			{
+				zeroArgConstructor = constructor;
+				return;
+			}
+
+			foreach (parameter; (*parameters)[])
+			{
+				if (parameter.defaultArg is null)
+				{
+					return;
+				}
+			}
+
+			defaultArgConstructor = constructor;
+		}
+
+		foreach (member; *d.members)
+		{
+			recordConstructor(member);
+			member.accept(this);
 		}
 
 		if (zeroArgConstructor && defaultArgConstructor)
@@ -64,28 +79,39 @@ extern(C++) class ConstructorCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.string : stripRight;
 
-		if (d.members)
+		if (d.members is null)
 		{
-			foreach (s; *d.members)
+			return;
+		}
+
+		void checkDefaultArgument(AST.Dsymbol member)
+		{
+			auto constructor = member.isCtorDeclaration();
+			auto functionType = constructor ? constructor.type.isTypeFunction() : null;
+			auto parameters = functionType ? functionType.parameterList.parameters : null;
+
+			if (parameters is null || parameters.length != 1)
 			{
-				auto cd = s.isCtorDeclaration();
-				auto tf = cd ? cd.type.isTypeFunction() : null;
-
-				if (tf && tf.parameterList.parameters.length == 1)
-				{
-					auto defaultArg = (*tf.parameterList.parameters)[0].defaultArg;
-
-					if (defaultArg)
-					{
-						// the range starts at the `=` before the default value
-						const valueRange = extentOf(source, defaultArg);
-						const assignOffset = cast(ptrdiff_t) source[0 .. valueRange[0]].stripRight.length - 1;
-						addErrorMessage([assignOffset, valueRange[1]], STRUCT_KEY, STRUCT_MESSAGE);
-					}
-				}
-
-				s.accept(this);
+				return;
 			}
+
+			auto argument = (*parameters)[0].defaultArg;
+
+			if (argument is null)
+			{
+				return;
+			}
+
+			// The range starts at the equals sign before the default value.
+			const valueRange = extentOf(source, argument);
+			const assignOffset = cast(ptrdiff_t) source[0 .. valueRange[0]].stripRight.length - 1;
+			addErrorMessage([assignOffset, valueRange[1]], STRUCT_KEY, STRUCT_MESSAGE);
+		}
+
+		foreach (member; *d.members)
+		{
+			checkDefaultArgument(member);
+			member.accept(this);
 		}
 	}
 
@@ -100,19 +126,21 @@ private:
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.constructor_check = Check.enabled;
 	assertAnalyzerWarningsDMD(q{
 		class Cat /+
-		      ^^^ [warn]: This class has a zero-argument constructor as well as a constructor with default arguments. This can be confusing. +/
+		      ^^^ [warn]: %s +/
 		{
 			this() {}
 			this(string name = "kittie") {}
 		}
 
 		class Cat /+
-		      ^^^ [warn]: This class has a zero-argument constructor as well as a constructor with default arguments. This can be confusing. +/
+		      ^^^ [warn]: %s +/
 		{
 			this() {}
 			this(string name = "kittie", int x = 2) {}
@@ -128,9 +156,13 @@ unittest
 		{
 			this() {}
 			this(string name = "doggie") {} /+
-			                 ^^^^^^^^^^ [warn]: This struct constructor can never be called with its default argument. +/
+			                 ^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		ConstructorCheck!ASTCodegen.MESSAGE,
+		ConstructorCheck!ASTCodegen.MESSAGE,
+		ConstructorCheck!ASTCodegen.STRUCT_MESSAGE,
+	), sac);
 
 	stderr.writeln("Unittest for ConstructorCheck passed.");
 }
@@ -140,7 +172,6 @@ unittest
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
 	import dscanner.utils : getModuleName;
-	import std.algorithm : map;
 	import std.array : array;
 	import std.file : remove, write;
 	import std.typecons : tuple;
@@ -158,8 +189,8 @@ unittest
 	auto messages = analyzeDmd(fileName, m, getModuleName(m.md), sac)[].array;
 
 	assert(messages.length == 1);
-	assert(messages[0].supplemental.map!(s => tuple(s.startLine, s.message)).array == [
-		tuple(3, "zero-argument constructor defined here"),
-		tuple(4, "default argument constructor defined here"),
-	]);
+	auto locations = messages[0].supplemental;
+	assert(locations.length == 2);
+	assert([tuple(locations[0].startLine, locations[0].message), tuple(locations[1].startLine, locations[1].message)]
+		== [tuple(3, "zero-argument constructor defined here"), tuple(4, "default argument constructor defined here")]);
 }

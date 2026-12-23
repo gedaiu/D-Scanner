@@ -1,21 +1,19 @@
 module dscanner.analysis.test_name_should;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : SourceToken, tokensFrom;
+import dscanner.analysis.source_range : SourceToken, tokensFrom, Comments;
 import dscanner.analysis.test_scope : testCallNames;
 import dmd.tokens : TOK;
 
-/**
- * Checks for "should" in test names: the doc comment of a `unittest` and the
- * name passed to trial's `it`, `describe` and `describeCredentialsRule`.
- */
-extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
+/// Flags the word `should` in unittest documentation and trial test names.
+extern (C++) final class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"test_name_should_check";
 
 	enum string KEY = "dscanner.style.test_name_should";
-	enum string MESSAGE = "Test name uses \"should\"; state the outcome directly, like \"returns 5 when given 2 and 3\".";
+	enum string MESSAGE = "Test name uses \"should\"; state the outcome directly, like \"returns 5 when "
+		~ "given 2 and 3\".";
 	enum string FIX_NAME = "State the outcome";
 
 	extern (D) this(string fileName)
@@ -27,95 +25,133 @@ extern (C++) class TestNameShouldCheck(AST) : BaseAnalyzerDmd
 	{
 		import std.array : array;
 
-		auto tokens = tokensFrom(source, 0, true).array;
-		SourceToken[] docComments;
+		auto tokens = tokensFrom(source, 0, Comments.include).array;
+		import std.array : appender;
+
+		auto docComments = appender!(SourceToken[])();
 
 		foreach (index, token; tokens)
 		{
-			if (token.value == TOK.comment)
+			if (token.value == TOK.comment && TestNameTokens.isDocComment(source[token.start .. token.end]))
 			{
-				if (isDocComment(source[token.start .. token.end]))
-				{
-					docComments ~= token;
-				}
-
+				docComments.put(token);
 				continue;
 			}
 
-			if (token.value == TOK.unittest_ && !follows(tokens, index, TOK.leftParenthesis))
+			if (token.value == TOK.comment)
 			{
-				foreach (comment; docComments)
-				{
-					checkName(comment);
-				}
-			}
-			else if (isTestCallName(tokens, index))
-			{
-				checkName(tokens[index + 2]);
+				continue;
 			}
 
-			if (endsDeclaration(token.value))
+			if (token.value == TOK.unittest_ && !TestNameTokens.follows(tokens, index, TOK.leftParenthesis))
 			{
-				docComments = null;
+				TestNameDiagnostic(this).checkDocNames(docComments.data);
+			}
+			else if (TestNameDiagnostic(this).isTestCallName(tokens, index))
+			{
+				TestNameDiagnostic(this).checkName(tokens[index + 2]);
+			}
+
+			if (TestNameTokens.endsDeclaration(token.value))
+			{
+				docComments.clear();
 			}
 		}
 	}
 
-	extern (D) private bool isTestCallName(const SourceToken[] tokens, size_t index)
+	private extern (D) static struct TestNameDiagnostic
 	{
-		import std.algorithm.searching : canFind;
+		TestNameShouldCheck analyzer;
 
-		const isCall = tokens[index].value == TOK.identifier && index + 2 < tokens.length
-			&& tokens[index + 1].value == TOK.leftParenthesis && tokens[index + 2].value == TOK.string_;
-		return isCall && !follows(tokens, index, TOK.dot)
-			&& testCallNames.canFind(source[tokens[index].start .. tokens[index].end]);
-	}
-
-	extern (D) private void checkName(SourceToken name)
-	{
-		const text = source[name.start .. name.end];
-		auto rewrite = shouldRewrite(text);
-
-		if (rewrite.shouldStart < 0)
+		void checkDocNames(SourceToken[] comments)
 		{
-			return;
+			foreach (comment; comments)
+			{
+				checkName(comment);
+			}
 		}
 
-		const shouldStart = name.start + rewrite.shouldStart;
-		AutoFix[] fixes = rewrite.replacement is null ? null : [AutoFix.replacement(name.start + rewrite.range[0],
-			name.start + rewrite.range[1], rewrite.replacement, FIX_NAME)];
-		addErrorMessage([shouldStart, shouldStart + "should".length], KEY, MESSAGE, fixes);
+		void checkName(SourceToken name)
+		{
+			const start = name.start;
+			const text = analyzer.source[start .. name.end];
+			auto rewrite = shouldRewrite(text);
+
+			if (rewrite.shouldStart < 0)
+			{
+				return;
+			}
+
+			const shouldStart = start + rewrite.shouldStart;
+			auto fixes = rewrite.fixesAt(start, FIX_NAME);
+			analyzer.addErrorMessage([shouldStart, shouldStart + "should".length], KEY, MESSAGE, fixes);
+		}
+
+		bool isTestCallName(const SourceToken[] tokens, size_t index)
+		{
+			import std.algorithm.searching : canFind;
+
+			const isCall = tokens[index].value == TOK.identifier && index + 2 < tokens.length
+				&& tokens[index + 1].value == TOK.leftParenthesis && tokens[index + 2].value == TOK.string_;
+			return isCall && !TestNameTokens.follows(tokens, index, TOK.dot)
+				&& testCallNames.canFind(analyzer.source[tokens[index].start .. tokens[index].end]);
+		}
 	}
 }
 
-private bool follows(const SourceToken[] tokens, size_t index, TOK previous)
+private struct TestNameTokens
 {
-	import std.algorithm.iteration : filter;
-	import std.range : retro;
+	static bool follows(const SourceToken[] tokens, size_t index, TOK previous)
+	{
 
-	auto before = tokens[0 .. index].retro.filter!(token => token.value != TOK.comment);
-	return !before.empty && before.front.value == previous;
-}
+		foreach_reverse (token; tokens[0 .. index])
+		{
+			if (token.value != TOK.comment)
+			{
+				return token.value == previous;
+			}
+		}
 
-private bool endsDeclaration(TOK value)
-{
-	return value == TOK.semicolon || value == TOK.leftCurly || value == TOK.rightCurly || value == TOK.colon;
-}
+		return false;
+	}
 
-private bool isDocComment(const(char)[] text)
-{
-	import std.algorithm.searching : startsWith;
+	static bool endsDeclaration(TOK value)
+	{
+		return value == TOK.semicolon || value == TOK.leftCurly || value == TOK.rightCurly || value == TOK.colon;
+	}
 
-	return text.startsWith("///") || (text.startsWith("/**") && text != "/**/")
-		|| (text.startsWith("/++") && text != "/++/");
+	static bool isDocComment(const(char)[] text)
+	{
+		import std.algorithm.searching : startsWith;
+
+		return text.startsWith("///") || (text.startsWith("/**") && text != "/**/")
+			|| (text.startsWith("/++") && text != "/++/");
+	}
 }
 
 /// Where "should" sits in a test name and how to rewrite the phrase around it
 struct ShouldRewrite
 {
+	/// Offset of the word to rewrite, or a negative value when absent.
 	ptrdiff_t shouldStart = -1;
+
+	/// Byte range to replace in the test name.
 	size_t[2] range;
+
+	/// Text to substitute for the selected range.
 	string replacement;
+
+	/// Maps the replacement within the name back to its source file.
+	AutoFix[] fixesAt(size_t start, string title) const
+	{
+		if (replacement is null)
+		{
+			return null;
+		}
+
+		return [AutoFix.replacement(start + range[0], start + range[1], replacement, title)];
+	}
+
 }
 
 /// Finds the first "should" in `text` and the outcome phrase that replaces "[it] should [not] verb"
@@ -126,7 +162,9 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 	import std.string : indexOf;
 	import std.uni : toLower;
 
-	static phrase = regex(`\b(?:([Ii]t)\s+)?([Ss]hould)(n't|\s+not)?\s+(?:((?!(?:apply|reply|supply|multiply|rely|comply|fly)\b)\w+ly|still|also|always|only|now|just|never|really)\s+)?(\w+)(\s+able\s+to\b)?`);
+	static phrase = regex(
+		`\b(?:([Ii]t)\s+)?([Ss]hould)(n't|\s+not)?\s+(?:((?!(?:apply|reply|supply|multiply|rely|comply|fly)\b)`
+		~ `\w+ly|still|also|always|only|now|just|never|really)\s+)?(\w+)(\s+able\s+to\b)?`);
 	static bare = regex(`\b[Ss]hould\b`);
 
 	auto found = matchFirst(text, phrase);
@@ -138,17 +176,18 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 	}
 
 	const start = found.pre.length;
-	const shouldStart = start + found[0].indexOf(found[2]);
-	const isNegated = found[3].length > 0;
-	const adverb = found[4].length ? found[4] ~ " " : "";
 	const verb = found[5].toLower;
-	const isAbility = verb == "be" && found[6].length > 0;
+
+	const shouldStart = start + found[0].indexOf(found[2]);
 
 	if (["the", "a", "an", "this", "that", "these", "those", "its"].canFind(verb))
 	{
 		return ShouldRewrite(shouldStart);
 	}
 
+	const isNegated = found[3].length > 0;
+	const adverb = found[4].length ? found[4] ~ " " : "";
+	const isAbility = verb == "be" && found[6].length > 0;
 	string outcome;
 
 	if (isAbility)
@@ -160,51 +199,54 @@ ShouldRewrite shouldRewrite(const(char)[] text)
 		outcome = (isNegated ? "is not " : "is ") ~ adverb.idup;
 	}
 	else
-		outcome = isNegated ? ("does not " ~ adverb ~ verb).idup : adverb.idup ~ thirdPerson(verb);
+		outcome = isNegated ? ("does not " ~ adverb ~ verb).idup : adverb.idup ~ OutcomeVerb.thirdPerson(verb);
 
 	const capitalized = found[1].length ? found[1][0] == 'I' : found[2][0] == 'S';
 	return ShouldRewrite(shouldStart, [start, start + found[0].length],
-		(capitalized ? capitalize(outcome) : outcome).stripRightSpace);
+		(capitalized ? OutcomeVerb.capitalize(outcome) : outcome).stripRightSpace);
 }
 
-private string thirdPerson(const(char)[] verb)
+private struct OutcomeVerb
 {
-	import std.algorithm.searching : endsWith;
-
-	switch (verb)
+	static string thirdPerson(const(char)[] verb)
 	{
-	case "have":
-		return "has";
-	case "do":
-		return "does";
-	case "go":
-		return "goes";
-	default:
-		break;
+		import std.algorithm.searching : endsWith;
+
+		switch (verb)
+		{
+		case "have":
+			return "has";
+		case "do":
+			return "does";
+		case "go":
+			return "goes";
+		default:
+			break;
+		}
+
+		import std.string : indexOf;
+
+		const isConsonantY = verb.length > 1 && verb.endsWith("y") && "aeiou".indexOf(verb[$ - 2]) < 0;
+
+		if (isConsonantY)
+		{
+			return (verb[0 .. $ - 1] ~ "ies").idup;
+		}
+
+		if (verb.endsWith("s", "x", "z", "ch", "sh", "o"))
+		{
+			return (verb ~ "es").idup;
+		}
+
+		return (verb ~ "s").idup;
 	}
 
-	import std.string : indexOf;
-
-	const isConsonantY = verb.length > 1 && verb.endsWith("y") && "aeiou".indexOf(verb[$ - 2]) < 0;
-
-	if (isConsonantY)
+	static string capitalize(string text)
 	{
-		return (verb[0 .. $ - 1] ~ "ies").idup;
+		import std.ascii : toUpper;
+
+		return text.length ? toUpper(text[0]) ~ text[1 .. $] : text;
 	}
-
-	if (verb.endsWith("s", "x", "z", "ch", "sh", "o"))
-	{
-		return (verb ~ "es").idup;
-	}
-
-	return (verb ~ "s").idup;
-}
-
-private string capitalize(string text)
-{
-	import std.ascii : toUpper;
-
-	return text.length ? toUpper(text[0]) ~ text[1 .. $] : text;
 }
 
 private string stripRightSpace(string text)
@@ -254,6 +296,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD, assertAutoFix;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.test_name_should_check = Check.enabled;
@@ -273,17 +317,20 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		/** It should return 5 */ /+
-		       ^^^^^^ [warn]: Test name uses "should"; state the outcome directly, like "returns 5 when given 2 and 3". +/
+		       ^^^^^^ [warn]: %s +/
 		unittest {}
 
 		void suite()
 		{
 			describe("the parser", {
 				it("should parse numbers", {}); /+
-				    ^^^^^^ [warn]: Test name uses "should"; state the outcome directly, like "returns 5 when given 2 and 3". +/
+				    ^^^^^^ [warn]: %s +/
 			});
 		}
-	}c, sac);
+	}c.format(
+		TestNameShouldCheck!ASTCodegen.MESSAGE,
+		TestNameShouldCheck!ASTCodegen.MESSAGE,
+	), sac);
 
 	assertAutoFix(q{
 		/** It should return 5 when given 2 and 3 */ // fix

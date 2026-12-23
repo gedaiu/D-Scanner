@@ -6,12 +6,10 @@ module dscanner.analysis.unused_parameter;
 
 import dscanner.analysis.base;
 import dmd.astenums : STC;
-import std.algorithm : all, canFind, each, filter, map;
+import std.algorithm : canFind;
 
-/**
- * Checks for unused function parameters.
- */
-extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
+/// Flags unused function parameters.
+extern (C++) final class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unused_parameter_check";
@@ -27,32 +25,27 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 	}
 
 	private alias ParamSet = ParamInfo[string];
-	private ParamSet[] usedParams;
-	private bool inMixin;
+	bool inMixin;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		pushScope();
+		super(fileName, testCode);
+		scopes.pushScope();
 	}
 
 	override void visit(AST.FuncDeclaration funcDeclaration)
 	{
-		import std.format : format;
-
-		pushScope();
+		scopes.pushScope();
 		super.visit(funcDeclaration);
 
 		bool shouldIgnoreWarns = funcDeclaration.fbody is null || funcDeclaration.storage_class & STC.override_;
 
 		if (!shouldIgnoreWarns)
 		{
-			currentScope.byValue
-				.filter!(param => !param.isUsed)
-				.each!(param => addErrorMessage(param.range, KEY, MSG.format(param.name)));
+			reportUnused(scopes.currentScope, KEY, MSG);
 		}
 
-		popScope();
+		scopes.popScope();
 	}
 
 	override void visit(AST.Parameter parameter)
@@ -65,12 +58,12 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 		}
 
 		auto varName = cast(string) parameter.ident.toString();
-		bool shouldBeIgnored = varName.all!(c => c == '_') || parameter.storageClass & STC.ref_
+		bool shouldBeIgnored = isPlaceholderName(varName) || parameter.storageClass & STC.ref_
 			|| parameter.storageClass & STC.out_ || parameter.type.ty == TY.Tpointer;
 
 		if (!shouldBeIgnored)
 		{
-			currentScope[varName] = ParamInfo(varName, identifierRange(parameter.loc.fileOffset, varName));
+			scopes.currentScope[varName] = ParamInfo(varName, identifierRange(parameter.loc.fileOffset, varName));
 		}
 	}
 
@@ -83,22 +76,25 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 	{
 		if (identifierExp.ident)
 		{
-			markAsUsed(cast(string) identifierExp.ident.toString());
+			scopes.markAsUsed(cast(string) identifierExp.ident.toString());
 		}
 
 		// code built from a symbol can reference any parameter
 		if (inMixin)
 		{
-			currentScope.byKey.each!(param => markAsUsed(param));
+			foreach (name; scopes.currentScope.byKey)
+			{
+				scopes.markAsUsed(name);
+			}
 		}
 
 		super.visit(identifierExp);
 	}
 
-	mixin VisitMixin!(AST.MixinExp);
-	mixin VisitMixin!(AST.MixinStatement);
+	mixin visitMixin!(AST.MixinExp);
+	mixin visitMixin!(AST.MixinStatement);
 
-	private template VisitMixin(NodeType)
+	private template visitMixin(NodeType)
 	{
 		override void visit(NodeType node)
 		{
@@ -116,65 +112,62 @@ extern (C++) class UnusedParameterCheck(AST) : BaseAnalyzerDmd
 		}
 
 		string str = cast(string) stringExp.toStringz();
-		currentScope.byKey
-			.filter!(param => canFind(str, param))
-			.each!(param => markAsUsed(param));
-	}
 
-	override void visit(AST.TraitsExp traitsExp)
-	{
-		import dmd.dtemplate : isType;
-
-		super.visit(traitsExp);
-
-		if (traitsExp.args is null)
+		foreach (name; scopes.currentScope.byKey)
 		{
-			return;
-		}
-
-		(*traitsExp.args).opSlice()
-			.map!(arg => isType(arg))
-			.filter!(type => type !is null)
-			.map!(type => type.isTypeIdentifier())
-			.filter!(typeIdentifier => typeIdentifier !is null)
-			.each!(typeIdentifier => markAsUsed(cast(string) typeIdentifier.toString()));
-	}
-
-	private extern (D) void markAsUsed(string varName)
-	{
-		import std.range : retro;
-
-		foreach (funcScope; usedParams.retro())
-		{
-			if (varName in funcScope)
+			if (str.canFind(name))
 			{
-				funcScope[varName].isUsed = true;
-				break;
+				scopes.markAsUsed(name);
 			}
 		}
 	}
 
-	@property private extern (D) ref ParamSet currentScope()
+	override void visit(AST.TraitsExp traitsExp)
 	{
-		return usedParams[$ - 1];
+		super.visit(traitsExp);
+
+		visitTypeArguments!(type => scopes.markAsUsed(cast(string) type.toString()))(traitsExp.args);
 	}
 
-	private void pushScope()
+	private extern (D) static struct ParameterScopes
 	{
-		// Error with gdc-12
-		//usedParams ~= new ParamSet;
+		ParamSet[] usedParams;
 
-		// Workaround for gdc-12
-		ParamSet newScope;
-		newScope["test"] = ParamInfo("test", [0, 0]);
-		usedParams ~= newScope;
-		currentScope.remove("test");
+		void markAsUsed(string varName)
+		{
+			import std.range : retro;
+
+			foreach (funcScope; usedParams.retro())
+			{
+				if (varName in funcScope)
+				{
+					funcScope[varName].isUsed = true;
+					break;
+				}
+			}
+		}
+
+		@property ref ParamSet currentScope()
+		{
+			return usedParams[$ - 1];
+		}
+
+		void pushScope()
+		{
+			// GDC 12 needs an initialized associative array before appending the scope.
+			ParamSet newScope;
+			newScope["test"] = ParamInfo("test", [0, 0]);
+			usedParams ~= newScope;
+			currentScope.remove("test");
+		}
+
+		void popScope()
+		{
+			usedParams.length--;
+		}
 	}
 
-	private void popScope()
-	{
-		usedParams.length--;
-	}
+	ParameterScopes scopes;
 }
 
 @system unittest

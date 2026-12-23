@@ -13,65 +13,67 @@ import std.string;
 import std.array;
 import std.conv;
 
-class Outliner : ASTVisitor
+/// Prints declarations as an indented outline with source line numbers.
+final class Outliner : ASTVisitor
 {
 	alias visit = ASTVisitor.visit;
 
+	/// Sends the declaration outline to the supplied stream.
 	this(File output)
 	{
-		this.output = output;
+		writer.output = output;
 	}
 
 	override void visit(const ClassDeclaration classDec)
 	{
-		printIndentation();
-		output.writeln("class ", classDec.name.text, " : ", classDec.name.line);
-		indent();
+		writer.printIndentation();
+		writer.output.writeln("class ", classDec.name.text, " : ", classDec.name.line);
+		writer.indent();
 		classDec.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	override void visit(const EnumDeclaration enumDec)
 	{
-		printIndentation();
-		output.writeln("enum ", enumDec.name.text, " : ", enumDec.name.line);
-		indent();
+		writer.printIndentation();
+		writer.output.writeln("enum ", enumDec.name.text, " : ", enumDec.name.line);
+		writer.indent();
 		enumDec.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	override void visit(const AnonymousEnumMember enumMem)
 	{
-		printIndentation();
+		writer.printIndentation();
 
-		output.write("enum ");
+		writer.output.write("enum ");
 
 		if (auto memberType = enumMem.type)
 		{
 			auto app = appender!(char[])();
 			auto formatter = new Formatter!(typeof(app))(app);
 			formatter.format(memberType);
-			output.write(app.data, " ");
+			writer.output.write(app.data, " ");
 		}
 
-		output.writeln(enumMem.name.text, " : ", enumMem.name.line);
-		finish();
+		writer.output.writeln(enumMem.name.text, " : ", enumMem.name.line);
+		writer.finish();
 	}
 
 	override void visit(const EnumMember enumMem)
 	{
-		printIndentation();
-		output.writeln(enumMem.name.text, " : ", enumMem.name.line);
-		finish();
+		writer.printIndentation();
+		writer.output.writeln(enumMem.name.text, " : ", enumMem.name.line);
+		writer.finish();
 	}
 
 	override void visit(const FunctionDeclaration functionDec)
 	{
-		printIndentation();
+		writer.printIndentation();
 
-		writeFunctionModifiers(functionDec);
+		writer.writeFunctionModifiers(functionDec);
 
 		auto app = appender!(char[])();
 		auto f = new Formatter!(typeof(app))(app);
@@ -84,52 +86,39 @@ class Outliner : ASTVisitor
 		const name = functionDec.name;
 		app.put(" " ~ name.text);
 		f.format(functionDec.parameters);
-		output.writeln(app.data, " : ", name.line);
-		finish();
-	}
-
-	private void writeFunctionModifiers(const FunctionDeclaration declaration)
-	{
-		if (declaration.hasAuto)
-		{
-			output.write("auto ");
-		}
-
-		if (declaration.hasRef)
-		{
-			output.write("ref ");
-		}
+		writer.output.writeln(app.data, " : ", name.line);
+		writer.finish();
 	}
 
 	override void visit(const InterfaceDeclaration interfaceDec)
 	{
-		printIndentation();
-		output.writeln("interface ", interfaceDec.name.text, " : ", interfaceDec.name.line);
-		indent();
+		writer.printIndentation();
+		writer.output.writeln("interface ", interfaceDec.name.text, " : ", interfaceDec.name.line);
+		writer.indent();
 		interfaceDec.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	override void visit(const StructDeclaration structDec)
 	{
-		printIndentation();
-		output.writeln("struct ", structDec.name.text, " : ", structDec.name.line);
-		indent();
+		writer.printIndentation();
+		writer.output.writeln("struct ", structDec.name.text, " : ", structDec.name.line);
+		writer.indent();
 		structDec.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	override void visit(const TemplateDeclaration templateDeclaration)
 	{
-		printIndentation();
-		output.writeln("template ", templateDeclaration.name.text, " : ",
+		writer.printIndentation();
+		writer.output.writeln("template ", templateDeclaration.name.text, " : ",
 				templateDeclaration.name.line);
-		indent();
+		writer.indent();
 		templateDeclaration.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	//dfmt off
@@ -149,19 +138,19 @@ class Outliner : ASTVisitor
 
 	override void visit(const UnionDeclaration unionDeclaration)
 	{
-		printIndentation();
-		output.writeln("union ", unionDeclaration.name.text, " : ", unionDeclaration.name.line);
-		indent();
+		writer.printIndentation();
+		writer.output.writeln("union ", unionDeclaration.name.text, " : ", unionDeclaration.name.line);
+		writer.indent();
 		unionDeclaration.accept(this);
-		outdent();
-		finish();
+		writer.outdent();
+		writer.finish();
 	}
 
 	override void visit(const VariableDeclaration variableDeclaration)
 	{
 		foreach (const Declarator d; variableDeclaration.declarators)
 		{
-			printIndentation();
+			writer.printIndentation();
 			auto app = appender!(char[])();
 
 			if (variableDeclaration.type !is null)
@@ -170,41 +159,59 @@ class Outliner : ASTVisitor
 				f.format(variableDeclaration.type);
 			}
 
-			output.writeln(app.data, " ", d.name.text, " : ", d.name.line);
+			writer.output.writeln(app.data, " ", d.name.text, " : ", d.name.line);
 		}
 
-		finish();
+		writer.finish();
 	}
 
-private:
-
-	void finish()
+	private static struct OutlineWriter
 	{
-		if (indentLevel == 0)
+		int indentLevel;
+		File output;
+
+		void writeFunctionModifiers(const FunctionDeclaration declaration)
 		{
+			if (declaration.hasAuto)
+			{
+				output.write("auto ");
+			}
+
+			if (declaration.hasRef)
+			{
+				output.write("ref ");
+			}
+		}
+
+		void finish()
+		{
+			if (indentLevel != 0)
+			{
+				return;
+			}
+
 			output.writeln();
 		}
-	}
 
-	void printIndentation()
-	{
-		foreach (i; 0 .. indentLevel)
+		void printIndentation()
 		{
-			output.write("    ");
+			foreach (i; 0 .. indentLevel)
+			{
+				output.write("    ");
+			}
+		}
+
+		void indent()
+		{
+			indentLevel++;
+		}
+
+		void outdent()
+		{
+			indentLevel--;
 		}
 	}
 
-	void indent()
-	{
-		indentLevel++;
-	}
-
-	void outdent()
-	{
-		indentLevel--;
-	}
-
-	int indentLevel;
-
-	File output;
+	/// Tracks indentation while emitting the outline.
+	OutlineWriter writer;
 }

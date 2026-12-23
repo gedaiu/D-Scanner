@@ -8,10 +8,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : findToken;
 import dmd.tokens : TOK;
 
-/**
- * Requires unittests to be explicitly annotated with either @safe or @system
- */
-extern (C++) class ExplicitlyAnnotatedUnittestCheck(AST) : BaseAnalyzerDmd
+/// Requires each unittest to specify `@safe` or `@system`.
+extern (C++) final class ExplicitlyAnnotatedUnittestCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
     mixin AnalyzerInfo!"explicitly_annotated_unittests";
@@ -25,7 +23,7 @@ extern (C++) class ExplicitlyAnnotatedUnittestCheck(AST) : BaseAnalyzerDmd
 	{
 		import dmd.astenums : STC;
 
-		if (skipTests)
+		if (testCode == TestCode.skip)
 		{
 			return;
 		}

@@ -7,26 +7,26 @@ module dscanner.analysis.redundant_parens;
 
 import dscanner.analysis.base;
 
-/**
- * Checks for redundant parenthesis
- */
-extern (C++) class RedundantParenCheck(AST) : BaseAnalyzerDmd
+/// Flags redundant parentheses.
+extern (C++) final class RedundantParenCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"redundant_parens_check";
 
 	///
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.IfStatement s)
 	{
-		if (s.condition.parens)
+		if (!s.condition.parens)
 		{
-			addErrorMessage(cast(ulong) s.loc.linnum, cast(ulong) s.loc.charnum, KEY, MESSAGE);
+			return;
 		}
+
+		addErrorMessage(cast(ulong) s.loc.linnum, cast(ulong) s.loc.charnum, KEY, MESSAGE);
 	}
 
 private:

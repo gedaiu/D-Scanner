@@ -4,36 +4,26 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : SourceToken;
 import dmd.tokens : TOK;
 
-/**
- * Checks for selective (`import a : b;`) and renamed (`import r = a;`)
- * imports whose bound names never appear in the module. Plain imports can
- * not be checked without semantic analysis and are ignored.
- *
- * Known limitations: names are tracked module-wide rather than per scope,
- * and a template mixin defined in another module that uses an import from
- * its instantiation site is not seen, so that import is reported as unused.
- * Modules using string mixins, interpolated strings or `__traits` member
- * lookups are skipped, and any `foreach` counts as a use of the range
- * primitives.
- */
-extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
+/// Flags selective and renamed imports whose names are absent module-wide. External template mixins can hide uses.
+extern (C++) final class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
+	private alias VisibilityKind = AST.Visibility.Kind;
 	mixin AnalyzerInfo!"unused_imports_check";
 
 	enum string KEY = "dscanner.suspicious.unused_import";
 	enum string MESSAGE = "Imported symbol `%s` is never used.";
 	enum string FIX_NAME = "Remove unused import";
 
-	private ImportedName[] importNames;
-	private SelectiveList[] selectiveLists;
-	private SourceToken[] importTokens;
-	private ImportStatementSpan[] importStatements;
-	private bool isVisibleOutsideModule;
+	ImportedName[] importNames;
+	SelectiveList[] selectiveLists;
+	SourceToken[] importTokens;
+	ImportStatementSpan[] importStatements;
+	bool isVisibleOutsideModule;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.StaticForeachDeclaration declaration)
@@ -44,60 +34,59 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VisibilityDeclaration declaration)
 	{
-		import dmd.dsymbol : Visibility;
-
-		visitWithVisibility(declaration, declaration.visibility.kind >= Visibility.Kind.package_);
+		visitWithVisibility(declaration, declaration.visibility.kind);
 	}
 
 	override void visit(AST.ImportStatement statement)
 	{
-		visitWithVisibility(statement, false);
+		visitWithVisibility(statement, VisibilityKind.private_);
 	}
 
 	override void visit(AST.TemplateDeclaration declaration)
 	{
-		visitWithVisibility(declaration, declaration.ismixin);
+		visitWithVisibility(declaration, declaration.ismixin ? VisibilityKind.public_ : VisibilityKind.private_);
 	}
 
-	extern (D) private void visitWithVisibility(Node)(Node node, bool isVisible)
+	extern (D) private void visitWithVisibility(Node)(Node node, VisibilityKind visibility)
 	{
 		const wasVisible = isVisibleOutsideModule;
-		isVisibleOutsideModule = isVisible;
+		isVisibleOutsideModule = visibility >= VisibilityKind.package_;
 		super.visit(node);
 		isVisibleOutsideModule = wasVisible;
 	}
 
 	override void visit(AST.Import imported)
 	{
-		import std.algorithm.searching : countUntil, find;
 
 		if (isVisibleOutsideModule)
 		{
 			return;
 		}
 
-		const moduleName = importTokens.countUntil!(token => token.start == imported.loc.fileOffset);
+		const moduleName = ImportRemovals(this).moduleTokenAt(imported.loc.fileOffset);
 
 		if (moduleName < 0)
 		{
 			return;
 		}
 
-		const statement = importStatements.find!(span => span.contains(moduleName))[0];
-		const colon = importTokens[moduleName .. statement.last].countUntil!(token => token.value == TOK.colon);
+		const statement = ImportRemovals(this).statementContaining(moduleName);
+		const colon = ImportTokenScanner.tokenDistance(importTokens[moduleName .. statement.last], TOK.colon);
 		const firstBinding = moduleName + colon + 1;
 		const ownStart = imported.aliasId ? moduleName - 2 : moduleName;
 		const ownEnd = imported.aliases.length
-			? bindingEnd(firstBinding, imported.aliases)
-			: moduleName + importTokens[moduleName .. statement.last].countUntil!(token => token.value == TOK.comma)
-				.ifNegative(statement.last - moduleName);
+			? ImportRemovals(this).bindingEnd(firstBinding, imported.aliases)
+			: moduleName + ImportStatementSpan.ifNegative(
+				ImportTokenScanner.tokenDistance(importTokens[moduleName .. statement.last], TOK.comma),
+				statement.last - moduleName);
 		const isWholeStatement = statement.first == ownStart && statement.last == ownEnd;
-		auto statementRemoval = isWholeStatement ? removalOf(statement) : null;
+		auto statementRemoval = isWholeStatement ? ImportRemovals(this).removalOf(statement) : null;
 
 		if (imported.aliasId)
 		{
 			importNames ~= ImportedName(importTokens[moduleName - 2], imported.aliases.length
-				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start], "", FIX_NAME)]
+				? [AutoFix.replacement([importTokens[moduleName - 2].start, importTokens[moduleName].start],
+					"", FIX_NAME)]
 				: statementRemoval);
 		}
 
@@ -106,9 +95,12 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 		if (isList)
 		{
 			selectiveLists ~= SelectiveList(null, imported.aliasId ? null : statementRemoval);
+			selectiveLists[$ - 1].bindings.reserve(imported.aliases.length);
 		}
 
 		size_t binding = firstBinding;
+
+		importNames.reserve(importNames.length + imported.aliases.length);
 
 		foreach (index, renamed; imported.aliases)
 		{
@@ -117,102 +109,34 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 			if (isList)
 			{
 				selectiveLists[$ - 1].bindings ~= [importTokens[binding].start, importTokens[end - 1].end];
-				importNames ~= ImportedName(importTokens[binding], null, cast(ptrdiff_t) selectiveLists.length - 1, index);
+				importNames ~= ImportedName(importTokens[binding], null,
+					cast(ptrdiff_t) selectiveLists.length - 1, index);
 			}
 			else
 				importNames ~= ImportedName(importTokens[binding], imported.aliasId
-					? [AutoFix.replacement([importTokens[firstBinding - 2].end, importTokens[end - 1].end], "", FIX_NAME)]
+					? [AutoFix.replacement([importTokens[firstBinding - 2].end, importTokens[end - 1].end],
+						"", FIX_NAME)]
 					: statementRemoval);
 
 			binding = end + 1;
 		}
 	}
 
-	/// One removal per run of adjacent unused names in each selective list, so no two fixes overlap.
-	extern (D) private void attachListFixes(const bool[string] usedNames)
-	{
-		import std.algorithm : filter, find, map;
-		import std.array : array;
-
-		foreach (listIndex, list; selectiveLists)
-		{
-			auto names = importNames.filter!(imported => imported.list == listIndex);
-			bool[] isUnused = names.map!(imported => source[imported.name.start .. imported.name.end] !in usedNames).array;
-
-			foreach (run; unusedRuns(isUnused))
-			{
-				AutoFix[] fixes = run[0] == 0 && run[1] == isUnused.length
-					? list.wholeRemoval
-					: [AutoFix.replacement(run[1] == isUnused.length
-						? [list.bindings[run[0] - 1][1], list.bindings[run[1] - 1][1]]
-						: [list.bindings[run[0]][0], list.bindings[run[1]][0]], "", FIX_NAME)];
-				importNames.find!(imported => imported.list == listIndex && imported.position == run[0])
-					[0].fixes = fixes;
-			}
-		}
-	}
-
-	extern (D) private size_t bindingEnd(size_t firstBinding, ref typeof(AST.Import.aliases) aliases)
-	{
-		import std.algorithm.iteration : map, sum;
-
-		return firstBinding + aliases[].map!(renamed => renamed ? 4 : 2).sum - 1;
-	}
-
-	/// Deletes the statement, with its line when nothing else is on it. The line break before the
-	/// statement goes, not the one after, so the whitespace cleanup never reaches into the next line.
-	extern (D) private AutoFix[] removalOf(ImportStatementSpan statement)
-	{
-		size_t start = statement.keywordStart;
-
-		while (start > 0 && (source[start - 1] == ' ' || source[start - 1] == '\t'))
-		{
-			start--;
-		}
-
-		if (start > 0 && source[start - 1] != '\n')
-		{
-			return null;
-		}
-
-		size_t end = statement.semicolonEnd;
-
-		while (end < source.length && (source[end] == ' ' || source[end] == '\t'))
-		{
-			end++;
-		}
-
-		const isAloneOnLine = end >= source.length || source[end] == '\n' || source[end] == '\r';
-		const lineBreak = start >= 2 && source[start - 2] == '\r' ? 2 : 1;
-
-		if (isAloneOnLine && start >= lineBreak)
-		{
-			return [AutoFix.replacement([start - lineBreak, end], "", FIX_NAME)];
-		}
-
-		if (end < source.length && source[end] == '\n')
-		{
-			return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
-		}
-
-		return [AutoFix.replacement([statement.keywordStart, end], "", FIX_NAME)];
-	}
-
 	override void visit(AST.Module m)
 	{
 		import std.format : format;
 
-		auto scan = scanTokens(source);
+		auto scan = ImportTokenScanner.scanTokens(source);
 
 		if (scan.hidesNames)
 		{
 			return;
 		}
 
-		importTokens = scan.importTokens;
-		importStatements = scan.importStatements;
+		importTokens = scan.importTokens.data;
+		importStatements = scan.importStatements.data;
 		super.visit(m);
-		attachListFixes(scan.usedNames);
+		ImportRemovals(this).attachListFixes(scan.usedNames);
 
 		foreach (imported; importNames)
 		{
@@ -222,6 +146,122 @@ extern (C++) class UnusedImportsCheck(AST) : BaseAnalyzerDmd
 			{
 				addErrorMessage([imported.name.start, imported.name.end], KEY, MESSAGE.format(text), imported.fixes);
 			}
+		}
+	}
+
+	private extern (D) static struct ImportRemovals
+	{
+		UnusedImportsCheck analyzer;
+
+		ptrdiff_t moduleTokenAt(size_t offset)
+		{
+			foreach (index, token; analyzer.importTokens)
+			{
+				if (token.start == offset)
+				{
+					return index;
+				}
+			}
+
+			return -1;
+		}
+
+		ImportStatementSpan statementContaining(size_t tokenIndex)
+		{
+			foreach (statement; analyzer.importStatements)
+			{
+				if (statement.contains(tokenIndex))
+				{
+					return statement;
+				}
+			}
+
+			assert(0, "Import token has no enclosing statement");
+		}
+
+		/// One removal per run of adjacent unused names in each selective list, so no two fixes overlap.
+		void attachListFixes(const bool[string] usedNames)
+		{
+
+			void attachFixes(size_t listIndex, SelectiveList list)
+			{
+				auto isUnused = new bool[list.bindings.length];
+				auto names = new ImportedName*[list.bindings.length];
+
+				foreach (ref imported; analyzer.importNames)
+				{
+					if (imported.list == listIndex)
+					{
+						names[imported.position] = &imported;
+						isUnused[imported.position] = analyzer.source[imported.name.start
+							.. imported.name.end] !in usedNames;
+					}
+				}
+
+				foreach (run; SelectiveList.unusedRuns(isUnused))
+				{
+					AutoFix[] fixes = run[0] == 0 && run[1] == isUnused.length
+						? list.wholeRemoval
+						: [AutoFix.replacement(run[1] == isUnused.length
+							? [list.bindings[run[0] - 1][1], list.bindings[run[1] - 1][1]]
+							: [list.bindings[run[0]][0], list.bindings[run[1]][0]], "", FIX_NAME)];
+					names[run[0]].fixes = fixes;
+				}
+			}
+
+			foreach (listIndex, list; analyzer.selectiveLists)
+			{
+				attachFixes(listIndex, list);
+			}
+		}
+
+		size_t bindingEnd(size_t firstBinding, ref typeof(AST.Import.aliases) aliases)
+		{
+
+			size_t end = firstBinding;
+
+			foreach (renamed; aliases)
+			{
+				end += renamed ? 4 : 2;
+			}
+
+			return end - 1;
+		}
+
+		/// Removes a standalone import with its preceding line break so cleanup preserves indentation on the next line.
+		AutoFix[] removalOf(ImportStatementSpan statement)
+		{
+			size_t start = statement.keywordStart;
+
+			while (start > 0 && (analyzer.source[start - 1] == ' ' || analyzer.source[start - 1] == '\t'))
+			{
+				start--;
+			}
+
+			if (start > 0 && analyzer.source[start - 1] != '\n')
+			{
+				return null;
+			}
+
+			import dscanner.analysis.source_range : skipIndentation;
+
+			const end = skipIndentation(analyzer.source, statement.semicolonEnd);
+
+			const isAloneOnLine = end >= analyzer.source.length || analyzer.source[end] == '\n'
+				|| analyzer.source[end] == '\r';
+			const lineBreak = start >= 2 && analyzer.source[start - 2] == '\r' ? 2 : 1;
+
+			if (isAloneOnLine && start >= lineBreak)
+			{
+				return [AutoFix.replacement([start - lineBreak, end], "", FIX_NAME)];
+			}
+
+			if (end < analyzer.source.length && analyzer.source[end] == '\n')
+			{
+				return [AutoFix.replacement([start, end + 1], "", FIX_NAME)];
+			}
+
+			return [AutoFix.replacement([statement.keywordStart, end], "", FIX_NAME)];
 		}
 	}
 }
@@ -239,29 +279,31 @@ private struct SelectiveList
 {
 	size_t[2][] bindings;
 	AutoFix[] wholeRemoval;
-}
 
-/// The `[first, last)` positions of each run of consecutive `true` values.
-private size_t[2][] unusedRuns(const bool[] isUnused)
-{
-	size_t[2][] runs;
-
-	foreach (position, unused; isUnused)
+	/// The `[first, last)` positions of each run of consecutive `true` values.
+	static size_t[2][] unusedRuns(const bool[] isUnused)
 	{
-		if (!unused)
+		size_t[2][] runs;
+
+		runs.reserve(isUnused.length / 2 + 1);
+
+		foreach (position, unused; isUnused)
 		{
-			continue;
+			if (!unused)
+			{
+				continue;
+			}
+
+			if (runs.length && runs[$ - 1][1] == position)
+			{
+				runs[$ - 1][1] = position + 1;
+			}
+			else
+				runs ~= [position, position + 1];
 		}
 
-		if (runs.length && runs[$ - 1][1] == position)
-		{
-			runs[$ - 1][1] = position + 1;
-		}
-		else
-			runs ~= [position, position + 1];
+		return runs;
 	}
-
-	return runs;
 }
 
 /// An import statement, with its tokens at `importTokens[first .. last]`.
@@ -274,87 +316,111 @@ private struct ImportStatementSpan
 	{
 		return first <= tokenIndex && tokenIndex < last;
 	}
-}
 
-private size_t ifNegative(ptrdiff_t value, size_t fallback)
-{
-	return value < 0 ? fallback : value;
+	static size_t ifNegative(ptrdiff_t value, size_t fallback)
+	{
+		return value < 0 ? fallback : value;
+	}
 }
 
 private struct TokenScan
 {
+	import std.array : Appender;
+
 	bool hidesNames;
 	bool[string] usedNames;
-	SourceToken[] importTokens;
-	ImportStatementSpan[] importStatements;
+	Appender!(SourceToken[]) importTokens;
+	Appender!(ImportStatementSpan[]) importStatements;
 }
 
-private TokenScan scanTokens(const(char)[] source)
+private struct ImportTokenScanner
 {
-	import dscanner.analysis.source_range : tokensFrom;
-
-	TokenScan scan;
-	bool isInsideImport;
-	auto previous = SourceToken(TOK.semicolon);
-	auto beforePrevious = previous;
-
-	foreach (token; tokensFrom(source, 0))
+	static TokenScan scanTokens(const(char)[] source)
 	{
-		if (hidesNames(source, beforePrevious, previous, token))
-		{
-			return TokenScan(true);
-		}
+		import dscanner.analysis.source_range : tokensFrom;
 
-		if (previous.value == TOK.import_ && token.value != TOK.leftParenthesis)
-		{
-			isInsideImport = true;
-			scan.importStatements ~= ImportStatementSpan(previous.start, 0, scan.importTokens.length);
-		}
-		else if (token.value == TOK.semicolon && isInsideImport)
-		{
-			isInsideImport = false;
-			scan.importStatements[$ - 1].semicolonEnd = token.end;
-			scan.importStatements[$ - 1].last = scan.importTokens.length;
-		}
+			TokenScan scan;
+		bool isInsideImport;
+		auto previous = SourceToken(TOK.semicolon);
+		auto beforePrevious = previous;
 
-		if (isInsideImport)
+		foreach (token; tokensFrom(source, 0))
 		{
-			scan.importTokens ~= token;
-		}
-		else if (token.value == TOK.identifier)
-		{
-			scan.usedNames[source[token.start .. token.end].idup] = true;
-		}
-		else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_)
-		{
-			foreach (primitive; rangePrimitives)
+			if (hidesNames(source, beforePrevious, previous, token))
 			{
-				scan.usedNames[primitive] = true;
-		}
+				return TokenScan(hidesNames: true);
 			}
 
-		beforePrevious = previous;
-		previous = token;
+			if (previous.value == TOK.import_ && token.value != TOK.leftParenthesis)
+			{
+				isInsideImport = true;
+				scan.importStatements.put(ImportStatementSpan(previous.start, 0, scan.importTokens.data.length));
+			}
+			else if (token.value == TOK.semicolon && isInsideImport)
+			{
+				isInsideImport = false;
+				scan.importStatements.data[$ - 1].semicolonEnd = token.end;
+				scan.importStatements.data[$ - 1].last = scan.importTokens.data.length;
+			}
+
+			if (isInsideImport)
+			{
+				scan.importTokens.put(token);
+			}
+			else if (token.value == TOK.identifier)
+			{
+				scan.usedNames[source[token.start .. token.end].idup] = true;
+			}
+			else if (token.value == TOK.foreach_ || token.value == TOK.foreach_reverse_)
+			{
+				markRangePrimitives(scan.usedNames);
+			}
+
+			beforePrevious = previous;
+			previous = token;
+		}
+
+		return scan;
 	}
 
-	return scan;
+	static ptrdiff_t tokenDistance(const(SourceToken)[] tokens, TOK value)
+	{
+		foreach (index, token; tokens)
+		{
+			if (token.value == value)
+			{
+				return index;
+			}
+		}
+
+		return -1;
+	}
+
+	static bool hidesNames(const(char)[] source, SourceToken beforePrevious, SourceToken previous, SourceToken token)
+	{
+		import std.algorithm.searching : canFind;
+
+		const isStringMixin = previous.value == TOK.mixin_ && token.value == TOK.leftParenthesis;
+		const isTraits = beforePrevious.value == TOK.traits && previous.value == TOK.leftParenthesis;
+		const isMemberLookup = isTraits && memberLookupTraits.canFind(source[token.start .. token.end]);
+		return isStringMixin || isMemberLookup || token.value == TOK.interpolated;
+	}
 }
 
 /// `foreach` calls these implicitly, so an import of them is a use.
+private void markRangePrimitives(ref bool[string] usedNames)
+{
+	foreach (name; rangePrimitives)
+	{
+		usedNames[name] = true;
+	}
+}
+
 private immutable rangePrimitives = ["empty", "front", "popFront", "back", "popBack"];
 
 /// Traits that name a symbol through a string.
-private immutable memberLookupTraits = ["getMember", "hasMember", "getOverloads", "getVirtualMethods", "getVirtualFunctions"];
-
-private bool hidesNames(const(char)[] source, SourceToken beforePrevious, SourceToken previous, SourceToken token)
-{
-	import std.algorithm.searching : canFind;
-
-	const isStringMixin = previous.value == TOK.mixin_ && token.value == TOK.leftParenthesis;
-	const isTraits = beforePrevious.value == TOK.traits && previous.value == TOK.leftParenthesis;
-	const isMemberLookup = isTraits && memberLookupTraits.canFind(source[token.start .. token.end]);
-	return isStringMixin || isMemberLookup || token.value == TOK.interpolated;
-}
+private immutable memberLookupTraits = ["getMember", "hasMember", "getOverloads",
+	"getVirtualMethods", "getVirtualFunctions"];
 
 version (unittest)
 {

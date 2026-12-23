@@ -3,7 +3,7 @@ module dscanner.analysis.module_name_matches_file;
 import dscanner.analysis.base;
 
 /// Checks that the module declaration agrees with the path of the analysed file
-extern (C++) class ModuleNameMatchesFileCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class ModuleNameMatchesFileCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"module_name_matches_file_check";
@@ -45,16 +45,18 @@ extern (C++) class ModuleNameMatchesFileCheck(AST) : BaseAnalyzerDmd
 		}
 
 		moduleText = cast(const(char)[]) mod.src[0 .. $ - 1];
-		const moduleKeyword = findToken(moduleText, mod.md.loc.fileOffset, TOK.module_);
+		auto declaration = mod.md;
+		const moduleKeyword = findToken(moduleText, declaration.loc.fileOffset, TOK.module_);
 		const nameStart = findToken(moduleText, moduleKeyword.end, TOK.identifier).start;
 		addErrorMessage([nameStart, qualifiedNameEnd(moduleText, nameStart)], KEY,
 			format!MESSAGE(moduleName, fileName));
 	}
 }
 
+/// Tests whether the declared module name agrees with the source path.
 bool modulePathMatches(const(char)[] moduleName, string path)
 {
-	import std.algorithm.searching : any, endsWith;
+	import std.algorithm.searching : endsWith;
 	import std.array : replace;
 	import std.path : absolutePath, buildNormalizedPath, stripExtension;
 
@@ -62,8 +64,16 @@ bool modulePathMatches(const(char)[] moduleName, string path)
 	const expectedPath = moduleName.replace(".", "/");
 	const modulePath = path.replace("\\", "/").absolutePath.buildNormalizedPath.replace("\\", "/").stripExtension;
 	const packagePath = modulePath.endsWith(packageSuffix) ? modulePath[0 .. $ - packageSuffix.length] : modulePath;
-	return [modulePath, packagePath].any!(candidate => candidate == expectedPath
-		|| candidate.endsWith("/" ~ expectedPath));
+
+	foreach (candidate; [modulePath, packagePath])
+	{
+		if (candidate == expectedPath || candidate.endsWith("/" ~ expectedPath))
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 version (unittest)
@@ -71,11 +81,11 @@ version (unittest)
 	private void assertModuleWarnings(string path, string code)
 	{
 		import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
-		import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+		import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, TestProject;
 
 		StaticAnalysisConfig sac = disabledConfig();
 		sac.module_name_matches_file_check = Check.enabled;
-		assertAnalyzerWarningsDMDAt(path, code, sac);
+		assertAnalyzerWarningsDMD(code, sac, AnalysisPhase.syntax, TestProject(path));
 	}
 }
 
@@ -219,7 +229,6 @@ unittest
 
 	const previousDir = getcwd();
 	const root = buildPath(tempDir, "dscanner-module-name-test-" ~ thisProcessID.to!string);
-	const nestedDir = buildPath(root, "src", "dscanner", "analysis");
 	mkdir(root);
 	scope (exit)
 	{
@@ -227,6 +236,7 @@ unittest
 		rmdirRecurse(root);
 	}
 
+	const nestedDir = buildPath(root, "src", "dscanner", "analysis");
 	mkdirRecurse(nestedDir);
 	chdir(nestedDir);
 

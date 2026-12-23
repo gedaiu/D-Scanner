@@ -1,6 +1,7 @@
 module dscanner.analysis.base;
 
 import dparse.ast;
+import dscanner.analysis.source_range : SourcePositions;
 import std.array;
 import std.container;
 import std.string;
@@ -12,26 +13,59 @@ import dmd.visitor;
 import dmd.func;
 import core.stdc.string;
 
+/// Identifies the construct preceding an opening brace.
+enum BraceContext
+{
+	/// Apply the statement brace style.
+	statement,
+	/// Apply the function brace style.
+	functionDeclaration
+}
+
+/// Identifies the severity of a reported diagnostic.
+enum DiagnosticKind
+{
+	/// Report a lint finding.
+	warning,
+	/// Report an error.
+	error
+}
+
+/// Selects the analysis phase for a diagnostic check.
+enum AnalysisPhase
+{
+	/// Analyze the parsed module.
+	syntax,
+	/// Run semantic analysis before collecting warnings.
+	semantic
+}
+
+/// Controls whether an analyzer visits unittest code.
+enum TestCode
+{
+	/// Visit declarations inside unittests.
+	analyse,
+	/// Leave unittest bodies out of the analysis.
+	skip
+}
+
 ///
 struct AutoFix
 {
 	///
 	struct CodeReplacement
 	{
-		/// Byte index `[start, end)` within the file what text to replace.
-		/// `start == end` if text is only getting inserted.
+		/// Half-open byte range to replace. Equal offsets indicate an insertion.
 		size_t[2] range;
 
 		/// The new text to put inside the range. (empty to delete text)
 		string newText;
 	}
 
-	/// Context that the analyzer resolve method can use to generate the
-	/// resolved `CodeReplacement` with.
+	/// Analyzer-specific context for resolving replacements on demand.
 	struct ResolveContext
 	{
-		/// Arbitrary analyzer-defined parameters. May grow in the future with
-		/// more items.
+		/// Numeric arguments interpreted by the analyzer.
 		ulong[3] params;
 
 		/// For dynamically sized data, may contain binary data.
@@ -41,13 +75,7 @@ struct AutoFix
 	/// Display name for the UI.
 	string name;
 
-	/// Either code replacements, sorted by range start, never overlapping, or a
-	/// context that can be passed to `BaseAnalyzer.resolveAutoFix` along with
-	/// the message key from the parent `Message` object.
-	///
-	/// `CodeReplacement[]` should be applied to the code in reverse, otherwise
-	/// an offset to the following start indices must be calculated and be kept
-	/// track of.
+	/// Sorted, disjoint edits to apply in reverse order, or context to resolve using the message key.
 	SumType!(CodeReplacement[], ResolveContext) replacements;
 
 	invariant
@@ -55,15 +83,20 @@ struct AutoFix
 		replacements.match!(
 			(const CodeReplacement[] replacement)
 			{
-				import std.algorithm : all, isSorted;
+				import std.algorithm : isSorted;
 
-				assert(replacement.all!"a.range[0] <= a.range[1]");
+				foreach (change; replacement)
+				{
+					assert(change.range[0] <= change.range[1]);
+				}
+
 				assert(replacement.isSorted!"a.range[0] < b.range[0]");
 			},
 			(_) {}
 		);
 	}
 
+	/// Records the context needed to compute an edit on demand.
 	static AutoFix resolveLater(string name, ulong[3] params, string extraInfo = null)
 	{
 		AutoFix ret;
@@ -72,6 +105,7 @@ struct AutoFix
 		return ret;
 	}
 
+	/// Replaces the bytes between two source offsets.
 	static AutoFix replacement(size_t tokenStart, size_t tokenEnd, string newText, string name)
 	{
 		AutoFix ret;
@@ -82,6 +116,7 @@ struct AutoFix
 		return ret;
 	}
 
+	/// Replaces a half-open source range.
 	static AutoFix replacement(size_t[2] range, string newText, string name)
 	{
 		AutoFix ret;
@@ -92,6 +127,7 @@ struct AutoFix
 		return ret;
 	}
 
+	/// Inserts text without consuming source bytes.
 	static AutoFix insertionAt(size_t index, string content, string name = null)
 	{
 		assert(content.length > 0, "generated auto fix inserting text without content");
@@ -107,6 +143,7 @@ struct AutoFix
 		return ret;
 	}
 
+	/// Combines the edits from two fixes into one suggestion.
 	AutoFix concat(AutoFix other) const
 	{
 		import std.algorithm : sort;
@@ -122,6 +159,7 @@ struct AutoFix
 		return ret;
 	}
 
+	/// Returns the concrete edits or fails if the fix still needs resolution.
 	CodeReplacement[] expectReplacements(
 		string errorMsg = "Expected available code replacements, not something to resolve later"
 	) @safe pure nothrow @nogc
@@ -142,6 +180,7 @@ struct AutoFix
 		);
 	}
 
+	/// Returns the concrete edits of a read-only fix.
 	const(CodeReplacement[]) expectReplacements(
 		string errorMsg = "Expected available code replacements, not something to resolve later"
 	) const @safe pure nothrow @nogc
@@ -166,8 +205,10 @@ struct AutoFix
 /// Formatting style for autofix generation (only available for resolve autofix)
 struct AutoFixFormatting
 {
+	/// Sentinel used when no formatting settings are available.
 	enum AutoFixFormatting invalid = AutoFixFormatting(BraceStyle.invalid, null, 0, null);
 
+	/// Placement of opening braces in generated edits.
 	enum BraceStyle
 	{
 		/// invalid, shouldn't appear in usable configs
@@ -196,26 +237,24 @@ struct AutoFixFormatting
 
 	invariant
 	{
-		import std.algorithm : all;
+		import std.string : strip;
 
-		assert(!indentation.length
-			|| indentation == "\t"
-			|| indentation.all!(c => c == ' '));
+		assert(indentation == "\t" || indentation.strip(" ").length == 0);
 	}
 
-	string getWhitespaceBeforeOpeningBrace(string lastLineIndent, bool isFuncDecl) pure nothrow @safe const
+	string getWhitespaceBeforeOpeningBrace(string lastLineIndent, BraceContext context) pure nothrow @safe const
 	{
 		final switch (braceStyle)
 		{
 		case BraceStyle.invalid:
 			assert(false, "invalid formatter config");
 		case BraceStyle.knr:
-			if (isFuncDecl)
+			if (context == BraceContext.functionDeclaration)
 			{
 				goto case BraceStyle.allman;
 			}
-			else
-				goto case BraceStyle.otbs;
+
+			goto case BraceStyle.otbs;
 		case BraceStyle.otbs:
 		case BraceStyle.stroustrup:
 			return " ";
@@ -225,15 +264,10 @@ struct AutoFixFormatting
 	}
 }
 
-/// A diagnostic message. Each message defines one issue in the file, which
-/// consists of one or more squiggly line ranges within the code, as well as
-/// human readable descriptions and optionally also one or more automatic code
-/// fixes that can be applied.
+/// A diagnostic with source ranges, a description and optional fixes.
 struct Message
 {
-	/// A squiggly line range within the code. May be the issue itself if it's
-	/// the `diagnostic` member or supplemental information that can aid the
-	/// user in resolving the issue.
+	/// The primary source range or a related location that helps explain the issue.
 	struct Diagnostic
 	{
 		/// Name of the file where the warning was triggered.
@@ -254,14 +288,17 @@ struct Message
 		deprecated("Use startLine instead") alias line = startLine;
 		deprecated("Use startColumn instead") alias column = startColumn;
 
+		/// Builds a diagnostic spanning columns on one line.
 		static Diagnostic from(string fileName, size_t[2] index, size_t line, size_t[2] columns, string message)
 		{
 			return Message.Diagnostic(fileName, index[0], index[1], line, line, columns[0], columns[1], message);
 		}
 
-		static Diagnostic from(string fileName, size_t[2] index, size_t[2] lines, size_t[2] columns, string message)
+		/// Builds a diagnostic from offsets and their mapped source positions.
+		static Diagnostic from(string fileName, size_t[2] index, SourcePositions positions, string message)
 		{
-			return Message.Diagnostic(fileName, index[0], index[1], lines[0], lines[1], columns[0], columns[1], message);
+			return Message.Diagnostic(fileName, index[0], index[1], positions.lines[0],
+				positions.lines[1], positions.columns[0], positions.columns[1], message);
 		}
 	}
 
@@ -277,21 +314,18 @@ struct Message
 	/// Check name
 	string checkName;
 
-	/// Either immediate code changes that can be applied or context to call
-	/// the `BaseAnalyzer.resolveAutoFix` method with.
+	/// Suggested edits or context for resolving them on demand.
 	AutoFix[] autofixes;
 
+	/// Creates a message at a single source position.
 	this(string fileName, size_t line, size_t column, string key = null, string message = null, string checkName = null)
 	{
-		diagnostic.fileName = fileName;
-		diagnostic.startLine = diagnostic.endLine = line;
-		diagnostic.startColumn = diagnostic.endColumn = column;
-		diagnostic.message = message;
-		this.key = key;
-		this.checkName = checkName;
+		this(fileName, line, column, key, message, checkName, null);
 	}
 
-	this(string fileName, size_t line, size_t column, string key = null, string message = null, string checkName = null, AutoFix[] autofixes = null)
+	/// Creates a message at a single source position.
+	this(string fileName, size_t line, size_t column, string key = null, string message = null,
+		string checkName = null, AutoFix[] autofixes = null)
 	{
 		diagnostic.fileName = fileName;
 		diagnostic.startLine = diagnostic.endLine = line;
@@ -302,6 +336,7 @@ struct Message
 		this.autofixes = autofixes;
 	}
 
+	/// Associates a source diagnostic with its originating check.
 	this(Diagnostic diagnostic, string key = null, string checkName = null, AutoFix[] autofixes = null)
 	{
 		this.diagnostic = diagnostic;
@@ -310,7 +345,9 @@ struct Message
 		this.autofixes = autofixes;
 	}
 
-	this(Diagnostic diagnostic, Diagnostic[] supplemental, string key = null, string checkName = null, AutoFix[] autofixes = null)
+	/// Creates a diagnostic with related locations and suggested edits.
+	this(Diagnostic diagnostic, Diagnostic[] supplemental, string key = null,
+		string checkName = null, AutoFix[] autofixes = null)
 	{
 		this.diagnostic = diagnostic;
 		this.supplemental = supplemental;
@@ -322,14 +359,12 @@ struct Message
 	alias diagnostic this;
 }
 
+/// Orders diagnostics by starting line and column.
 enum comparitor = q{ a.startLine < b.startLine || (a.startLine == b.startLine && a.startColumn < b.startColumn) };
 
 alias MessageSet = RedBlackTree!(Message, comparitor, true);
 
-/**
- * Should be present in all visitors to specify the name of the check
- *  done by a patricular visitor
- */
+/// Associates a visitor with its configuration key.
 mixin template AnalyzerInfo(string checkName)
 {
 	enum string name = checkName;
@@ -340,30 +375,26 @@ mixin template AnalyzerInfo(string checkName)
 	}
 }
 
-/**
- * Visitor that implements the AST traversal logic.
- * Supports collecting error messages
- */
-extern(C++) class BaseAnalyzerDmd : SemanticTimeTransitiveVisitor
+/// Traverses the DMD syntax tree and collects diagnostics.
+extern(C++) abstract class BaseAnalyzerDmd : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
-	extern(D) this(string fileName, bool skipTests = false)
+	/// Sets up the check for one source file with the requested unittest policy.
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
 		this.fileName = fileName;
-		this.skipTests = skipTests;
+		this.testCode = testCode;
 		_messages = new MessageSet;
 	}
 
-	/**
-	 * Ensures that template AnalyzerInfo is instantiated in all classes
-	 *  deriving from this class
-	 */
+	/// Returns: The check name supplied by the derived visitor's `AnalyzerInfo` mixin.
 	extern(D) string getName()
 	{
 		assert(0);
 	}
 
+	/// Returns the diagnostics collected while visiting the file.
 	extern(D) Message[] messages()
 	{
 		return _messages[].array;
@@ -371,13 +402,29 @@ extern(C++) class BaseAnalyzerDmd : SemanticTimeTransitiveVisitor
 
 	override void visit(UnitTestDeclaration ud)
 	{
-		if (!skipTests)
+		if (testCode == TestCode.skip)
 		{
-			super.visit(ud);
+			return;
 		}
+
+		super.visit(ud);
 	}
 
 protected:
+	extern (D) void reportUnused(Scope)(Scope declarations, string key, string message)
+	{
+		import std.format : format;
+
+		foreach (declaration; declarations.byValue)
+		{
+			if (declaration.isUsed)
+			{
+				continue;
+			}
+
+			addErrorMessage(declaration.range, key, message.format(declaration.name));
+		}
+	}
 
 	extern (D) void addErrorMessage(size_t line, size_t column, string key, string message)
 	{
@@ -389,17 +436,9 @@ protected:
 		_messages.insert(Message(fileName, line, column, key, message, getName(), autofixes));
 	}
 
-	extern (D) void addErrorMessage(size_t[2] index, size_t[2] lines, size_t[2] columns, string key, string message)
+	extern (D) void addErrorMessage(Message.Diagnostic diagnostic, string key, AutoFix[] autofixes = null)
 	{
-		auto diag = Message.Diagnostic.from(fileName, index, lines, columns, message);
-		_messages.insert(Message(diag, key, getName()));
-	}
-
-	extern (D) void addErrorMessage(size_t[2] index, size_t[2] lines, size_t[2] columns,
-		string key, string message, AutoFix[] autofixes)
-	{
-		auto diag = Message.Diagnostic.from(fileName, index, lines, columns, message);
-		_messages.insert(Message(diag, key, getName(), autofixes));
+		_messages.insert(Message(diagnostic, key, getName(), autofixes));
 	}
 
 	/// Reports a diagnostic covering the source bytes `[offsets[0], offsets[1])`.
@@ -421,7 +460,7 @@ protected:
 		import dscanner.analysis.source_range : positionsOf;
 
 		const positions = positionsOf(source, offsets);
-		return Message.Diagnostic.from(fileName, offsets, positions.lines, positions.columns, message);
+		return Message.Diagnostic.from(fileName, offsets, positions, message);
 	}
 
 	/// Offsets of the first identifier spelled `name` at or after `offset`.
@@ -452,13 +491,11 @@ protected:
 		return _source[0 .. $ - 1];
 	}
 
-	extern (D) private const(char)[] _source;
+	extern (D) const(char)[] _source;
 
-	extern (D) bool skipTests;
+	extern (D) TestCode testCode;
 
-	/**
-	 * The file name
-	 */
+	/// Path to the source file under analysis.
 	extern (D) string fileName;
 
 	extern (D) MessageSet _messages;
@@ -475,20 +512,20 @@ protected:
 
 		auto atts = userAtt.atts;
 
-		if (atts !is null && (*(atts)).length > 0)
+		if (!atts || !atts.length)
 		{
-			if (auto att = (*(atts))[0].isStringExp())
-			{
-				string attStr = cast(string) att.toStringz();
-
-				if (attStr.startsWith("nolint") && attStr.indexOf(key) > 0)
-				{
-					return true;
-				}
-			}
+			return false;
 		}
 
-		return false;
+		auto att = (*atts)[0].isStringExp();
+
+		if (!att)
+		{
+			return false;
+		}
+
+		string attStr = cast(string) att.toStringz();
+		return attStr.startsWith("nolint") && attStr.indexOf(key) > 0;
 	}
 }
 
@@ -507,27 +544,19 @@ extern (D) void acceptStaticForeachOperands(StaticForeach, Visitor)(StaticForeac
 }
 
 /// Collects the import aliases and selective renames of one scope; nested functions keep their own.
-extern (C++) class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
+extern (C++) final class ImportAliasCollector(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
 	string[] moduleAliases;
 	string[string] renamedImports;
-	private bool entersFunction;
-
-	extern (D) this(bool entersFunction)
-	{
-		this.entersFunction = entersFunction;
-	}
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
-		if (!entersFunction)
-		{
-			return;
-		}
+	}
 
-		entersFunction = false;
+	extern (D) void collectFunctionImports(AST.FuncDeclaration func)
+	{
 		super.visitFuncBody(func);
 	}
 
@@ -565,6 +594,8 @@ extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 	{
 		string[] path;
 
+		path.reserve(imported.packages.length + 1);
+
 		foreach (package_; imported.packages)
 		{
 			path ~= package_.toString().idup;
@@ -572,4 +603,175 @@ extern (C++) class ImportedModuleCollector(AST) : SemanticTimeTransitiveVisitor
 
 		modules ~= path ~ imported.id.toString().idup;
 	}
+}
+
+/// Imports of one scope, leaving out those local to the functions and blocks nested in it
+extern (C++) package final class ScopeImportCollector(AST) : ImportedModuleCollector!AST
+{
+	alias visit = ImportedModuleCollector!AST.visit;
+
+	override void visit(AST.FuncDeclaration) {}
+
+	override void visit(AST.ScopeStatement) {}
+
+	override void visit(AST.TemplateDeclaration declaration)
+	{
+		if (isEponymousFunction(declaration))
+		{
+			return;
+		}
+
+		super.visit(declaration);
+	}
+
+	private static bool isEponymousFunction(AST.TemplateDeclaration declaration)
+	{
+		if (declaration.members is null || declaration.members.length != 1)
+		{
+			return false;
+		}
+
+		auto member = (*declaration.members)[0];
+		return member.ident == declaration.ident && member.isFuncDeclaration() !is null;
+	}
+}
+
+/// The aggregate or function wrapped by a single-member template.
+package auto eponymousClassOrFunction(Template)(Template declaration)
+{
+	auto member = singleTemplateMember(declaration);
+	const isClassOrFunction = member && (member.isAggregateDeclaration() || member.isFuncDeclaration());
+	return isClassOrFunction ? member : null;
+}
+
+package bool isUnittestCondition(Conditional)(Conditional declaration)
+{
+	auto condition = declaration.condition ? declaration.condition.isVersionCondition() : null;
+	return condition && condition.ident && condition.ident.toString() == "unittest";
+}
+
+package bool isPlaceholderName(string name)
+{
+	foreach (character; name)
+	{
+		if (character != '_')
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+package string[] configuredNames(string names)
+{
+	import std.algorithm : splitter;
+	import std.array : appender;
+	import std.string : strip;
+
+	auto result = appender!(string[])();
+
+	foreach (entry; names.splitter(','))
+	{
+		auto name = entry.strip;
+
+		if (name.length)
+		{
+			result.put(name);
+		}
+	}
+
+	return result.data;
+}
+
+package void visitTypeArguments(alias visitName, Arguments)(Arguments arguments)
+{
+	import dmd.dtemplate : isType;
+
+	if (!arguments)
+	{
+		return;
+	}
+
+	foreach (argument; (*arguments)[])
+	{
+		auto type = isType(argument);
+
+		if (type is null)
+		{
+			continue;
+		}
+
+		if (auto identifier = type.isTypeIdentifier())
+		{
+			visitName(identifier);
+		}
+	}
+}
+
+package string calleeName(Expression)(Expression callee)
+{
+	if (auto identifier = callee.isIdentifierExp())
+	{
+		return identifier.ident.toString().idup;
+	}
+
+	if (auto access = callee.isDotIdExp())
+	{
+		return access.ident.toString().idup;
+	}
+
+	if (auto templated = callee.isDotTemplateInstanceExp())
+	{
+		return templated.ti.name.toString().idup;
+	}
+
+	auto scoped = callee.isScopeExp();
+	auto instance = scoped ? scoped.sds.isTemplateInstance() : null;
+	return instance ? instance.name.toString().idup : null;
+}
+
+package struct ImportAliases(AST)
+{
+	string[] modules;
+	string[string] renames;
+
+	void collect(AST.Module mod)
+	{
+		auto collector = new ImportAliasCollector!AST();
+		mod.accept(collector);
+		modules = collector.moduleAliases;
+		renames = collector.renamedImports;
+	}
+
+	ImportAliases withFunction(AST.FuncDeclaration func)
+	{
+		auto collector = new ImportAliasCollector!AST();
+		collector.collectFunctionImports(func);
+		auto combined = ImportAliases(modules ~ collector.moduleAliases, renames.dup);
+
+		foreach (written, original; collector.renamedImports)
+		{
+			combined.renames[written] = original;
+		}
+
+		return combined;
+	}
+}
+
+package auto eponymousFunction(Declaration)(Declaration declaration)
+{
+	auto member = eponymousMember(declaration);
+	return member ? member.isFuncDeclaration() : null;
+}
+
+package auto eponymousMember(Declaration)(Declaration declaration)
+{
+	auto member = singleTemplateMember(declaration);
+	return member && member.ident == declaration.ident ? member : null;
+}
+
+package auto singleTemplateMember(Declaration)(Declaration declaration)
+{
+	return declaration.members && declaration.members.length == 1 ? (*declaration.members)[0] : null;
 }

@@ -6,10 +6,12 @@
 module dscanner.analysis.lambda_return_check;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : lexFileTokens;
 import dmd.tokens : Token, TOK;
 import dscanner.analysis.source_range : findToken;
 
-extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
+/// Reports ambiguous return syntax in lambda bodies.
+extern (C++) final class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"lambda_return_check";
@@ -17,41 +19,16 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 	private enum KEY = "dscanner.confusing.lambda_returns_lambda";
 	private enum MSG = "This lambda returns a lambda. Add parenthesis to clarify.";
 
-	private Token[] tokens;
+	Token[] tokens;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		lexFile();
-	}
-
-	private void lexFile()
-	{
-		import dscanner.utils : readFile;
-		import dmd.errorsink : ErrorSinkNull;
-		import dmd.globals : global;
-		import dmd.lexer : Lexer;
-
-		auto bytes = readFile(fileName) ~ '\0';
-		__gshared ErrorSinkNull errorSinkNull;
-
-		if (!errorSinkNull)
-		{
-			errorSinkNull = new ErrorSinkNull;
-		}
-
-		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0, errorSinkNull, &global.compileEnv);
-
-		while (lexer.nextToken() != TOK.endOfFile)
-		{
-			tokens ~= lexer.token;
-		}
+		super(fileName, testCode);
+		tokens = lexFileTokens(fileName);
 	}
 
 	override void visit(AST.FuncLiteralDeclaration lambda)
 	{
-		import std.algorithm.iteration : filter;
-		import std.algorithm.searching : canFind, find;
 
 		super.visit(lambda);
 
@@ -60,35 +37,23 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		auto lambdaRange = tokens.filter!(t => t.loc.fileOffset > lambda.loc.fileOffset)
-			.filter!(t => t.loc.fileOffset < lambda.endloc.fileOffset);
-		auto tokenRange = lambdaRange.find!(t => t.value == TOK.goesTo);
+		const start = arrowBeforeBody(tokens, lambda.loc.fileOffset, lambda.endloc.fileOffset);
 
-		if (!tokenRange.canFind!(t => t.value == TOK.leftCurly))
+		if (start == size_t.max)
 		{
 			return;
 		}
 
-		if (!tokenRange.canFind!(t => t.value == TOK.leftParenthesis))
-		{
-			auto start = tokenRange.front.loc.fileOffset;
-			AutoFix fix0;
-			auto firstParam = (*(lambda.getParameterList().parameters))[0];
+		auto firstParam = (*(lambda.getParameterList().parameters))[0];
+		auto removeArrow = AutoFix.replacement(start, start + 3, "", "Remove arrow (use function body)");
+		auto fix = hasParensOnParams(firstParam) ? removeArrow : AutoFix.insertionAt(firstParam.loc.fileOffset, "(")
+			.concat(AutoFix.insertionAt(start - 1, ")"))
+			.concat(removeArrow);
 
-			if (hasParensOnParams((*(lambda.getParameterList().parameters))[0]))
-			{
-				fix0 = AutoFix.replacement(start, start + 3, "", "Remove arrow (use function body)");
-			}
-			else
-				fix0 = AutoFix.insertionAt(firstParam.loc.fileOffset, "(")
-					.concat(AutoFix.insertionAt(start - 1, ")"))
-					.concat(AutoFix.replacement(start, start + 3, "", "Remove arrow (use function body)"));
-
-			addErrorMessage(
-				[lambda.loc.fileOffset, findToken(source, start, TOK.leftCurly).end], KEY, MSG,
-				[fix0, AutoFix.insertionAt(start + 2, " ()")]
-			);
-		}
+		addErrorMessage(
+			[lambda.loc.fileOffset, findToken(source, start, TOK.leftCurly).end], KEY, MSG,
+			[fix, AutoFix.insertionAt(start + 2, " ()")]
+		);
 	}
 
 	private bool hasParensOnParams(AST.Parameter param)
@@ -107,6 +72,37 @@ extern (C++) class LambdaReturnCheck(AST) : BaseAnalyzerDmd
 
 		return tokens[idx - 1].value == TOK.leftParenthesis && tokens[idx - 2].value == TOK.leftParenthesis;
 	}
+}
+
+private size_t arrowBeforeBody(Token[] tokens, size_t begin, size_t end)
+{
+	size_t arrow = size_t.max;
+	bool hasBrace;
+
+	foreach (token; tokens)
+	{
+		const offset = token.loc.fileOffset;
+
+		if (offset <= begin || offset >= end)
+		{
+			continue;
+		}
+
+		if (arrow == size_t.max)
+		{
+			arrow = token.value == TOK.goesTo ? offset : size_t.max;
+			continue;
+		}
+
+		if (token.value == TOK.leftParenthesis)
+		{
+			return size_t.max;
+		}
+
+		hasBrace |= token.value == TOK.leftCurly;
+	}
+
+	return hasBrace ? arrow : size_t.max;
 }
 
 unittest

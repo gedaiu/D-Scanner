@@ -15,7 +15,7 @@ import std.array;
 import std.conv;
 import std.file : mkdirRecurse;
 import std.functional : toDelegate;
-import std.path : dirName;
+import std.path : buildPath, dirName;
 import std.range;
 import std.stdio;
 
@@ -80,6 +80,32 @@ import dmd.frontend;
 import dmd.globals : global;
 import std.exception : enforce;
 
+/// Selects the output format for parser diagnostics.
+enum DiagnosticOutput
+{
+	/// Write formatted diagnostics.
+	text,
+	/// Write JSON diagnostics.
+	json
+}
+
+/// Selects how to handle a diagnostic with one fix.
+enum SingleFix
+{
+	/// Prompt for a choice.
+	prompt,
+	/// Apply the single available fix.
+	apply
+}
+
+/// Controls terminal coloring of diagnostic output.
+private enum ColorOutput
+{
+	plain,
+	ansi
+}
+
+/// Whether the next JSON diagnostic starts the output list.
 bool first = true;
 
 version (unittest)
@@ -87,12 +113,15 @@ version (unittest)
 else
 	enum ut = false;
 
+/// Discards parser diagnostics when a caller requests silent parsing.
 void doNothing(string, size_t, size_t, string, bool)
 {
 }
 
+/// Default layout of text diagnostics.
 immutable string defaultErrorFormat = "{filepath}({line}:{column})[{type}]: {message}";
 
+/// Maps named output formats to their format strings.
 string[string] errorFormatMap()
 {
 	static string[string] ret;
@@ -100,8 +129,10 @@ string[string] errorFormatMap()
 	if (ret is null)
 	{
 		ret = [
-			"github": "::{type2} file={filepath},line={line},endLine={endLine},col={column},endColumn={endColumn},title={Type2} ({name})::{message}",
-			"pretty": "\x1B[1m{filepath}({line}:{column}): {Type2}: \x1B[0m{message} \x1B[2m({name})\x1B[0m{context}{supplemental}",
+			"github": "::{type2} file={filepath},line={line},endLine={endLine},col={column},"
+				~ "endColumn={endColumn},title={Type2} ({name})::{message}",
+			"pretty": "\x1B[1m{filepath}({line}:{column}): {Type2}: \x1B[0m{message} "
+				~ "\x1B[2m({name})\x1B[0m{context}{supplemental}",
 			"digitalmars": "{filepath}({line},{column}): {Type2}: {message}",
 		];
 	}
@@ -109,31 +140,47 @@ string[string] errorFormatMap()
 	return ret;
 }
 
-void messageFunction(Message message, bool isError)
+/// Prints a diagnostic using the default layout.
+void messageFunction(Message message, DiagnosticKind kind)
 {
-	messageFunctionFormat(defaultErrorFormat, message, isError);
+	messageFunctionFormat(defaultErrorFormat, message, kind);
 }
 
-void messageFunctionFormat(string format, Message message, bool isError, scope const(ubyte)[] code = null)
+/// Renders a diagnostic and its related locations with a format string.
+void messageFunctionFormat(string format, Message message, DiagnosticKind kind, scope const(ubyte)[] code = null)
 {
-	bool color = format.canFind("\x1B[");
+	const color = format.canFind("\x1B[") ? ColorOutput.ansi : ColorOutput.plain;
 
-	if (color)
+	if (color == ColorOutput.ansi)
 	{
 		version (Windows)
 			enableColoredOutput();
 	}
 
-	auto s = format.formatBase(message.diagnostic, code, color);
+	struct DiagnosticType
+	{
+		string name;
+		string colorCode;
+	}
 
-	string formatType(string s, string type, string colorCode)
+	string formatType(string pattern, DiagnosticType diagnosticType)
 	{
 		import std.ascii : toUpper;
-		import std.string : representation;
 
 		string upperFirst(string s) { return s[0].toUpper ~ s[1 .. $]; }
-		string upper(string s) { return s.representation.map!(a => toUpper(cast(char) a)).array; }
+		string upper(string text)
+		{
+			auto result = text.dup;
 
+			foreach (ref character; result)
+			{
+				character = toUpper(character);
+			}
+
+			return result.idup;
+		}
+
+		const type = diagnosticType.name;
 		string type2 = type;
 
 		if (type2 == "warn")
@@ -141,23 +188,34 @@ void messageFunctionFormat(string format, Message message, bool isError, scope c
 			type2 = "warning";
 		}
 
-		s = s.replace("{type}", color ? (colorCode ~ type ~ "\x1B[m") : type);
-		s = s.replace("{Type}", color ? (colorCode ~ upperFirst(type) ~ "\x1B[m") : upperFirst(type));
-		s = s.replace("{TYPE}", color ? (colorCode ~ upper(type) ~ "\x1B[m") : upper(type));
-		s = s.replace("{type2}", color ? (colorCode ~ type2 ~ "\x1B[m") : type2);
-		s = s.replace("{Type2}", color ? (colorCode ~ upperFirst(type2) ~ "\x1B[m") : upperFirst(type2));
-		s = s.replace("{TYPE2}", color ? (colorCode ~ upper(type2) ~ "\x1B[m") : upper(type2));
+		const colorCode = diagnosticType.colorCode;
+		auto s = pattern.replace("{type}", color == ColorOutput.ansi ? (colorCode ~ type ~ "\x1B[m") : type);
+		s = s.replace("{Type}", color == ColorOutput.ansi ? (colorCode ~ upperFirst(type) ~ "\x1B[m")
+			: upperFirst(type));
+		s = s.replace("{TYPE}", color == ColorOutput.ansi ? (colorCode ~ upper(type) ~ "\x1B[m") : upper(type));
+		s = s.replace("{type2}", color == ColorOutput.ansi ? (colorCode ~ type2 ~ "\x1B[m") : type2);
+		s = s.replace("{Type2}", color == ColorOutput.ansi ? (colorCode ~ upperFirst(type2) ~ "\x1B[m")
+			: upperFirst(type2));
+		s = s.replace("{TYPE2}", color == ColorOutput.ansi ? (colorCode ~ upper(type2) ~ "\x1B[m") : upper(type2));
 
 		return s;
 	}
 
-	s = formatType(s, isError ? "error" : "warn", isError ? "\x1B[31m" : "\x1B[33m");
+	auto s = DiagnosticFormat(message.diagnostic).formatBase(format, code, color);
+	const diagnosticType = kind == DiagnosticKind.error
+		? DiagnosticType("error", "\x1B[31m") : DiagnosticType("warn", "\x1B[33m");
+	s = formatType(s, diagnosticType);
 	s = s.replace("{name}", message.checkName);
-	s = s.replace("{supplemental}", message.supplemental.map!(a => "\n\t"
-		~ formatType(format.formatBase(a, code, color), "hint", "\x1B[35m")
-			.replace("{name}", "").replace("{supplemental}", "")
-			.replace("\n", "\n\t"))
-		.join());
+	auto hints = appender!string();
+
+	foreach (hint; message.supplemental)
+	{
+		hints.put("\n\t");
+		hints.put(formatType(DiagnosticFormat(hint).formatBase(format, code, color), DiagnosticType("hint", "\x1B[35m"))
+			.replace("{name}", "").replace("{supplemental}", "").replace("\n", "\n\t"));
+	}
+
+	s = s.replace("{supplemental}", hints.data);
 
 	writefln("%s", s);
 }
@@ -201,80 +259,87 @@ void enableColoredOutput()
 	}
 }
 
-private string formatBase(string format, Message.Diagnostic diagnostic, scope const(ubyte)[] code, bool color)
+private struct DiagnosticFormat
 {
-	auto s = format;
-	s = s.replace("{filepath}", diagnostic.fileName);
-	s = s.replace("{line}", to!string(diagnostic.startLine));
-	s = s.replace("{column}", to!string(diagnostic.startColumn));
-	s = s.replace("{startIndex}", to!string(diagnostic.startIndex));
-	s = s.replace("{endLine}", to!string(diagnostic.endLine));
-	s = s.replace("{endColumn}", to!string(diagnostic.endColumn));
-	s = s.replace("{endIndex}", to!string(diagnostic.endIndex));
-	s = s.replace("{message}", diagnostic.message);
-	s = s.replace("{context}", diagnostic.formatContext(cast(const(char)[]) code, color));
-	return s;
-}
+	Message.Diagnostic diagnostic;
 
-private string formatContext(Message.Diagnostic diagnostic, scope const(char)[] code, bool color)
-{
-	import std.string : indexOf, lastIndexOf;
+	string formatBase(string format, scope const(ubyte)[] code, ColorOutput color)
+	{
+		auto s = format;
+		s = s.replace("{filepath}", diagnostic.fileName);
+		s = s.replace("{line}", to!string(diagnostic.startLine));
+		s = s.replace("{column}", to!string(diagnostic.startColumn));
+		s = s.replace("{startIndex}", to!string(diagnostic.startIndex));
+		s = s.replace("{endLine}", to!string(diagnostic.endLine));
+		s = s.replace("{endColumn}", to!string(diagnostic.endColumn));
+		s = s.replace("{endIndex}", to!string(diagnostic.endIndex));
+		s = s.replace("{message}", diagnostic.message);
+		s = s.replace("{context}", formatContext(cast(const(char)[]) code, color));
+		return s;
+	}
 
-	if (diagnostic.startIndex >= diagnostic.endIndex || diagnostic.endIndex > code.length
-		|| diagnostic.startColumn >= diagnostic.endColumn || diagnostic.endColumn == 0
-		|| diagnostic.startColumn == 0)
+	string formatContext(scope const(char)[] code, ColorOutput color)
+	{
+		import std.string : indexOf, lastIndexOf;
+
+		const invalidOffsets = diagnostic.startIndex >= diagnostic.endIndex || diagnostic.endIndex > code.length;
+
+		if (invalidOffsets || diagnostic.startColumn >= diagnostic.endColumn || diagnostic.startColumn == 0)
 		{
 			return null;
 		}
 
-	auto lineStart = code.lastIndexOf('\n', diagnostic.startIndex) + 1;
-	auto lineEnd = code.indexOf('\n', diagnostic.endIndex);
+		auto lineEnd = code.indexOf('\n', diagnostic.endIndex);
 
-	if (lineEnd == -1)
-	{
-		lineEnd = code.length;
+		if (lineEnd == -1)
+		{
+			lineEnd = code.length;
+		}
+
+		auto ret = appender!string;
+		auto lineStart = code.lastIndexOf('\n', diagnostic.startIndex) + 1;
+		ret.reserve((lineEnd - lineStart) + diagnostic.endColumn + (color == ColorOutput.ansi ? 30 : 10));
+		ret ~= '\n';
+
+		if (color == ColorOutput.ansi)
+		{
+			ret ~= "\x1B[m"; // reset
+		}
+
+		ret ~= code[lineStart .. lineEnd].replace('\t', ' ');
+		ret ~= '\n';
+
+		if (color == ColorOutput.ansi)
+		{
+			ret ~= "\x1B[0;33m"; // reset, yellow
+		}
+
+		foreach (_; 0 .. diagnostic.startColumn - 1)
+		{
+			ret ~= ' ';
+		}
+
+		foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn)
+		{
+			ret ~= '^';
+		}
+
+		if (color == ColorOutput.ansi)
+		{
+			ret ~= "\x1B[m"; // reset
+		}
+
+		return ret.data;
 	}
-
-	auto ret = appender!string;
-	ret.reserve((lineEnd - lineStart) + diagnostic.endColumn + (color ? 30 : 10));
-	ret ~= '\n';
-
-	if (color)
-	{
-		ret ~= "\x1B[m"; // reset
-	}
-
-	ret ~= code[lineStart .. lineEnd].replace('\t', ' ');
-	ret ~= '\n';
-
-	if (color)
-	{
-		ret ~= "\x1B[0;33m"; // reset, yellow
-	}
-
-	foreach (_; 0 .. diagnostic.startColumn - 1)
-	{
-		ret ~= ' ';
-	}
-
-	foreach (_; 0 .. diagnostic.endColumn - diagnostic.startColumn)
-	{
-		ret ~= '^';
-	}
-
-	if (color)
-	{
-		ret ~= "\x1B[m"; // reset
-	}
-
-	return ret.data;
 }
 
+/// Emits a syntax diagnostic as JSON.
 void messageFunctionJSON(string fileName, size_t line, size_t column, string message, bool)
 {
 	writeJSON(Message(Message.Diagnostic.from(fileName, [0, 0], line, [column, column], message), "dscanner.syntax"));
 }
 
+/// Appends a diagnostic to the current JSON result list.
 void writeJSON(Message message)
 {
 	if (!first)
@@ -301,8 +366,14 @@ void writeJSON(Message message)
 	writeln(`      "endIndex": `, message.endIndex, `,`);
 	writeln(`      "message": "`, message.message.replace("\\", "\\\\").replace(`"`, `\"`), `",`);
 
-	if (message.supplemental.length)
+	void writeSupplemental()
 	{
+		if (!message.supplemental.length)
+		{
+			writeln(`      "supplemental": []`);
+			return;
+		}
+
 		writeln(`      "supplemental": [`);
 
 		foreach (i, suppl; message.supplemental)
@@ -331,42 +402,51 @@ void writeJSON(Message message)
 			write(`        }`);
 		}
 
-		if (message.supplemental.length)
-		{
-			writeln();
-		}
-
+		writeln();
 		writeln(`      ]`);
 	}
-	else
-		writeln(`      "supplemental": []`);
+
+	writeSupplemental();
 
 	write("    }");
 }
 
+/// Files and settings shared by one analysis run.
+struct AnalysisInputs
+{
+	/// Source paths selected for analysis.
+	string[] fileNames;
+
+	/// Check settings applied to the input files.
+	const StaticAnalysisConfig config;
+}
+
+/// Parses each input and reports syntax errors.
 bool syntaxCheck(string[] fileNames, string errorFormat)
 {
 	StaticAnalysisConfig config = defaultStaticAnalysisConfig();
-	return analyze(fileNames, config, errorFormat);
+	return analyze(AnalysisInputs(fileNames, config), errorFormat);
 }
 
 /// Stands in for standard input on disk, so checks can read the source again later
 private enum stdinFileName = "stdin.d";
 
-void generateReport(string[] fileNames, const StaticAnalysisConfig config, string reportFile = "")
+/// Writes issue and source statistics in D-Scanner JSON format.
+void generateReport(AnalysisInputs inputs, string reportFile = "")
 {
-	auto reporter = new DScannerJsonReporter();
 	first = true;
+
+	scope (exit)
+		AnalysisInput.removeStdinFile(inputs.fileNames);
+
+	auto reporter = new DScannerJsonReporter();
 	auto statsCollector = new StatsCollector!ASTCodegen();
 	auto cloneCollector = new CloneCollector;
 	ulong lineOfCodeCount;
 
-	scope (exit)
-		removeStdinFile(fileNames);
-
-	foreach (fileName; fileNames)
+	foreach (fileName; inputs.fileNames)
 	{
-		auto code = readSourceOrSkip(fileName);
+		auto code = AnalysisInput.readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
@@ -374,10 +454,10 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 			continue;
 		}
 
-		lineOfCodeCount += countLinesOfCode(fileName, code);
+		lineOfCodeCount += AnalysisInput.countLinesOfCode(fileName, code);
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 		dmdModule.accept(statsCollector);
-		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
+		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, inputs.config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
 
@@ -399,45 +479,74 @@ void generateReport(string[] fileNames, const StaticAnalysisConfig config, strin
 	}
 }
 
-private void removeStdinFile(const string[] fileNames)
+private struct AnalysisInput
 {
-	import std.file : exists, remove;
-
-	if (fileNames.canFind("stdin") && exists(stdinFileName))
+	/// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
+	static ubyte[] readSourceOrSkip(ref string fileName)
 	{
-		remove(stdinFileName);
+		if (fileName != "stdin")
+		{
+			return readFileOrSkip(fileName);
+		}
+
+		auto code = readStdin();
+		fileName = stdinFileName;
+		File f = File(fileName, "w");
+		f.rawWrite(code);
+		f.close();
+		return code;
 	}
-}
 
-/// Reads `fileName`; standard input is saved as `stdinFileName`, which `fileName` becomes
-private ubyte[] readSourceOrSkip(ref string fileName)
-{
-	if (fileName != "stdin")
+	/// Reads a file, reporting on stderr and returning an empty array when it cannot be read
+	static ubyte[] readFileOrSkip(string fileName)
 	{
-		return readFileOrSkip(fileName);
+		import std.file : FileException;
+
+		try
+		{
+			return readFile(fileName);
+		}
+		catch (FileException e)
+		{
+			stderr.writeln(e.msg);
+			return [];
+		}
 	}
 
-	auto code = readStdin();
-	fileName = stdinFileName;
-	File f = File(fileName, "w");
-	f.rawWrite(code);
-	f.close();
-	return code;
-}
-
-/// Reads a file, reporting on stderr and returning an empty array when it cannot be read
-private ubyte[] readFileOrSkip(string fileName)
-{
-	import std.file : FileException;
-
-	try
+	static void removeStdinFile(const string[] fileNames)
 	{
-		return readFile(fileName);
+		import std.file : exists, remove;
+
+		if (fileNames.canFind("stdin") && exists(stdinFileName))
+		{
+			remove(stdinFileName);
+		}
 	}
-	catch (FileException e)
+
+	/// Lines of code as `--sloc` counts them: statements and declarations ending in `;` or `}`.
+	static ulong countLinesOfCode(string fileName, ubyte[] code)
 	{
-		stderr.writeln(e.msg);
-		return [];
+		import dscanner.stats : isLineOfCode;
+
+		LexerConfig lexerConfig;
+		lexerConfig.fileName = fileName;
+		lexerConfig.stringBehavior = StringBehavior.source;
+		auto cache = StringCache(StringCache.defaultBucketCount);
+		return countLinesOfCode(getTokensForParser(code, lexerConfig, &cache));
+	}
+
+	static ulong countLinesOfCode(const(Token)[] tokens)
+	{
+		import dscanner.stats : isLineOfCode;
+
+		ulong total;
+
+		foreach (token; tokens)
+		{
+			total += isLineOfCode(token.type);
+		}
+
+		return total;
 	}
 }
 
@@ -448,30 +557,20 @@ private MessageSet analyzeCollecting(string fileName, ASTCodegen.Module dmdModul
 	return analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config, cloneCollector);
 }
 
-/// Lines of code as `--sloc` counts them: statements and declarations ending in `;` or `}`.
-private ulong countLinesOfCode(string fileName, ubyte[] code)
-{
-	import dscanner.stats : isLineOfCode;
-
-	LexerConfig lexerConfig;
-	lexerConfig.fileName = fileName;
-	lexerConfig.stringBehavior = StringBehavior.source;
-	auto cache = StringCache(StringCache.defaultBucketCount);
-	return getTokensForParser(code, lexerConfig, &cache).count!(token => isLineOfCode(token.type));
-}
-
-void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAnalysisConfig config,
+/// Writes issues in SonarQube generic issue format.
+void generateSonarQubeGenericIssueDataReport(AnalysisInputs inputs,
 	string reportFile = "")
 {
-	auto reporter = new SonarQubeGenericIssueDataReporter();
-	auto cloneCollector = new CloneCollector;
 
 	scope (exit)
-		removeStdinFile(fileNames);
+		AnalysisInput.removeStdinFile(inputs.fileNames);
 
-	foreach (fileName; fileNames)
+	auto cloneCollector = new CloneCollector;
+	auto reporter = new SonarQubeGenericIssueDataReporter();
+
+	foreach (fileName; inputs.fileNames)
 	{
-		auto code = readSourceOrSkip(fileName);
+		auto code = AnalysisInput.readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
@@ -480,7 +579,7 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 		}
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
-		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
+		MessageSet messageSet = analyzeCollecting(fileName, dmdModule, inputs.config, cloneCollector);
 		reporter.addMessageSet(messageSet);
 	}
 
@@ -502,21 +601,26 @@ void generateSonarQubeGenericIssueDataReport(string[] fileNames, const StaticAna
 	}
 }
 
-/**
- * For multiple files
- *
- * Returns: true if there were errors or if there were warnings and `staticAnalyze` was true.
- */
-bool analyze(string[] fileNames, const StaticAnalysisConfig config, string errorFormat)
+/// Returns: Whether any input produced a parse error or analysis warning.
+bool analyze(AnalysisInputs inputs, string errorFormat)
 {
+	void printWarnings(string errorFormat, MessageSet results, const(ubyte)[] code = null)
+	{
+		foreach (result; results[])
+		{
+			messageFunctionFormat(errorFormat, result, DiagnosticKind.warning, code is null
+				? readFile(result.fileName) : code);
+		}
+	}
+
 	bool hasErrors;
 	auto cloneCollector = new CloneCollector;
 	scope (exit)
-		removeStdinFile(fileNames);
+		AnalysisInput.removeStdinFile(inputs.fileNames);
 
-	foreach (fileName; fileNames)
+	foreach (fileName; inputs.fileNames)
 	{
-		auto code = readSourceOrSkip(fileName);
+		auto code = AnalysisInput.readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
@@ -526,12 +630,9 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 
-		if (global.errors > 0 || global.warnings > 0)
-		{
-			hasErrors = true;
-		}
+		hasErrors = hasErrors || global.errors > 0 || global.warnings > 0;
 
-		MessageSet results = analyzeCollecting(fileName, dmdModule, config, cloneCollector);
+		MessageSet results = analyzeCollecting(fileName, dmdModule, inputs.config, cloneCollector);
 
 		if (results is null)
 		{
@@ -540,41 +641,75 @@ bool analyze(string[] fileNames, const StaticAnalysisConfig config, string error
 
 		hasErrors = hasErrors || !results.empty;
 
-		foreach (result; results[])
-		{
-			messageFunctionFormat(errorFormat, result, false, code);
-		}
+		printWarnings(errorFormat, results, code);
 	}
 
 	foreach (results; cloneCollector.messageSets)
 	{
 		hasErrors = true;
 
-		foreach (result; results[])
-		{
-			messageFunctionFormat(errorFormat, result, false, readFile(result.fileName));
-		}
+		printWarnings(errorFormat, results);
 	}
 
 	return hasErrors;
 }
 
-/**
- * Interactive automatic issue fixing for multiple files
- *
- * Returns: true if there were parse errors.
- */
-bool autofix(string[] fileNames, const StaticAnalysisConfig config, string errorFormat, bool autoApplySingle)
+/// Applies selected fixes across files and returns whether parsing failed.
+bool autofix(AnalysisInputs inputs, string errorFormat, SingleFix singleFix)
 {
 	import std.format : format;
 
-	bool hasErrors;
 	scope (exit)
-		removeStdinFile(fileNames);
+		AnalysisInput.removeStdinFile(inputs.fileNames);
 
-	foreach (fileName; fileNames)
+	AutoFix.CodeReplacement[][] selectFixes(MessageSet results, ubyte[] code)
 	{
-		auto code = readSourceOrSkip(fileName);
+		size_t numAutofixes;
+
+		foreach (result; results[])
+		{
+			numAutofixes += result.autofixes.length > (singleFix == SingleFix.apply ? 1 : 0);
+		}
+
+		AutoFix.CodeReplacement[][] fixes;
+		fixes.reserve(results.length);
+		size_t index;
+
+		foreach (result; results[])
+		{
+			if (result.autofixes.length == 0)
+			{
+				continue;
+			}
+
+			if (singleFix == SingleFix.apply && result.autofixes.length == 1)
+			{
+				fixes ~= result.autofixes[0].expectReplacements.dup;
+				continue;
+			}
+
+			index++;
+			const fileProgress = format!"[%d / %d] "(index, numAutofixes);
+			messageFunctionFormat(fileProgress ~ errorFormat, result, DiagnosticKind.warning, code);
+
+			UserSelect selector;
+			selector.addSpecial(-1, "Skip", "0", "n", "s");
+			const item = selector.show(fixNames(result));
+
+			if (item != -1)
+			{
+				fixes ~= result.autofixes[item].expectReplacements.dup;
+			}
+		}
+
+		return fixes;
+	}
+
+	bool hasErrors;
+
+	foreach (fileName; inputs.fileNames)
+	{
+		auto code = AnalysisInput.readSourceOrSkip(fileName);
 
 		// Skip files that could not be read and continue with the rest
 		if (code.length == 0)
@@ -584,48 +719,16 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 
 		auto dmdModule = parseDmdModule(fileName, cast(string) code);
 
-		if (global.errors > 0)
-		{
-			hasErrors = true;
-		}
+		hasErrors = hasErrors || global.errors > 0;
 
-		MessageSet results = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), config);
+		MessageSet results = analyzeDmd(fileName, dmdModule, getModuleName(dmdModule.md), inputs.config);
 
 		if (results is null)
 		{
 			continue;
 		}
 
-		AutoFix.CodeReplacement[][] fixes;
-		size_t index;
-		auto numAutofixes = results[].filter!(a => a.autofixes.length > (autoApplySingle ? 1 : 0)).count;
-
-		foreach (result; results[])
-		{
-			if (autoApplySingle && result.autofixes.length == 1)
-			{
-				fixes ~= result.autofixes[0].expectReplacements.dup;
-			}
-			else if (result.autofixes.length)
-			{
-				index++;
-				string fileProgress = format!"[%d / %d] "(index, numAutofixes);
-				messageFunctionFormat(fileProgress ~ errorFormat, result, false, code);
-
-				UserSelect selector;
-				selector.addSpecial(-1, "Skip", "0", "n", "s");
-				auto item = selector.show(result.autofixes.map!"a.name");
-
-				switch (item)
-				{
-				case -1:
-					break; // skip
-				default:
-					fixes ~= result.autofixes[item].expectReplacements.dup;
-					break;
-				}
-			}
-		}
+		auto fixes = selectFixes(results, code);
 
 		if (fixes.length == 0)
 		{
@@ -633,7 +736,7 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 		}
 
 		auto applicableFixes = fixes.withoutOverlaps;
-		code = applyReplacements(code, applicableFixes.join);
+		code = applyReplacements(code, applicableFixes.join.dup);
 		writeln("Writing changes to ", fileName);
 		writeFileSafe(fileName, code);
 
@@ -645,6 +748,18 @@ bool autofix(string[] fileNames, const StaticAnalysisConfig config, string error
 	}
 
 	return hasErrors;
+}
+
+package string[] fixNames(Message message)
+{
+	auto names = new string[message.autofixes.length];
+
+	foreach (index, fix; message.autofixes)
+	{
+		names[index] = fix.name;
+	}
+
+	return names;
 }
 
 private struct UserSelect
@@ -660,17 +775,28 @@ private struct UserSelect
 
 	SpecialAction[] specialActions;
 
+	private SpecialAction* specialAction(string input)
+	{
+		foreach (ref special; specialActions)
+		{
+			if (special.shorthands.canFind(input))
+			{
+				return &special;
+			}
+		}
+
+		return null;
+	}
+
 	void addSpecial(int id, string title, string[] shorthands...)
 	{
 		specialActions ~= SpecialAction(id, title, shorthands.dup);
 	}
 
-	/// Returns an integer in the range 0 - regularItems.length or a
-	/// SpecialAction id or -1 when EOF or empty.
+	/// Returns a menu selection or special action, or -1 on empty input or EOF.
 	int show(R)(R regularItems)
 	{
-		// TODO: implement interactive preview
-		// TODO: implement apply/skip all occurrences (per file or globally)
+		// TODO: Support preview and bulk apply/skip by file or across files.
 		foreach (special; specialActions)
 		{
 			writefln("%s) %s", special.shorthands[0], special.title);
@@ -697,13 +823,12 @@ private struct UserSelect
 					return -1;
 				}
 
-				foreach (special; specialActions)
+				auto selected = specialAction(input);
+
+				if (selected !is null)
 				{
-					if (special.shorthands.canFind(input))
-					{
-						return special.id;
+					return selected.id;
 				}
-					}
 
 				int item = input.to!int - 1;
 
@@ -719,6 +844,7 @@ private struct UserSelect
 	}
 }
 
+/// Parses source bytes using the supplied diagnostic handler.
 const(Module) parseModule(string fileName, ubyte[] code, RollbackAllocator* p,
 		ref StringCache cache, ref const(Token)[] tokens,
 		MessageDelegate dlgMessage, ulong* linesOfCode = null,
@@ -733,25 +859,26 @@ const(Module) parseModule(string fileName, ubyte[] code, RollbackAllocator* p,
 
 	if (linesOfCode !is null)
 	{
-		(*linesOfCode) += count!(a => isLineOfCode(a.type))(tokens);
+		(*linesOfCode) += AnalysisInput.countLinesOfCode(tokens);
 	}
 
 	return dparse.parser.parseModule(tokens, fileName, p, dlgMessage, errorCount, warningCount);
 }
 
+/// Parses source bytes using the supplied diagnostic handler.
 const(Module) parseModule(string fileName, ubyte[] code, RollbackAllocator* p,
-		string errorFormat, ref StringCache cache, bool report, ref const(Token)[] tokens,
+		string errorFormat, ref StringCache cache, DiagnosticOutput output, ref const(Token)[] tokens,
 		ulong* linesOfCode = null, uint* errorCount = null, uint* warningCount = null)
 {
-	auto writeMessages = delegate(string fileName, size_t line, size_t column, string message, bool isError){
+	const writeMessages = delegate(string fileName, size_t line, size_t column, string message, bool isError){
 		// TODO: proper index and column ranges
 		return messageFunctionFormat(errorFormat,
 			Message(Message.Diagnostic.from(fileName, [0, 0], line, [column, column], message), "dscanner.syntax"),
-			isError, code);
+			isError ? DiagnosticKind.error : DiagnosticKind.warning, code);
 	};
 
 	return parseModule(fileName, code, p, cache, tokens,
-		report ? toDelegate(&messageFunctionJSON) : writeMessages,
+		output == DiagnosticOutput.json ? toDelegate(&messageFunctionJSON) : writeMessages,
 		linesOfCode, errorCount, warningCount);
 }
 
@@ -775,23 +902,13 @@ version (unittest)
 
 version (unittest)
 {
-	private string makeScratchDir(string testName)
-	{
-		import std.file : mkdirRecurse, tempDir;
-		import std.path : buildPath;
-		import std.uuid : randomUUID;
+	import dscanner.analysis.helpers : makeScratchDir;
 
-		auto dir = buildPath(tempDir, "dscanner_run_test_" ~ testName ~ "_" ~ randomUUID().toString());
-		mkdirRecurse(dir);
-		return dir;
-	}
-
-	private string writeScratchFile(string dir, string name, string content)
+	private string writeScratchFile(string path, string content)
 	{
 		import std.file : write;
 		import std.path : buildPath;
 
-		auto path = buildPath(dir, name);
 		write(path, content);
 		return path;
 	}
@@ -808,7 +925,7 @@ version (unittest)
 		import std.path : buildPath;
 
 		auto dir = makeScratchDir("stdin");
-		auto path = writeScratchFile(dir, "input.d", content);
+		auto path = writeScratchFile(buildPath(dir, "input.d"), content);
 		auto input = File(path, "r");
 		auto savedDescriptor = dup(0);
 		dup2(input.fileno, 0);
@@ -837,10 +954,10 @@ unittest
 	auto dir = makeScratchDir("exit_status");
 	scope (exit)
 		rmdirRecurse(dir);
-	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
-	auto clean = writeScratchFile(dir, "clean.d", cleanSource);
+	const warned = writeScratchFile(buildPath(dir, "warned.d"), undocumentedSource);
+	const clean = writeScratchFile(buildPath(dir, "clean.d"), cleanSource);
 
-	assert(analyze([warned, clean], defaultStaticAnalysisConfig(), defaultErrorFormat),
+	assert(analyze(AnalysisInputs([warned, clean], defaultStaticAnalysisConfig()), defaultErrorFormat),
 		"a clean final file must not clear the warnings of an earlier file");
 }
 
@@ -851,9 +968,9 @@ unittest
 	auto dir = makeScratchDir("clean_exit_status");
 	scope (exit)
 		rmdirRecurse(dir);
-	auto clean = writeScratchFile(dir, "clean.d", cleanSource);
+	const clean = writeScratchFile(buildPath(dir, "clean.d"), cleanSource);
 
-	assert(!analyze([clean], defaultStaticAnalysisConfig(), defaultErrorFormat));
+	assert(!analyze(AnalysisInputs([clean], defaultStaticAnalysisConfig()), defaultErrorFormat));
 }
 
 unittest
@@ -863,45 +980,39 @@ unittest
 	auto dir = makeScratchDir("unreadable_analyze");
 	scope (exit)
 		rmdirRecurse(dir);
-	auto unreadable = dir;
-	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+	const unreadable = dir;
+	const warned = writeScratchFile(buildPath(dir, "warned.d"), undocumentedSource);
 
-	assert(analyze([unreadable, warned], defaultStaticAnalysisConfig(), defaultErrorFormat),
+	assert(analyze(AnalysisInputs([unreadable, warned], defaultStaticAnalysisConfig()), defaultErrorFormat),
 		"an unreadable file is skipped and the remaining files are still analyzed");
 }
 
-unittest
+version (unittest)
+private void assertReportSkipsUnreadableFile(string name, void function(AnalysisInputs, string) generate)
 {
 	import std.file : readText, rmdirRecurse;
 	import std.json : parseJSON;
 	import std.path : buildPath;
 
-	auto dir = makeScratchDir("unreadable_report");
+	auto dir = makeScratchDir(name);
 	scope (exit)
 		rmdirRecurse(dir);
-	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
+	const warned = writeScratchFile(buildPath(dir, "warned.d"), undocumentedSource);
 	auto reportFile = buildPath(dir, "report.json");
 
-	generateReport([dir, warned], defaultStaticAnalysisConfig(), reportFile);
+	generate(AnalysisInputs([dir, warned], defaultStaticAnalysisConfig()), reportFile);
 
 	assert(parseJSON(readText(reportFile))["issues"].array.length > 0);
 }
 
 unittest
 {
-	import std.file : readText, rmdirRecurse;
-	import std.json : parseJSON;
-	import std.path : buildPath;
+	assertReportSkipsUnreadableFile("unreadable_report", &generateReport);
+}
 
-	auto dir = makeScratchDir("unreadable_sonar");
-	scope (exit)
-		rmdirRecurse(dir);
-	auto warned = writeScratchFile(dir, "warned.d", undocumentedSource);
-	auto reportFile = buildPath(dir, "report.json");
-
-	generateSonarQubeGenericIssueDataReport([dir, warned], defaultStaticAnalysisConfig(), reportFile);
-
-	assert(parseJSON(readText(reportFile))["issues"].array.length > 0);
+unittest
+{
+	assertReportSkipsUnreadableFile("unreadable_sonar", &generateSonarQubeGenericIssueDataReport);
 }
 
 version (unittest) version (Posix)
@@ -912,7 +1023,10 @@ version (unittest) version (Posix)
 
 		string[] locations;
 
-		foreach (issue; parseJSON(reportContent)["issues"].arrayNoRef)
+		auto issues = parseJSON(reportContent)["issues"].array;
+		locations.reserve(issues.length);
+
+		foreach (issue; issues)
 		{
 			JSONValue stripped = issue;
 			stripped.object.remove("fileName");
@@ -928,7 +1042,7 @@ version (unittest) version (Posix)
 		return locations;
 	}
 
-	private string reportOf(string[] inputs, bool sonar, string stdinContent = null)
+	private string reportOf(string[] inputs, void function(AnalysisInputs, string) generate, string stdinContent = null)
 	{
 		import std.file : readText, rmdirRecurse;
 		import std.path : buildPath;
@@ -939,12 +1053,7 @@ version (unittest) version (Posix)
 		auto reportFile = buildPath(dir, "report.json");
 		void run()
 		{
-			if (sonar)
-			{
-				generateSonarQubeGenericIssueDataReport(inputs, defaultStaticAnalysisConfig(), reportFile);
-			}
-			else
-				generateReport(inputs, defaultStaticAnalysisConfig(), reportFile);
+			generate(AnalysisInputs(inputs, defaultStaticAnalysisConfig()), reportFile);
 		}
 
 		if (stdinContent is null)
@@ -957,29 +1066,26 @@ version (unittest) version (Posix)
 		return readText(reportFile);
 	}
 
-	unittest
+	private void assertStdinMatchesFile(string directoryName, void function(AnalysisInputs, string) generate)
 	{
 		import std.file : rmdirRecurse;
 
-		auto dir = makeScratchDir("stdin_report");
+		auto dir = makeScratchDir(directoryName);
 		scope (exit)
 			rmdirRecurse(dir);
 		auto source = "module a;\nint f(int x) { return x; }\nint value;\n";
-		auto file = writeScratchFile(dir, "a.d", source);
+		const file = writeScratchFile(buildPath(dir, "a.d"), source);
 
-		assert(issueLocations(reportOf(["stdin"], false, source)) == issueLocations(reportOf([file], false)));
+		assert(issueLocations(reportOf(["stdin"], generate, source)) == issueLocations(reportOf([file], generate)));
 	}
 
 	unittest
 	{
-		import std.file : rmdirRecurse;
+		assertStdinMatchesFile("stdin_report", &generateReport);
+	}
 
-		auto dir = makeScratchDir("stdin_sonar");
-		scope (exit)
-			rmdirRecurse(dir);
-		auto source = "module a;\nint f(int x) { return x; }\nint value;\n";
-		auto file = writeScratchFile(dir, "a.d", source);
-
-		assert(issueLocations(reportOf(["stdin"], true, source)) == issueLocations(reportOf([file], true)));
+	unittest
+	{
+		assertStdinMatchesFile("stdin_sonar", &generateSonarQubeGenericIssueDataReport);
 	}
 }

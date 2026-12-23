@@ -3,62 +3,75 @@ module dscanner.analysis.negative_names;
 import dscanner.analysis.base;
 import std.format : format;
 
-private bool isNegativeName(string name)
+private struct BooleanName
 {
-	const words = nameWords(name);
-
-	if (words.length == 0)
+	static bool isNegativeName(string name)
 	{
-		return false;
-	}
+		const words = nameWords(name);
 
-	return isNegation(words[0]) || (words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]));
-}
-
-private bool isBooleanPrefix(string word)
-{
-	import std.algorithm.searching : canFind;
-
-	return ["is", "has", "can", "should", "was", "were", "will", "does", "did", "are", "may", "must"].canFind(word);
-}
-
-private bool isNegation(string word)
-{
-	return word == "not" || word == "no";
-}
-
-private string[] nameWords(string name)
-{
-	import std.algorithm.iteration : filter, map, splitter;
-	import std.array : array;
-	import std.uni : isLower, isUpper, toLower;
-
-	string[] words;
-
-	foreach (segment; name.splitter('_').filter!(segment => segment.length > 0))
-	{
-		size_t wordStart = 0;
-
-		foreach (index; 1 .. segment.length)
+		if (words.length == 0)
 		{
-			if (!(segment[index].isUpper && segment[index - 1].isLower))
-			{
-				continue;
-			}
-
-			words ~= segment[wordStart .. index];
-			wordStart = index;
+			return false;
 		}
 
-		words ~= segment[wordStart .. $];
+		return isNegation(words[0]) || (words.length > 1 && isBooleanPrefix(words[0]) && isNegation(words[1]));
 	}
 
-	return words.map!(word => word.toLower).array;
+	static bool isBooleanPrefix(string word)
+	{
+		import std.algorithm.searching : canFind;
+
+		return ["is", "has", "can", "should", "was", "were", "will", "does", "did", "are", "may", "must"].canFind(word);
+	}
+
+	static bool isNegation(string word)
+	{
+		return word == "not" || word == "no";
+	}
+
+	static string[] nameWords(string name)
+	{
+		import std.algorithm.iteration : splitter;
+		import std.uni : isLower, isUpper, toLower;
+
+		import std.array : appender;
+
+		auto words = appender!(string[])();
+
+		void splitSegment(string segment)
+		{
+			if (segment.length == 0)
+			{
+				return;
+			}
+
+			size_t wordStart = 0;
+
+			foreach (index; 1 .. segment.length)
+			{
+				if (!(segment[index].isUpper && segment[index - 1].isLower))
+				{
+					continue;
+				}
+
+				words.put(segment[wordStart .. index].toLower);
+				wordStart = index;
+			}
+
+			words.put(segment[wordStart .. $].toLower);
+		}
+
+		foreach (segment; name.splitter('_'))
+		{
+			splitSegment(segment);
+		}
+
+		return words.data;
+	}
 }
 
-/// Checks for declared names phrased negatively, such as `isNotReady`, which lead to double negatives.
-/// Names are split into whole words, so `cannot`, `notes` and `isNotified` are not negations.
-extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
+/// Flags negative words in declarations, matching whole words so that names such as `isNotified` are ignored.
+extern (C++) final class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"negative_names_check";
@@ -66,21 +79,17 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.negative_names";
 	enum string MESSAGE = "Name `%s` is negative; use the positive form and negate at the call site.";
 
-	private string[] allowedNames;
+	string[] allowedNames;
 
-	extern (D) this(string fileName, bool skipTests = false, string allowedNames = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string allowedNames = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
-
-		super(fileName, skipTests);
-		this.allowedNames = allowedNames.splitter(',').map!(name => name.strip).filter!(name => name.length > 0).array;
+		super(fileName, testCode);
+		this.allowedNames = configuredNames(allowedNames);
 	}
 
 	override void visitVarDecl(AST.VarDeclaration decl)
 	{
-		reportIfNegative(decl.ident.toString(), nameRange(decl));
+		NegativeNameDiagnostic(this).reportIfNegative(decl.ident.toString(), nameRange(decl));
 		super.visitVarDecl(decl);
 	}
 
@@ -89,7 +98,8 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 		if (conditional.param !is null && conditional.param.ident !is null)
 		{
 			const name = conditional.param.ident.toString();
-			reportIfNegative(name, identifierRange(conditional.param.loc.fileOffset, name));
+			auto parameter = conditional.param;
+			NegativeNameDiagnostic(this).reportIfNegative(name, identifierRange(parameter.loc.fileOffset, name));
 		}
 
 		super.visit(conditional);
@@ -97,51 +107,57 @@ extern (C++) class NegativeNamesCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		reportIfNegativeDeclaration(func);
+		NegativeNameDiagnostic(this).reportIfNegativeDeclaration(func);
 		super.visit(func);
 	}
 
 	override void visit(AST.CtorDeclaration constructor)
 	{
-		reportIfNegativeDeclaration(constructor);
+		NegativeNameDiagnostic(this).reportIfNegativeDeclaration(constructor);
 		super.visit(constructor);
 	}
 
 	override void visit(AST.TemplateDeclaration templ)
 	{
-		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
-		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-
-		if (func !is null && func.ident == templ.ident)
+		if (auto func = eponymousFunction(templ))
 		{
-			reportIfNegativeDeclaration(func);
+			NegativeNameDiagnostic(this).reportIfNegativeDeclaration(func);
 		}
 
 		super.visit(templ);
 	}
 
-	extern (D) private void reportIfNegativeDeclaration(AST.FuncDeclaration func)
+	private extern (D) static struct NegativeNameDiagnostic
 	{
-		import std.algorithm.iteration : filter;
+		NegativeNamesCheck analyzer;
 
-		reportIfNegative(func.ident.toString(), nameRange(func));
-		auto parameterList = func.type.isTypeFunction().parameterList;
-		auto parameters = parameterList.parameters is null ? null : (*parameterList.parameters)[];
-
-		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
+		void reportIfNegativeDeclaration(AST.FuncDeclaration func)
 		{
-			const name = parameter.ident.toString();
-			reportIfNegative(name, identifierRange(parameter.loc.fileOffset, name));
+
+			reportIfNegative(func.ident.toString(), analyzer.nameRange(func));
+			auto parameterList = func.type.isTypeFunction().parameterList;
+			auto parameters = parameterList.parameters is null ? null : (*parameterList.parameters)[];
+
+			foreach (parameter; parameters)
+			{
+				if (parameter.ident is null)
+				{
+					continue;
+				}
+
+				const name = parameter.ident.toString();
+				reportIfNegative(name, analyzer.identifierRange(parameter.loc.fileOffset, name));
+			}
 		}
-	}
 
-	extern (D) private void reportIfNegative(const(char)[] name, size_t[2] range)
-	{
-		import std.algorithm.searching : canFind;
-
-		if (isNegativeName(name.idup) && !allowedNames.canFind(name))
+		void reportIfNegative(const(char)[] name, size_t[2] range)
 		{
-			addErrorMessage(range, KEY, format!MESSAGE(name));
+			import std.algorithm.searching : canFind;
+
+			if (BooleanName.isNegativeName(name.idup) && !analyzer.allowedNames.canFind(name))
+			{
+				analyzer.addErrorMessage(range, KEY, format!MESSAGE(name));
+			}
 		}
 	}
 }
@@ -150,6 +166,7 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.negative_names_check = Check.enabled;
@@ -191,19 +208,23 @@ unittest
 		void test()
 		{
 			bool is_not_ready; /+
-			     ^^^^^^^^^^^^ [warn]: Name `is_not_ready` is negative; use the positive form and negate at the call site. +/
+			     ^^^^^^^^^^^^ [warn]: %s +/
 			bool no_cache; /+
 			     ^^^^^^^^ [warn]: Name `no_cache` is negative; use the positive form and negate at the call site. +/
 			bool has_items;
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("is_not_ready"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void retry(bool shouldNotRetry, int attempts) /+
-		                ^^^^^^^^^^^^^^ [warn]: Name `shouldNotRetry` is negative; use the positive form and negate at the call site. +/
+		                ^^^^^^^^^^^^^^ [warn]: %s +/
 		{
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("shouldNotRetry"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		bool isNotEmpty() /+
@@ -228,10 +249,12 @@ unittest
 			auto check = (bool isNotReady) => !isNotReady;
 			auto verify = delegate(bool noCache) { return noCache; };
 			auto build = () { bool notFound; /+
-			                       ^^^^^^^^ [warn]: Name `notFound` is negative; use the positive form and negate at the call site. +/
+			                       ^^^^^^^^ [warn]: %s +/
 			};
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("notFound"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void test()
@@ -315,9 +338,11 @@ unittest
 		void test()
 		{
 			bool isReady, isNotReady, hasItems; /+
-			              ^^^^^^^^^^ [warn]: Name `isNotReady` is negative; use the positive form and negate at the call site. +/
+			              ^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("isNotReady"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		bool notFound; /+
@@ -339,16 +364,20 @@ unittest
 		bool mayNotChange; /+
 		     ^^^^^^^^^^^^ [warn]: Name `mayNotChange` is negative; use the positive form and negate at the call site. +/
 		bool mustNotBeNull; /+
-		     ^^^^^^^^^^^^^ [warn]: Name `mustNotBeNull` is negative; use the positive form and negate at the call site. +/
-	}c, sac);
+		     ^^^^^^^^^^^^^ [warn]: %s +/
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("mustNotBeNull"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		T identity(T)(T isNotValue) /+
-		                ^^^^^^^^^^ [warn]: Name `isNotValue` is negative; use the positive form and negate at the call site. +/
+		                ^^^^^^^^^^ [warn]: %s +/
 		{
 			return isNotValue;
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("isNotValue"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		bool isNotOdd(T)(T value) /+
@@ -372,10 +401,12 @@ unittest
 		import config : noCache;
 		void configure(int first = noCache,
 		               int noCache = 1) /+
-		                   ^^^^^^^ [warn]: Name `noCache` is negative; use the positive form and negate at the call site. +/
+		                   ^^^^^^^ [warn]: %s +/
 		{
 		}
-	}c, sac);
+	}c.format(
+		NegativeNamesCheck!ASTCodegen.MESSAGE.format("noCache"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void test(Object o)

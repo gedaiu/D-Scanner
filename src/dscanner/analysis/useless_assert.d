@@ -11,18 +11,16 @@ import dscanner.analysis.helpers;
 
 import std.stdio;
 
-/**
- * Checks for asserts that always succeed
- */
-extern(C++) class UselessAssertCheck(AST) : BaseAnalyzerDmd
+/// Flags assertions whose conditions are always true.
+extern(C++) final class UselessAssertCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"useless_assert_check";
 
 	///
-	extern(D) this(string fileName, bool skipTests = false)
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.AssertExp ae)

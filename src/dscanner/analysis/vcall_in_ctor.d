@@ -7,192 +7,194 @@ module dscanner.analysis.vcall_in_ctor;
 import dscanner.analysis.base;
 import dmd.astenums : STC;
 
-/**
- * Checks virtual calls from the constructor to methods defined in the same class.
- *
- * When not used carefully, virtual calls from constructors can lead to a call
- * in a derived instance that's not yet constructed.
- */
-extern (C++) class VcallCtorChecker(AST) : BaseAnalyzerDmd
+/// Flags constructor calls that can dispatch to a derived instance before its construction has finished.
+extern (C++) final class VcallCtorChecker(AST) : BaseAnalyzerDmd
 {
-    alias visit = BaseAnalyzerDmd.visit;
-    mixin AnalyzerInfo!"vcall_in_ctor";
+	alias visit = BaseAnalyzerDmd.visit;
+	mixin AnalyzerInfo!"vcall_in_ctor";
 
-    private enum string KEY = "dscanner.vcall_ctor";
-    private enum string MSG = "a virtual call inside a constructor may lead to unexpected results in the derived classes";
+	private enum string KEY = "dscanner.vcall_ctor";
+	private enum string MSG = "a virtual call inside a constructor may lead to unexpected results in the "
+		~ "derived classes";
 
-    private static struct FuncContext
-    {
-        bool canBeVirtual;
-        bool hasNonVirtualVis;
-        bool hasNonVirtualStg;
-        bool inCtor;
-    }
+	private static struct FuncContext
+	{
+		bool canBeVirtual;
+		bool hasNonVirtualVis;
+		bool hasNonVirtualStg;
+		bool inCtor;
+	}
 
-    private static struct CallContext
-    {
-        string funcName;
-        size_t[2] range;
-    }
+	private static struct CallContext
+	{
+		string funcName;
+		size_t[2] range;
+	}
 
-    private FuncContext[] contexts;
-    private bool[string] virtualFuncs;
-    private CallContext[] ctorCalls;
-    private bool isFinal;
+	bool[string] virtualFuncs;
+	CallContext[] ctorCalls;
+	bool isFinal;
 
-    extern (D) this(string filename, bool skipTests = false)
-    {
-        super(filename, skipTests);
-    }
+	extern (D) this(string filename, TestCode testCode = TestCode.analyse)
+	{
+		super(filename, testCode);
+	}
 
-    override void visit(AST.ClassDeclaration classDecl)
-    {
-        pushContext((classDecl.storage_class & STC.final_) == 0 && !isFinal);
-        super.visit(classDecl);
-        checkForVirtualCalls();
-        popContext();
-    }
+	override void visit(AST.ClassDeclaration classDecl)
+	{
+		scopes.contexts ~= FuncContext((classDecl.storage_class & STC.final_) == 0 && !isFinal);
+		super.visit(classDecl);
+		checkForVirtualCalls();
+		scopes.popContext();
+	}
 
-    override void visit(AST.StructDeclaration structDecl)
-    {
-        pushContext(false);
-        super.visit(structDecl);
-        checkForVirtualCalls();
-        popContext();
-    }
+	override void visit(AST.StructDeclaration structDecl)
+	{
+		scopes.contexts ~= FuncContext.init;
+		super.visit(structDecl);
+		checkForVirtualCalls();
+		scopes.popContext();
+	}
 
-    private void checkForVirtualCalls()
-    {
-        import std.algorithm : each, filter;
+	private void checkForVirtualCalls()
+	{
+		foreach (call; ctorCalls)
+		{
+			if (call.funcName in virtualFuncs)
+			{
+				addErrorMessage(call.range, KEY, MSG);
+			}
+		}
+	}
 
-        ctorCalls.filter!(call => call.funcName in virtualFuncs)
-            .each!(call => addErrorMessage(call.range, KEY, MSG));
-    }
+	override void visit(AST.VisibilityDeclaration visDecl)
+	{
+		import dmd.dsymbol : Visibility;
 
-    override void visit(AST.VisibilityDeclaration visDecl)
-    {
-        import dmd.dsymbol : Visibility;
+		if (scopes.contexts.length == 0)
+		{
+			super.visit(visDecl);
+			return;
+		}
 
-        if (contexts.length == 0)
-        {
-            super.visit(visDecl);
-            return;
-        }
+		bool oldVis = scopes.currentContext.hasNonVirtualVis;
+		scopes.currentContext.hasNonVirtualVis = visDecl.visibility.kind == Visibility.Kind.private_
+			|| visDecl.visibility.kind == Visibility.Kind.package_;
+		super.visit(visDecl);
+		scopes.currentContext.hasNonVirtualVis = oldVis;
+	}
 
-        bool oldVis = currentContext.hasNonVirtualVis;
-        currentContext.hasNonVirtualVis = visDecl.visibility.kind == Visibility.Kind.private_
-            || visDecl.visibility.kind == Visibility.Kind.package_;
-        super.visit(visDecl);
-        currentContext.hasNonVirtualVis = oldVis;
-    }
+	override void visit(AST.StorageClassDeclaration stgDecl)
+	{
+		bool oldFinal = isFinal;
+		scope (success) isFinal = oldFinal;
+		isFinal = (stgDecl.stc & STC.final_) != 0;
 
-    override void visit(AST.StorageClassDeclaration stgDecl)
-    {
-        bool oldFinal = isFinal;
-        isFinal = (stgDecl.stc & STC.final_) != 0;
+		bool oldStg;
 
-        bool oldStg;
+		if (scopes.contexts.length > 0)
+		{
+			oldStg = scopes.currentContext.hasNonVirtualStg;
+			scopes.currentContext.hasNonVirtualStg = !(stgDecl.stc & STC.static_ || stgDecl.stc & STC.final_);
+		}
 
-        if (contexts.length > 0)
-        {
-            oldStg = currentContext.hasNonVirtualStg;
-            currentContext.hasNonVirtualStg = !(stgDecl.stc & STC.static_ || stgDecl.stc & STC.final_);
-        }
+		super.visit(stgDecl);
 
-        super.visit(stgDecl);
+		if (scopes.contexts.length > 0)
+		{
+		 scopes.currentContext.hasNonVirtualStg = oldStg;
+		}
+	}
 
-        isFinal = oldFinal;
+	override void visit(AST.FuncDeclaration funcDecl)
+	{
+		if (scopes.contexts.length == 0)
+		{
+			super.visit(funcDecl);
+			return;
+		}
 
-        if (contexts.length > 0)
-        {
-         currentContext.hasNonVirtualStg = oldStg;
-        }
-    }
+		bool hasVirtualBody;
 
-    override void visit(AST.FuncDeclaration funcDecl)
-    {
-        if (contexts.length == 0)
-        {
-            super.visit(funcDecl);
-            return;
-        }
+		if (funcDecl.fbody !is null)
+		{
+			auto funcBody = funcDecl.fbody.isCompoundStatement();
+			hasVirtualBody = funcBody !is null && funcBody.statements.length == 0;
+		}
+		else
+		{
+			hasVirtualBody = true;
+		}
 
-        bool hasVirtualBody;
+		bool hasNonVirtualStg = scopes.currentContext.hasNonVirtualStg
+			|| funcDecl.storage_class & STC.static_ || funcDecl.storage_class & STC.final_;
 
-        if (funcDecl.fbody !is null)
-        {
-            auto funcBody = funcDecl.fbody.isCompoundStatement();
-            hasVirtualBody = funcBody !is null && funcBody.statements.length == 0;
-        }
-        else
-        {
-            hasVirtualBody = true;
-        }
+		const hasNonVirtualContext = !scopes.currentContext.canBeVirtual || scopes.currentContext.hasNonVirtualVis;
 
-        bool hasNonVirtualStg = currentContext.hasNonVirtualStg
-            || funcDecl.storage_class & STC.static_ || funcDecl.storage_class & STC.final_;
+		if (hasNonVirtualContext || hasNonVirtualStg || !hasVirtualBody)
+		{
+			super.visit(funcDecl);
+			return;
+		}
 
-        if (!currentContext.canBeVirtual || currentContext.hasNonVirtualVis || hasNonVirtualStg || !hasVirtualBody)
-        {
-            super.visit(funcDecl);
-            return;
-        }
+		string funcName = cast(string) funcDecl.ident.toString();
+		virtualFuncs[funcName] = true;
+	}
 
-        string funcName = cast(string) funcDecl.ident.toString();
-        virtualFuncs[funcName] = true;
-    }
+	override void visit(AST.CtorDeclaration ctorDecl)
+	{
+		if (scopes.contexts.length == 0)
+		{
+			super.visit(ctorDecl);
+			return;
+		}
 
-    override void visit(AST.CtorDeclaration ctorDecl)
-    {
-        if (contexts.length == 0)
-        {
-            super.visit(ctorDecl);
-            return;
-        }
+		scopes.currentContext.inCtor = true;
+		super.visit(ctorDecl);
+		scopes.currentContext.inCtor = false;
+	}
 
-        currentContext.inCtor = true;
-        super.visit(ctorDecl);
-        currentContext.inCtor = false;
-    }
+	override void visit(AST.CallExp callExp)
+	{
+		super.visit(callExp);
 
-    override void visit(AST.CallExp callExp)
-    {
-        super.visit(callExp);
+		if (scopes.contexts.length == 0)
+		{
+		 return;
+		}
 
-        if (contexts.length == 0)
-        {
-         return;
-        }
+		auto identExp = callExp.e1.isIdentifierExp();
 
-        auto identExp = callExp.e1.isIdentifierExp();
+		if (!scopes.currentContext.inCtor || identExp is null)
+		{
+		 return;
+		}
 
-        if (!currentContext.inCtor || identExp is null)
-        {
-         return;
-        }
+		string funcCall = cast(string) identExp.ident.toString();
+		ctorCalls ~= CallContext(funcCall, [identExp.loc.fileOffset, identExp.loc.fileOffset + funcCall.length]);
+	}
 
-        string funcCall = cast(string) identExp.ident.toString();
-        ctorCalls ~= CallContext(funcCall, [identExp.loc.fileOffset, identExp.loc.fileOffset + funcCall.length]);
-    }
+	private extern (D) static struct FunctionScopes
+	{
+		FuncContext[] contexts;
 
-    private ref currentContext() @property
-    {
-        return contexts[$ - 1];
-    }
+		ref currentContext() @property
+		{
+			return contexts[$ - 1];
+		}
 
-    private void pushContext(bool inClass)
-    {
-        contexts ~= FuncContext(inClass);
-    }
+		void popContext()
+		{
+			contexts.length--;
+		}
+	}
 
-    private void popContext()
-    {
-        contexts.length--;
-    }
+	FunctionScopes scopes;
 }
 
 unittest
 {
+	import std.format : format;
     import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
     import dscanner.analysis.helpers : assertAnalyzerWarningsDMD;
     import std.format : format;

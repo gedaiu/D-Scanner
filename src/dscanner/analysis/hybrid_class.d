@@ -2,21 +2,21 @@ module dscanner.analysis.hybrid_class;
 
 import dscanner.analysis.base;
 import dmd.astenums : STC;
-import std.algorithm : any, find;
 import std.range : empty, front;
 
 /// Checks for classes that mix public mutable fields with public methods
-extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class HybridClassCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"hybrid_class_check";
 
 	enum string KEY = "dscanner.style.hybrid_class";
-	enum string MESSAGE = "Class `%s` mixes public fields and methods; make the fields private or turn it into a plain struct.";
+	enum string MESSAGE = "Class `%s` mixes public fields and methods; make the fields private or turn "
+		~ "it into a plain struct.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.ClassDeclaration classDeclaration)
@@ -67,17 +67,9 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 		member.accept(this);
 	}
 
-	extern (D) private static AST.Dsymbol eponymousClassOrFunction(AST.TemplateDeclaration templateDeclaration)
-	{
-		const hasSingleMember = templateDeclaration.members && templateDeclaration.members.length == 1;
-		auto member = hasSingleMember ? (*templateDeclaration.members)[0] : null;
-		const isClassOrFunction = member && (member.isAggregateDeclaration() || member.isFuncDeclaration());
-		return isClassOrFunction ? member : null;
-	}
-
 	override void visit(AST.VarDeclaration variable)
 	{
-		const isPublicField = members.isPublic && isMutableInstanceField(variable, members.storageClass);
+		const isPublicField = members.isPublic && InstanceField.isMutableInstanceField(variable, members.storageClass);
 
 		if (isPublicField)
 		{
@@ -97,46 +89,48 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ConditionalDeclaration conditionalDeclaration)
 	{
-		const key = conditionKey(conditionalDeclaration.condition);
-		auto worldsBefore = members.worlds;
-		members.worlds = worldsBefore.assuming(key, true);
-		visitDeclarations(conditionalDeclaration.decl);
-		auto worldsAfterThen = members.worlds;
-		members.worlds = worldsBefore.assuming(key, false);
-		visitDeclarations(conditionalDeclaration.elsedecl);
-		members.worlds ~= worldsAfterThen;
-	}
-
-	extern (D) private void visitDeclarations(AST.Dsymbols* declarations)
-	{
-		if (declarations)
+		static string conditionKey(AST.Condition condition)
 		{
+			if (auto versionCondition = condition.isVersionCondition())
+			{
+				return "version " ~ versionCondition.ident.toString().idup;
+			}
+
+			if (auto debugCondition = condition.isDebugCondition())
+			{
+				return debugCondition.ident ? "debug " ~ debugCondition.ident.toString().idup : null;
+			}
+
+			return null;
+		}
+
+		void visitDeclarations(AST.Dsymbols* declarations)
+		{
+			if (!declarations)
+			{
+				return;
+			}
+
 			foreach (declaration; (*declarations)[])
 			{
 				declaration.accept(this);
-		}
-			}
-	}
-
-	extern (D) private static string conditionKey(AST.Condition condition)
-	{
-		if (auto versionCondition = condition.isVersionCondition())
-		{
-			return "version " ~ versionCondition.ident.toString().idup;
+				}
 		}
 
-		if (auto debugCondition = condition.isDebugCondition())
-		{
-			return debugCondition.ident ? "debug " ~ debugCondition.ident.toString().idup : null;
-		}
-
-		return null;
+		const key = conditionKey(conditionalDeclaration.condition);
+		auto worldsBefore = members.worlds;
+		members.worlds = worldsBefore.assuming(Choice(key, taken: true));
+		visitDeclarations(conditionalDeclaration.decl);
+		auto worldsAfterThen = members.worlds;
+		members.worlds = worldsBefore.assuming(Choice(key));
+		visitDeclarations(conditionalDeclaration.elsedecl);
+		members.worlds ~= worldsAfterThen;
 	}
 
 	override void visit(AST.VisibilityDeclaration visibilityDeclaration)
 	{
 		const outerIsPublic = members.isPublic;
-		members.isPublic = isPublic(visibilityDeclaration.visibility.kind);
+		members.isPublic = InstanceField.isPublic(visibilityDeclaration.visibility.kind);
 		super.visit(visibilityDeclaration);
 		members.isPublic = outerIsPublic;
 	}
@@ -164,19 +158,23 @@ extern (C++) class HybridClassCheck(AST) : BaseAnalyzerDmd
 		return collected;
 	}
 
-	extern (D) private static bool isPublic(AST.Visibility.Kind kind)
-	{
-		return kind == AST.Visibility.Kind.public_ || kind == AST.Visibility.Kind.export_;
-	}
+	Members members;
 
-	extern (D) private static bool isMutableInstanceField(AST.VarDeclaration variable, STC inheritedStorage)
+	private extern (D) static struct InstanceField
 	{
-		enum nonFieldStorage = STC.static_ | STC.gshared | STC.const_ | STC.immutable_ | STC.manifest;
-		const isQualified = variable.type !is null && (variable.type.isConst() || variable.type.isImmutable());
-		return !((variable.storage_class | inheritedStorage) & nonFieldStorage) && !isQualified;
-	}
+		static bool isPublic(AST.Visibility.Kind kind)
+		{
+			alias Kind = AST.Visibility.Kind;
+			return kind == Kind.public_ || kind == Kind.export_;
+		}
 
-	private Members members;
+		static bool isMutableInstanceField(AST.VarDeclaration variable, STC inheritedStorage)
+		{
+			enum nonFieldStorage = STC.static_ | STC.gshared | STC.const_ | STC.immutable_ | STC.manifest;
+			const isQualified = variable.type !is null && (variable.type.isConst() || variable.type.isImmutable());
+			return !((variable.storage_class | inheritedStorage) & nonFieldStorage) && !isQualified;
+		}
+	}
 }
 
 private struct Choice
@@ -190,6 +188,19 @@ private struct World
 {
 	ubyte kinds;
 	Choice[] choices;
+
+	const(Choice)* choiceFor(string condition) const
+	{
+		foreach (ref choice; choices)
+		{
+			if (choice.condition == condition)
+			{
+				return &choice;
+			}
+		}
+
+		return null;
+	}
 }
 
 private struct Members
@@ -213,28 +224,38 @@ private struct Members
 
 	bool isHybrid() const
 	{
-		return worlds.any!(world => world.kinds == (field | method));
+		foreach (world; worlds)
+		{
+			if (world.kinds == (field | method))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 }
 
-/// Keeps the builds compatible with `condition` evaluating to `taken`, recording that choice.
-private World[] assuming(World[] worlds, string condition, bool taken)
+/// Keeps the builds compatible with the assumed branch, recording that choice.
+private World[] assuming(World[] worlds, Choice assumption)
 {
 	World[] result;
 
+	result.reserve(worlds.length);
+
 	foreach (world; worlds)
 	{
-		const previous = world.choices.find!(choice => choice.condition == condition);
+		const previous = world.choiceFor(assumption.condition);
 
-		if (condition is null)
+		if (assumption.condition is null)
 		{
 			result ~= World(world.kinds, world.choices.dup);
 		}
-		else if (previous.empty)
+		else if (previous is null)
 		{
-			result ~= World(world.kinds, world.choices ~ Choice(condition, taken));
+			result ~= World(world.kinds, world.choices ~ assumption);
 		}
-		else if (previous.front.taken == taken)
+		else if (previous.taken == assumption.taken)
 		{
 			result ~= World(world.kinds, world.choices.dup);
 		}
@@ -247,18 +268,22 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.hybrid_class_check = Check.enabled;
 
 	assertAnalyzerWarnings(q{
 		class Point /+
-		      ^^^^^ [warn]: Class `Point` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^ [warn]: %s +/
 		{
 			int x;
 			void move() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Point"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Point
@@ -329,7 +354,7 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		class Counter /+
-		      ^^^^^^^ [warn]: Class `Counter` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^^^ [warn]: %s +/
 		{
 		private:
 			int hidden;
@@ -337,55 +362,67 @@ unittest
 			int count;
 			void increment() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Counter"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Widget /+
-		      ^^^^^^ [warn]: Class `Widget` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^^ [warn]: %s +/
 		{
 			int width;
 			@property int area() { return width; }
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Widget"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Box(T) /+
-		      ^^^ [warn]: Class `Box` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^ [warn]: %s +/
 		{
 			T content;
 			void clear() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Box"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Outer
 		{
 			class Inner /+
-			      ^^^^^ [warn]: Class `Inner` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+			      ^^^^^ [warn]: %s +/
 			{
 				int x;
 				void move() {}
 			}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Inner"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Service /+
-		      ^^^^^^^ [warn]: Class `Service` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^^^ [warn]: %s +/
 		{
 			export int port;
 			void start() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Service"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Point /+
-		      ^^^^^ [warn]: Class `Point` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^ [warn]: %s +/
 		{
 			int x, y;
 			void move() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Point"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Limits
@@ -525,14 +562,16 @@ unittest
 			void run()
 			{
 				class Local /+
-				      ^^^^^ [warn]: Class `Local` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+				      ^^^^^ [warn]: %s +/
 				{
 					int x;
 					void move() {}
 				}
 			}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Local"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Settings
@@ -584,12 +623,14 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		class Vector /+
-		      ^^^^^^ [warn]: Class `Vector` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^^ [warn]: %s +/
 		{
 			int x;
 			Vector opBinary(string op)(Vector other) { return this; }
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Vector"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Button
@@ -644,12 +685,14 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		class Platform /+
-		      ^^^^^^^^ [warn]: Class `Platform` mixes public fields and methods; make the fields private or turn it into a plain struct. +/
+		      ^^^^^^^^ [warn]: %s +/
 		{
 			version (Windows) { int value; }
 			void f() {}
 		}
-	}c, sac);
+	}c.format(
+		HybridClassCheck!ASTCodegen.MESSAGE.format("Platform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class C

@@ -10,9 +10,10 @@ import std.array;
 import dparse.lexer;
 
 // http://ethanschoonover.com/solarized
+
+/// Emits syntax-highlighted HTML for the input tokens.
 void highlight(R)(ref R tokens, string fileName, string themeName)
 {
-	immutable(Theme)* theme = getTheme(themeName);
 
 	stdout.writeln(q"[
 <!DOCTYPE html>
@@ -23,6 +24,7 @@ void highlight(R)(ref R tokens, string fileName, string themeName)
 	stdout.writeln(q"[</head>
 <body>
 <style type="text/css">]");
+	immutable(Theme)* theme = getTheme(themeName);
 	stdout.writefln("
 html  { background-color: %s; color: %s; }
 .kwrd { color: %s; font-weight: bold;  }
@@ -73,9 +75,7 @@ html  { background-color: %s; color: %s; }
 		{
 			version (Windows)
 			{
-				// Stupid Windows automatically does a LF → CRLF, so
-				// CRLF → CRCRLF, which is obviously wrong.
-				// Strip out the CR characters here to avoid this.
+				// Strip CR before Windows expands LF to CRLF, so CRLF input does not acquire a second CR.
 				stdout.write(t.text.replace("<", "&lt;").replace("\r", ""));
 			}
 			else
@@ -87,6 +87,7 @@ html  { background-color: %s; color: %s; }
 	stdout.writeln("</pre>\n</body></html>");
 }
 
+/// Writes escaped text inside a CSS-styled span.
 void writeSpan(string cssClass, string value)
 {
 	version (Windows)
@@ -97,16 +98,34 @@ void writeSpan(string cssClass, string value)
 				"&amp;").replace("<", "&lt;"), `</span>`);
 }
 
+/// CSS colors assigned to source token categories.
 struct Theme
 {
+	/// Page background color.
 	string bg;
+
+	/// Default source text color.
 	string fg;
+
+	/// Keyword color.
 	string kwrd;
+
+	/// Comment color.
 	string com;
+
+	/// Numeric literal color.
 	string num;
+
+	/// String literal color.
 	string str;
+
+	/// Operator color.
 	string op;
+
+	/// Type name color.
 	string type;
+
+	/// Constant color.
 	string cons;
 }
 

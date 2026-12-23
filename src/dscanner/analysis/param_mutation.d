@@ -4,28 +4,26 @@ import dscanner.analysis.base;
 import dmd.identifier : Identifier;
 
 /// Checks for reassignment of by-value function parameters
-extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class ParamMutationCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"param_mutation_check";
 
 	enum string KEY = "dscanner.style.param_mutation";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
-
-	private Identifier[] parameterNames;
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		withParameterNames(byValueParameterNames(func), () => super.visit(func));
+		parameters.withParameterNames(parameters.byValueParameterNames(func), () => super.visit(func));
 	}
 
 	override void visit(AST.CtorDeclaration constructor)
 	{
-		withParameterNames(byValueParameterNames(constructor), () => super.visit(constructor));
+		parameters.withParameterNames(parameters.byValueParameterNames(constructor), () => super.visit(constructor));
 	}
 
 	override void visit(AST.FuncLiteralDeclaration literal)
@@ -35,30 +33,23 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templ)
 	{
-		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
-		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-		const isEponymous = func !is null && func.ident == templ.ident;
-		const isAggregate = isEponymousFunction && (*templ.members)[0].isAggregateDeclaration() !is null;
-		auto names = isEponymous ? byValueParameterNames(func) : isAggregate ? [] : parameterNames;
-		withParameterNames(names, () => super.visit(templ));
+		auto member = singleTemplateMember(templ);
+		auto func = member ? member.isFuncDeclaration() : null;
+		const isEponymous = func && func.ident == templ.ident;
+		const isAggregate = member && member.isAggregateDeclaration();
+		auto names = isEponymous ? parameters.byValueParameterNames(func) : isAggregate
+			? [] : parameters.parameterNames;
+		parameters.withParameterNames(names, () => super.visit(templ));
 	}
 
 	override void visit(AST.StructDeclaration aggregate)
 	{
-		withParameterNames([], () => super.visit(aggregate));
+		parameters.withParameterNames([], () => super.visit(aggregate));
 	}
 
 	override void visit(AST.ClassDeclaration aggregate)
 	{
-		withParameterNames([], () => super.visit(aggregate));
-	}
-
-	extern (D) private void withParameterNames(Identifier[] names, scope void delegate() visitScope)
-	{
-		auto outerParameterNames = parameterNames;
-		parameterNames = names;
-		visitScope();
-		parameterNames = outerParameterNames;
+		parameters.withParameterNames([], () => super.visit(aggregate));
 	}
 
 	override void visit(AST.AssignExp assignment)
@@ -87,12 +78,11 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportIfParameter(AST.Expression target)
 	{
-		import std.algorithm.searching : canFind;
 		import std.format : format;
 
 		auto identifier = target.isIdentifierExp();
 
-		if (identifier is null || !parameterNames.canFind!"a is b"(identifier.ident))
+		if (identifier is null || !parameters.isParameter(identifier.ident))
 		{
 			return;
 		}
@@ -103,27 +93,60 @@ extern (C++) class ParamMutationCheck(AST) : BaseAnalyzerDmd
 			format!"Parameter `%s` is reassigned; use a local variable instead."(name));
 	}
 
-	extern (D) private static Identifier[] byValueParameterNames(AST.FuncDeclaration func)
+	private extern (D) static struct ParameterScope
 	{
-		import dmd.astenums : STC;
-		import std.algorithm.iteration : filter, map;
-		import std.array : array;
+		Identifier[] parameterNames;
 
-		enum aliasingStorageClasses = STC.ref_ | STC.out_;
-
-		auto functionType = func.type.isTypeFunction();
-
-		if (functionType is null || functionType.parameterList.parameters is null)
+		bool isParameter(Identifier name)
 		{
-			return [];
+			foreach (parameter; parameterNames)
+			{
+				if (parameter is name)
+				{
+					return true;
+				}
+			}
+
+			return false;
 		}
 
-		return (*functionType.parameterList.parameters)[]
-			.filter!(parameter => !(parameter.storageClass & aliasingStorageClasses))
-			.map!(parameter => parameter.ident)
-			.filter!(identifier => identifier !is null)
-			.array;
+		void withParameterNames(Identifier[] names, scope void delegate() visitScope)
+		{
+			auto outerParameterNames = parameterNames;
+			parameterNames = names;
+			visitScope();
+			parameterNames = outerParameterNames;
+		}
+
+		static Identifier[] byValueParameterNames(AST.FuncDeclaration func)
+		{
+			import dmd.astenums : STC;
+
+			auto functionType = func.type.isTypeFunction();
+
+			if (functionType is null || functionType.parameterList.parameters is null)
+			{
+				return [];
+			}
+
+			enum aliasingStorageClasses = STC.ref_ | STC.out_;
+			import std.array : appender;
+
+			auto names = appender!(Identifier[])();
+
+			foreach (parameter; *functionType.parameterList.parameters)
+			{
+				if (parameter.ident !is null && !(parameter.storageClass & aliasingStorageClasses))
+				{
+					names.put(parameter.ident);
+				}
+			}
+
+			return names.data;
+		}
 	}
+
+	ParameterScope parameters;
 }
 
 unittest

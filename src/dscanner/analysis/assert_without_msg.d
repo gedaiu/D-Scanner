@@ -9,45 +9,49 @@ import dscanner.analysis.source_range : balancedEnd, extentOf, findToken;
 import dmd.tokens : TOK;
 import std.stdio;
 
-/**
- * Check that all asserts have an explanatory message.
- */
-extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
+/// Checks that assertions include an explanatory message.
+extern(C++) final class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"assert_without_msg";
 	alias visit = BaseAnalyzerDmd.visit;
 
 	///
-	extern(D) this(string fileName, bool skipTests = false)
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	// Avoid visiting in/out contracts for this check
 	override void visitFuncBody(AST.FuncDeclaration f)
 	{
-		if (f.fbody)
-        {
-            f.fbody.accept(this);
-        }
+		if (!f.fbody)
+		{
+			return;
+		}
+
+		f.fbody.accept(this);
 	}
 
 	override void visit(AST.AssertExp ae)
 	{
-		if (!ae.msg)
+		if (ae.msg)
 		{
-			addErrorMessage(extentOf(source, ae), KEY, MESSAGE);
+			return;
 		}
+
+		addErrorMessage(extentOf(source, ae), KEY, MESSAGE);
 	}
 
 	override void visit(AST.StaticAssert ae)
 	{
-		if (!ae.msgs)
+		if (ae.msgs)
 		{
-			const assertStart = findToken(source, ae.loc.fileOffset, TOK.assert_).start;
-			const parenthesis = findToken(source, assertStart, TOK.leftParenthesis).start;
-			addErrorMessage([assertStart, balancedEnd(source, parenthesis, parenthesis)], KEY, MESSAGE);
+			return;
 		}
+
+		const assertStart = findToken(source, ae.loc.fileOffset, TOK.assert_).start;
+		const parenthesis = findToken(source, assertStart, TOK.leftParenthesis).start;
+		addErrorMessage([assertStart, balancedEnd(source, parenthesis, parenthesis)], KEY, MESSAGE);
 	}
 
 	override void visit(AST.CallExp call)
@@ -57,7 +61,9 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 		auto callee = call.e1.isIdentifierExp();
 		const argumentCount = call.arguments ? call.arguments.length : 0;
 
-		if (isStdExceptionImported && callee && callee.ident.toString() == "enforce" && argumentCount < 2)
+		const isEnforce = isStdExceptionImported && callee && callee.ident.toString() == "enforce";
+
+		if (isEnforce && argumentCount < 2)
 		{
 			addErrorMessage(extentOf(source, call), KEY, MESSAGE);
 		}
@@ -75,17 +81,17 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 	}
 
 	// imports only reach the end of the scope they appear in
-	mixin ScopedVisit!(AST.ClassDeclaration);
-	mixin ScopedVisit!(AST.InterfaceDeclaration);
-	mixin ScopedVisit!(AST.StructDeclaration);
-	mixin ScopedVisit!(AST.UnionDeclaration);
-	mixin ScopedVisit!(AST.TemplateDeclaration);
-	mixin ScopedVisit!(AST.FuncDeclaration);
-	mixin ScopedVisit!(AST.UnitTestDeclaration);
-	mixin ScopedVisit!(AST.IfStatement);
-	mixin ScopedVisit!(AST.ScopeStatement);
+	mixin scopedVisit!(AST.ClassDeclaration);
+	mixin scopedVisit!(AST.InterfaceDeclaration);
+	mixin scopedVisit!(AST.StructDeclaration);
+	mixin scopedVisit!(AST.UnionDeclaration);
+	mixin scopedVisit!(AST.TemplateDeclaration);
+	mixin scopedVisit!(AST.FuncDeclaration);
+	mixin scopedVisit!(AST.UnitTestDeclaration);
+	mixin scopedVisit!(AST.IfStatement);
+	mixin scopedVisit!(AST.ScopeStatement);
 
-	private template ScopedVisit(NodeType)
+	private template scopedVisit(NodeType)
 	{
 		override void visit(NodeType node)
 		{
@@ -97,7 +103,7 @@ extern(C++) class AssertWithoutMessageCheck(AST) : BaseAnalyzerDmd
 	}
 
 private:
-	bool isStdExceptionImported;
+	public bool isStdExceptionImported;
 	enum string KEY = "dscanner.style.assert_without_msg";
 	enum string MESSAGE = "An assert should have an explanatory message";
 }

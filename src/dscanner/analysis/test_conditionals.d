@@ -5,12 +5,8 @@ import dscanner.analysis.source_range : findToken;
 import dscanner.analysis.test_scope : TestScope;
 import dmd.tokens : TOK;
 
-/**
- * Checks for `if`, `switch` and `?:` inside tests: `unittest` blocks and trial
- * `it`, `describe` and `describeCredentialsRule` calls. `static if` and `version`
- * are compile-time and never count.
- */
-extern (C++) class TestConditionalsCheck(AST) : BaseAnalyzerDmd
+/// Flags runtime conditionals in unittest blocks and trial test bodies.
+extern (C++) final class TestConditionalsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"test_conditionals_check";
@@ -26,10 +22,12 @@ extern (C++) class TestConditionalsCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void reportAt(size_t offset, size_t length)
 	{
-		if (insideTest)
+		if (!insideTest)
 		{
-			addErrorMessage([offset, offset + length], KEY, MESSAGE);
+			return;
 		}
+
+		addErrorMessage([offset, offset + length], KEY, MESSAGE);
 	}
 
 	override void visit(AST.IfStatement stmt)

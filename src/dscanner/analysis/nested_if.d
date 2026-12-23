@@ -3,7 +3,7 @@ module dscanner.analysis.nested_if;
 import dscanner.analysis.base;
 
 /// Checks for `if` statements nested inside other `if` statements; `else if` chains and `static if` are fine
-extern (C++) class NestedIfCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class NestedIfCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"nested_if_check";
@@ -11,19 +11,31 @@ extern (C++) class NestedIfCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.nested_if";
 	enum string MESSAGE = "Nested if statement; use early returns or combine conditions.";
 
-	private int ifDepth;
-	private AST.IfStatement[] elseIfBranches;
+	int ifDepth;
+	AST.IfStatement[] elseIfBranches;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
+	}
+
+	extern (D) private bool isElseIfBranch(AST.IfStatement stmt)
+	{
+		foreach (branch; elseIfBranches)
+		{
+			if (branch is stmt)
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	override void visit(AST.IfStatement stmt)
 	{
-		import std.algorithm.searching : canFind;
 
-		const isNested = ifDepth > 0 && !elseIfBranches.canFind!"a is b"(stmt);
+		const isNested = ifDepth > 0 && !isElseIfBranch(stmt);
 
 		if (isNested)
 		{

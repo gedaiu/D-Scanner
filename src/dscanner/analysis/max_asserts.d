@@ -6,12 +6,8 @@ import dmd.tokens : TOK;
 import std.algorithm.searching : startsWith;
 import std.format : format;
 
-/**
- * Checks for unittest blocks containing more than a configurable number of `assert` expressions.
- *
- * The check only ever looks at unittests, so it ignores `skipTests` and always visits them.
- */
-extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
+/// Counts assertions in each unittest even when `skipTests` is enabled.
+extern (C++) final class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"max_asserts_check";
@@ -27,11 +23,12 @@ extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 		this.maxAsserts = maxAsserts;
 	}
 
-	private int assertCount;
+	int assertCount;
 
 	override void visit(AST.UnitTestDeclaration unitTest)
 	{
 		const outerCount = assertCount;
+		scope (success) assertCount = outerCount;
 		assertCount = 0;
 		super.visit(unitTest);
 
@@ -41,7 +38,6 @@ extern (C++) class MaxAssertsCheck(AST) : BaseAnalyzerDmd
 			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(assertCount, maxAsserts));
 		}
 
-		assertCount = outerCount;
 	}
 
 	override void visit(AST.AssertExp exp)

@@ -3,12 +3,7 @@ module dscanner.analysis.test_scope;
 /// Calls whose delegate arguments are tests in the trial framework
 immutable string[] testCallNames = ["it", "describe", "describeCredentialsRule"];
 
-/**
- * Tracks whether the visitor is inside a test: a `unittest` block or a function
- * literal passed to a trial test call. Compile-time headers of `static if` and
- * `static foreach` are never part of a test, and `static foreach` loop nodes are
- * not visited, only their bodies.
- */
+/// Tracks unittest and trial test bodies, excluding compile-time loop nodes and conditional headers.
 mixin template TestScope(AST)
 {
 	private int testDepth;
@@ -55,7 +50,6 @@ mixin template TestScope(AST)
 	override void visit(AST.CallExp call)
 	{
 		import dscanner.analysis.test_scope : testCallNames;
-		import std.algorithm.iteration : filter;
 		import std.algorithm.searching : canFind;
 
 		if (!testCallNames.canFind(calleeName(call.e1)))
@@ -70,8 +64,13 @@ mixin template TestScope(AST)
 			return;
 		}
 
-		foreach (argument; (*call.arguments)[].filter!(a => a !is null))
+		foreach (argument; (*call.arguments)[])
 		{
+			if (argument is null)
+			{
+				continue;
+			}
+
 			const isTestBody = argument.isFuncExp() !is null;
 			testDepth += isTestBody;
 			argument.accept(this);

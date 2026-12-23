@@ -4,23 +4,18 @@ import dscanner.analysis.base;
 import dscanner.analysis.config : RAW_LOOP_FUNCTIONS;
 
 /// Checks for range algorithms called with a lambda, such as `.map!` or `.filter!`, that a plain loop can replace
-extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class RawLoopCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"raw_loop_check";
 
 	enum string KEY = "dscanner.performance.raw_loop";
 	enum string MESSAGE = "`%s!` wraps a lambda in a range; write a plain loop instead.";
-	private string[] functions;
 
-	extern (D) this(string fileName, bool skipTests = false, string functions = RAW_LOOP_FUNCTIONS)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string functions = RAW_LOOP_FUNCTIONS)
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
-
-		super(fileName, skipTests);
-		this.functions = functions.splitter(',').map!(name => name.strip).filter!(name => name.length > 0).array;
+		super(fileName, testCode);
+		algorithms.functions = configuredNames(functions);
 	}
 
 	override void visit(AST.DotTemplateInstanceExp call)
@@ -29,7 +24,7 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 
 		const name = call.ti.name.toString();
 
-		if (isListed(name))
+		if (algorithms.isListed(name))
 		{
 			report(findIdentifier(source, extentOf(source, call.e1)[1], name).start, name);
 		}
@@ -41,19 +36,12 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 	{
 		auto instance = scope_.sds is null ? null : scope_.sds.isTemplateInstance();
 
-		if (instance !is null && isListed(instance.name.toString()))
+		if (instance !is null && algorithms.isListed(instance.name.toString()))
 		{
 			report(scope_.loc.fileOffset, instance.name.toString());
 		}
 
 		super.visit(scope_);
-	}
-
-	extern (D) private bool isListed(const(char)[] name)
-	{
-		import std.algorithm.searching : canFind;
-
-		return functions.canFind(name);
 	}
 
 	extern (D) private void report(size_t offset, const(char)[] name)
@@ -62,6 +50,20 @@ extern (C++) class RawLoopCheck(AST) : BaseAnalyzerDmd
 
 		addErrorMessage([offset, offset + name.length], KEY, MESSAGE.format(name));
 	}
+
+	private extern (D) static struct RangeAlgorithms
+	{
+		string[] functions;
+
+		bool isListed(const(char)[] name)
+		{
+			import std.algorithm.searching : canFind;
+
+			return functions.canFind(name);
+		}
+	}
+
+	RangeAlgorithms algorithms;
 }
 
 unittest

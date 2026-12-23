@@ -4,11 +4,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : SourceToken;
 import dmd.tokens : TOK;
 
-/**
- * Checks for unittests named with a string attribute, `@("name") unittest`,
- * and suggests a `/// name` documentation comment instead.
- */
-extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
+/// Suggests a Ddoc test name in place of a string attribute on a unittest.
+extern (C++) final class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unittest_string_name_check";
@@ -17,11 +14,11 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Name this unittest with a `///` comment instead of a string attribute.";
 	enum string FIX_NAME = "Use a `///` comment";
 
-	private SourceToken[] tokens;
+	SourceToken[] tokens;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module m)
@@ -35,24 +32,26 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration declaration)
 	{
-		if (!skipTests)
+		if (testCode == TestCode.skip)
 		{
-			super.visit(declaration);
+			return;
 		}
+
+		super.visit(declaration);
 	}
 
 	override void visit(AST.UserAttributeDeclaration attribute)
 	{
 		super.visit(attribute);
 
-		auto name = testName!AST(attribute);
+		auto name = TestNameAttribute.testName!AST(attribute);
 
 		if (name is null)
 		{
 			return;
 		}
 
-		const atIndex = lastAtBefore(tokens, name.loc.fileOffset);
+		const atIndex = TestNameAttribute.lastAtBefore(tokens, name.loc.fileOffset);
 
 		if (atIndex < 0)
 		{
@@ -61,85 +60,89 @@ extern (C++) class UnittestStringNameCheck(AST) : BaseAnalyzerDmd
 
 		const span = AttributeSpan(tokens, atIndex);
 
-		if (!span.isLiteralName(source) || isGroupStart(span.last + 1))
+		if (!span.isLiteralName(source) || TestNameReplacement(this).isGroupStart(span.last + 1))
 		{
 			return;
 		}
 
 		const size_t[2] range = [tokens[atIndex].start, tokens[span.last].end];
-		addErrorMessage(range, KEY, MESSAGE, commentFix(span, name));
+		addErrorMessage(range, KEY, MESSAGE, TestNameReplacement(this).commentFix(span, name));
 	}
 
-	/// Whether the tokens from `index` reach a `{` or `:` before `unittest`,
-	/// so the attribute applies to a block or section.
-	extern (D) private bool isGroupStart(size_t index)
+	private extern (D) static struct TestNameReplacement
 	{
-		size_t depth;
+		UnittestStringNameCheck analyzer;
 
-		foreach (token; tokens[index .. $])
+		/// Detects a block or section attribute by looking for `{` or `:` before the unittest.
+		bool isGroupStart(size_t index)
 		{
-			if (depth == 0 && token.value == TOK.unittest_)
+			size_t depth;
+
+			foreach (token; analyzer.tokens[index .. $])
 			{
-				return false;
+				if (depth == 0 && token.value == TOK.unittest_)
+				{
+					return false;
+				}
+
+				if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon))
+				{
+					return true;
+				}
+
+				depth += token.value == TOK.leftParenthesis;
+				depth -= token.value == TOK.rightParenthesis;
 			}
 
-			if (depth == 0 && (token.value == TOK.leftCurly || token.value == TOK.colon))
+			return true;
+		}
+
+		/// Index of the first token of the declaration holding the token at `index`.
+		size_t declarationStart(size_t tokenIndex)
+		{
+			auto index = tokenIndex;
+
+			while (index > 0 && !TestNameAttribute.isDeclarationBoundary(analyzer.tokens[index - 1].value))
 			{
-				return true;
+				index--;
 			}
 
-			depth += token.value == TOK.leftParenthesis;
-			depth -= token.value == TOK.rightParenthesis;
+			return index;
 		}
 
-		return true;
-	}
-
-	/// Index of the first token of the declaration holding the token at `index`.
-	extern (D) private size_t declarationStart(size_t index)
-	{
-		while (index > 0 && !isDeclarationBoundary(tokens[index - 1].value))
+		/// Combines edits at the same offset because fixes from different warnings are sorted only by start offset.
+		AutoFix[] commentFix(AttributeSpan attribute, AST.StringExp name)
 		{
-			index--;
+			import dscanner.analysis.source_range : lineStartOf, isWhitespace;
+
+			const attributeEnd = analyzer.tokens[attribute.last].end;
+			const nextStart = attribute.last + 1 < analyzer.tokens.length
+				? analyzer.tokens[attribute.last + 1].start : analyzer.source.length;
+			const declarationOffset = analyzer.tokens[declarationStart(attribute.first)].start;
+			const indent = analyzer.source[lineStartOf(analyzer.source, declarationOffset) .. declarationOffset];
+
+			const isPlainLayout = indent.isWhitespace && analyzer.source[attributeEnd .. nextStart].isWhitespace
+				&& !attribute.hasComment(analyzer.source);
+
+			const text = name.sz == 1 ? name.peekString() : null;
+
+			if (!TestNameAttribute.isCommentSafe(text) || !isPlainLayout)
+			{
+				return null;
+			}
+
+			const comment = ("/// " ~ text ~ lineEnding(analyzer.source) ~ indent).idup;
+
+			const attributeStart = analyzer.tokens[attribute.first].start;
+
+			if (declarationOffset == attributeStart)
+			{
+				return [AutoFix.replacement([attributeStart, nextStart], comment, FIX_NAME)];
+			}
+
+			return [AutoFix.insertionAt(declarationOffset, comment, FIX_NAME)
+				.concat(AutoFix.replacement([attributeStart, nextStart], "", FIX_NAME))];
 		}
-
-		return index;
-	}
-
-	/// Puts the name in a comment above the declaration and removes the
-	/// attribute with the whitespace after it. A single replacement is used
-	/// when both edits would start at the same offset, since fixes from
-	/// several warnings are sorted by start offset only.
-	extern (D) private AutoFix[] commentFix(AttributeSpan attribute, AST.StringExp name)
-	{
-		import dscanner.analysis.source_range : lineStartOf;
-		import std.ascii : isWhite;
-		import std.algorithm.searching : all;
-
-		const text = name.sz == 1 ? name.peekString() : null;
-		const attributeStart = tokens[attribute.first].start;
-		const attributeEnd = tokens[attribute.last].end;
-		const nextStart = attribute.last + 1 < tokens.length ? tokens[attribute.last + 1].start : source.length;
-		const declarationOffset = tokens[declarationStart(attribute.first)].start;
-		const indent = source[lineStartOf(source, declarationOffset) .. declarationOffset];
-
-		const isPlainLayout = indent.all!isWhite && source[attributeEnd .. nextStart].all!isWhite
-			&& !attribute.hasComment(source);
-
-		if (!isCommentSafe(text) || !isPlainLayout)
-		{
-			return null;
-		}
-
-		const comment = ("/// " ~ text ~ lineEnding(source) ~ indent).idup;
-
-		if (declarationOffset == attributeStart)
-		{
-			return [AutoFix.replacement([attributeStart, nextStart], comment, FIX_NAME)];
-		}
-
-		return [AutoFix.insertionAt(declarationOffset, comment, FIX_NAME)
-			.concat(AutoFix.replacement([attributeStart, nextStart], "", FIX_NAME))];
 	}
 }
 
@@ -168,22 +171,35 @@ private struct AttributeSpan
 		}
 	}
 
-	private auto content() const
+	private SourceToken literalToken() const
 	{
-		import std.algorithm.iteration : filter;
+		SourceToken literal;
 
-		return tokens[first + 1 .. last + 1].filter!(token => token.value != TOK.leftParenthesis
-			&& token.value != TOK.rightParenthesis && token.value != TOK.comma);
+		foreach (token; tokens[first + 1 .. last + 1])
+		{
+			if (token.value == TOK.leftParenthesis || token.value == TOK.rightParenthesis || token.value == TOK.comma)
+			{
+				continue;
+			}
+
+			if (token.value != TOK.string_ || literal.value == TOK.string_)
+			{
+				return SourceToken.init;
+			}
+
+			literal = token;
+		}
+
+		return literal;
 	}
 
-	/// Whether the attribute holds one string literal and nothing else.
-	/// dmd lexes `__DATE__` and friends as strings too.
+	/// Checks for a single string literal, excluding tokens such as `__DATE__` that DMD also treats as strings.
 	bool isLiteralName(const(char)[] source) const
 	{
-		import std.algorithm.searching : canFind, count;
+		import std.algorithm.searching : canFind;
 
-		return content.count == 1 && content.front.value == TOK.string_
-			&& "\"`rqx".canFind(source[content.front.start]);
+		const literal = literalToken();
+		return literal.value == TOK.string_ && "\"`rqx".canFind(source[literal.start]);
 	}
 
 	/// Whether a comment sits inside the attribute, outside its string literal.
@@ -191,88 +207,123 @@ private struct AttributeSpan
 	{
 		import std.algorithm.searching : canFind;
 
-		const literal = content.front;
+		const literal = literalToken();
 		return source[tokens[first].start .. literal.start].canFind('/')
 			|| source[literal.end .. tokens[last].end].canFind('/');
 	}
 }
 
-/// The string naming the unittest that `attribute` wraps, or null when
-/// `attribute` is anything else. Other attributes such as `private`,
-/// `extern(D)` or a second user attribute may sit between them.
-private auto testName(AST)(AST.UserAttributeDeclaration attribute)
+private struct TestNameAttribute
 {
-	import std.algorithm.iteration : filter;
-	import std.algorithm.searching : count;
-
-	AST.StringExp none;
-
-	if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1)
+	/// Finds a named unittest through intervening declaration attributes, or returns null.
+	static auto testName(AST)(AST.UserAttributeDeclaration attribute)
 	{
-		return none;
-	}
 
-	auto strings = flatten!AST((*attribute.atts)[]).filter!(expression => expression.isStringExp() !is null);
+		AST.StringExp none;
 
-	if (strings.count != 1)
-	{
-		return none;
-	}
-
-	AST.Dsymbol member = (*attribute.decl)[0];
-
-	for (auto wrapper = member.isAttribDeclaration(); wrapper !is null; wrapper = member.isAttribDeclaration())
-	{
-		if (wrapper.decl is null || wrapper.decl.length != 1)
+		if (attribute.atts is null || attribute.decl is null || attribute.decl.length != 1)
 		{
 			return none;
 		}
 
-		member = (*wrapper.decl)[0];
+		AST.StringExp name;
+
+		foreach (expression; flatten!AST((*attribute.atts)[]))
+		{
+			auto literal = expression.isStringExp();
+
+			if (literal is null)
+			{
+				continue;
+			}
+
+			if (name !is null)
+			{
+				return none;
+			}
+
+			name = literal;
+		}
+
+		if (name is null)
+		{
+			return none;
+		}
+
+		AST.Dsymbol member = (*attribute.decl)[0];
+
+		for (auto wrapper = member.isAttribDeclaration(); wrapper !is null; wrapper = member.isAttribDeclaration())
+		{
+			if (wrapper.decl is null || wrapper.decl.length != 1)
+			{
+				return none;
+			}
+
+			member = (*wrapper.decl)[0];
+		}
+
+		return member.isUnitTestDeclaration() ? name : none;
 	}
 
-	return member.isUnitTestDeclaration() ? strings.front.isStringExp() : none;
-}
-
-/// The attribute values, with the tuples dmd builds for `@A @B` opened up.
-private AST.Expression[] flatten(AST)(AST.Expression[] expressions)
-{
-	AST.Expression[] values;
-
-	foreach (expression; expressions)
+	/// The attribute values, with the tuples dmd builds for `@A @B` opened up.
+	static AST.Expression[] flatten(AST)(AST.Expression[] expressions)
 	{
-		auto tuple = expression.isTupleExp();
-		values ~= tuple is null ? [expression] : flatten!AST((*tuple.exps)[]);
+		AST.Expression[] values;
+
+		values.reserve(expressions.length);
+
+		foreach (expression; expressions)
+		{
+			auto tuple = expression.isTupleExp();
+			values ~= tuple is null ? [expression] : flatten!AST((*tuple.exps)[]);
+		}
+
+		return values;
 	}
 
-	return values;
-}
+	/// Index of the last `@` token starting before `offset`, or -1.
+	static ptrdiff_t lastAtBefore(const SourceToken[] tokens, size_t offset)
+	{
 
-/// Index of the last `@` token starting before `offset`, or -1.
-private ptrdiff_t lastAtBefore(const SourceToken[] tokens, size_t offset)
-{
-	import std.algorithm.searching : countUntil;
-	import std.range : retro;
+		foreach_reverse (index, token; tokens)
+		{
+			if (token.value == TOK.at && token.start < offset)
+			{
+				return index;
+			}
+		}
 
-	const fromEnd = tokens.retro.countUntil!(token => token.value == TOK.at && token.start < offset);
-	return fromEnd < 0 ? -1 : cast(ptrdiff_t) tokens.length - 1 - fromEnd;
-}
+		return -1;
+	}
 
-private bool isDeclarationBoundary(TOK value)
-{
-	return value == TOK.semicolon || value == TOK.leftCurly || value == TOK.rightCurly || value == TOK.colon;
-}
+	static bool isDeclarationBoundary(TOK value)
+	{
+		return value == TOK.semicolon || value == TOK.leftCurly || value == TOK.rightCurly || value == TOK.colon;
+	}
 
-/// Whether `text` can sit on one `///` line without ending it or hiding code.
-private bool isCommentSafe(const(char)[] text)
-{
-	import std.algorithm.searching : all;
-	import std.encoding : isValid;
-	import std.utf : byDchar;
+	/// Whether `text` can sit on one `///` line without ending it or hiding code.
+	static bool isCommentSafe(const(char)[] text)
+	{
+		import std.encoding : isValid;
+		import std.utf : byDchar;
 
-	return text.length && isValid(text)
-		&& text.byDchar.all!(character => character >= ' ' && character != 0x7F
-			&& character != '\u2028' && character != '\u2029');
+		if (!text.length || !isValid(text))
+		{
+			return false;
+		}
+
+		foreach (character; text.byDchar)
+		{
+			const isLineSeparator = character == '\u2028' || character == '\u2029';
+
+			if (character < ' ' || character == 0x7F || isLineSeparator)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
 }
 
 /// `\r\n` when the file's first line ends that way, `\n` otherwise.
@@ -296,11 +347,10 @@ version (unittest)
 	}
 
 	/// The number of fixes offered for each warning in `code`.
-	private size_t[] fixCounts(string code, bool skipTests = false)
+	private size_t[] fixCounts(string code, TestCode testCode = TestCode.analyse)
 	{
 		import dscanner.analysis.rundmd : parseDmdModule;
 		import dmd.astcodegen : ASTCodegen;
-		import std.algorithm.iteration : map;
 		import std.array : array;
 		import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
 		import std.path : buildPath;
@@ -314,9 +364,16 @@ version (unittest)
 		immutable fileName = buildPath(scratchDir, "test.d");
 		write(fileName, code);
 
-		auto check = new UnittestStringNameCheck!ASTCodegen(fileName, skipTests);
+		auto check = new UnittestStringNameCheck!ASTCodegen(fileName, testCode);
 		parseDmdModule(fileName, code).accept(check);
-		return check.messages.map!(message => message.autofixes.length).array;
+		auto counts = new size_t[check.messages.length];
+
+		foreach (index, message; check.messages)
+		{
+			counts[index] = message.autofixes.length;
+		}
+
+		return counts;
 	}
 }
 
@@ -455,8 +512,8 @@ unittest
 
 unittest
 {
-	assert(fixCounts(`unittest { struct Nested { @("a") unittest {} } }`, true) == []);
-	assert(fixCounts(`@("a") unittest {}`, true) == [1]);
+	assert(fixCounts(`unittest { struct Nested { @("a") unittest {} } }`, TestCode.skip) == []);
+	assert(fixCounts(`@("a") unittest {}`, TestCode.skip) == [1]);
 }
 
 unittest

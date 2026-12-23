@@ -11,11 +11,8 @@ import dscanner.analysis.source_range : extentOf;
 import dscanner.analysis.helpers;
 import std.string : format;
 
-/**
- * Checks for .. expressions where the left side is larger than the right. This
- * is almost always a mistake.
- */
-extern(C++) class BackwardsRangeCheck(AST) : BaseAnalyzerDmd
+/// Flags ranges whose lower bound exceeds their upper bound.
+extern(C++) final class BackwardsRangeCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"backwards_range_check";
@@ -23,13 +20,10 @@ extern(C++) class BackwardsRangeCheck(AST) : BaseAnalyzerDmd
 	/// Key for this check in the report output
 	enum string KEY = "dscanner.bugs.backwards_slices";
 
-	/**
-	 * Params:
-	 *     fileName = the name of the file being analyzed
-	 */
-	extern(D) this(string fileName, bool skipTests = false)
+	/// Params: fileName = Path to the D source file.
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.IntervalExp ie)

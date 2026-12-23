@@ -5,6 +5,7 @@
 
 module dscanner.analysis.undocumented;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : tokenAt;
 import dmd.astenums : STC;
@@ -13,11 +14,8 @@ import dmd.location : Loc;
 import std.format : format;
 import std.regex : ctRegex, matchAll;
 
-/**
- * Checks for undocumented public declarations. Ignores some operator overloads,
- * main functions, and functions whose name starts with "get" or "set".
- */
-extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
+/// Flags undocumented public declarations except selected operators, entry points and get/set methods.
+extern (C++) final class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"undocumented_declaration_check";
@@ -26,14 +24,14 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 	private enum DEFAULT_MSG = "Public declaration is undocumented.";
 	private enum MSG = "Public declaration '%s' is undocumented.";
 
-	private immutable string[] ignoredFunctionNames = [
+	immutable string[] ignoredFunctionNames = [
 		"opCmp", "opEquals", "toString", "toHash", "main"
 	];
 	private enum getSetRe = ctRegex!`^(?:get|set)(?:\p{Lu}|_).*`;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.VisibilityDeclaration visibilityDecl)
@@ -48,10 +46,12 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
 	{
-		if (!hasIgnorableStorageClass(storageClassDecl.stc))
+		if (DocumentationExemptions(this).hasIgnorableStorageClass(storageClassDecl.stc))
 		{
-			super.visit(storageClassDecl);
+			return;
 		}
+
+		super.visit(storageClassDecl);
 	}
 
 	override void visit(AST.DeprecatedDeclaration _) {}
@@ -64,19 +64,13 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		}
 
 		string funcName = cast(string) funcDecl.ident.toString();
-		bool canBeUndocumented = hasIgnorableStorageClass(funcDecl.storage_class) || isIgnorableFunctionName(funcName);
+		bool canBeUndocumented = DocumentationExemptions(this).hasIgnorableStorageClass(funcDecl.storage_class)
+			|| DocumentationExemptions(this).isIgnorableFunctionName(funcName);
 
 		if (!canBeUndocumented)
 		{
 			addErrorMessage(nameRange(funcDecl), KEY, MSG.format(funcName));
 		}
-	}
-
-	private extern (D) bool isIgnorableFunctionName(string funcName)
-	{
-		import std.algorithm : canFind;
-
-		return ignoredFunctionNames.canFind(funcName) || !matchAll(funcName, getSetRe).empty;
 	}
 
 	override void visit(AST.FuncLiteralDeclaration _) {}
@@ -118,15 +112,9 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		return [loc.fileOffset, tokenAt(source, loc.fileOffset).end];
 	}
 
-	mixin VisitDeclaration!(AST.ClassDeclaration);
-	mixin VisitDeclaration!(AST.InterfaceDeclaration);
-	mixin VisitDeclaration!(AST.StructDeclaration);
-	mixin VisitDeclaration!(AST.UnionDeclaration);
-	mixin VisitDeclaration!(AST.EnumDeclaration);
-	mixin VisitDeclaration!(AST.EnumMember);
-	mixin VisitDeclaration!(AST.VarDeclaration);
-
-	private template VisitDeclaration(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.ClassDeclaration, AST.InterfaceDeclaration, AST.StructDeclaration, AST.UnionDeclaration,
+		AST.EnumDeclaration, AST.EnumMember, AST.VarDeclaration))
 	{
 		override void visit(NodeType decl)
 		{
@@ -139,7 +127,7 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 			bool canBeUndocumented;
 
 			static if (__traits(hasMember, NodeType, "storage_class"))
-				canBeUndocumented = hasIgnorableStorageClass(decl.storage_class);
+				canBeUndocumented = DocumentationExemptions(this).hasIgnorableStorageClass(decl.storage_class);
 
 			if (!canBeUndocumented)
 			{
@@ -150,11 +138,7 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	private bool hasIgnorableStorageClass(ulong storageClass)
-	{
-		return (storageClass & STC.deprecated_) || (storageClass & STC.override_)
-			|| (storageClass & STC.disable) || (storageClass & STC.property);
-	}
+
 
 	override void visit(AST.UnitTestDeclaration _) {}
 
@@ -169,7 +153,7 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 			super.visit(conditionalDecl);
 		}
 
-		if (isIgnorableVersion(versionCond) && conditionalDecl.elsedecl)
+		if (DocumentationExemptions(this).isIgnorableVersion(versionCond) && conditionalDecl.elsedecl)
 		{
 			foreach (decl; *(conditionalDecl.elsedecl))
 			{
@@ -187,22 +171,40 @@ extern (C++) class UndocumentedDeclarationCheck(AST) : BaseAnalyzerDmd
 			super.visit(conditionalStatement);
 		}
 
-		if (isIgnorableVersion(versionCond) && conditionalStatement.elsebody)
+		if (DocumentationExemptions(this).isIgnorableVersion(versionCond) && conditionalStatement.elsebody)
 		{
 			super.visit(conditionalStatement.elsebody);
 		}
 	}
 
-	private bool isIgnorableVersion(AST.VersionCondition versionCond)
+	private extern (D) static struct DocumentationExemptions
 	{
-		if (versionCond is null || versionCond.ident is null)
+		UndocumentedDeclarationCheck analyzer;
+
+		bool isIgnorableFunctionName(string funcName)
 		{
-			return false;
+			import std.algorithm : canFind;
+
+			return analyzer.ignoredFunctionNames.canFind(funcName) || !matchAll(funcName, getSetRe).empty;
 		}
 
-		string versionStr = cast(string) versionCond.ident.toString();
+		bool hasIgnorableStorageClass(ulong storageClass)
+		{
+			return (storageClass & STC.deprecated_) || (storageClass & STC.override_)
+				|| (storageClass & STC.disable) || (storageClass & STC.property);
+		}
 
-		return versionStr == "unittest" || versionStr == "none";
+		bool isIgnorableVersion(AST.VersionCondition versionCond)
+		{
+			if (versionCond is null || versionCond.ident is null)
+			{
+				return false;
+			}
+
+			string versionStr = cast(string) versionCond.ident.toString();
+
+			return versionStr == "unittest" || versionStr == "none";
+		}
 	}
 }
 

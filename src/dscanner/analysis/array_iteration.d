@@ -3,7 +3,7 @@ module dscanner.analysis.array_iteration;
 import dscanner.analysis.base;
 
 /// Checks for `foreach` over `range.array`, which allocates a copy of the range only to walk it once
-extern (C++) class ArrayIterationCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class ArrayIterationCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"array_iteration_check";
@@ -11,9 +11,9 @@ extern (C++) class ArrayIterationCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.performance.array_iteration";
 	enum string MESSAGE = "`.array` allocates a copy only to iterate it; iterate the range directly.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.ForeachStatement statement)
@@ -49,6 +49,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.array_iteration_check = Check.enabled;
@@ -57,14 +59,18 @@ unittest
 		void test(R)(R range, int[] values)
 		{
 			foreach (value; range.array) {} /+
-			                ^^^^^^^^^^^ [warn]: `.array` allocates a copy only to iterate it; iterate the range directly. +/
+			                ^^^^^^^^^^^ [warn]: %s +/
 			foreach (value; range.array()) {} /+
-			                ^^^^^^^^^^^^^ [warn]: `.array` allocates a copy only to iterate it; iterate the range directly. +/
+			                ^^^^^^^^^^^^^ [warn]: %s +/
 			foreach (value; array(range)) {} /+
-			                ^^^^^^^^^^^^ [warn]: `.array` allocates a copy only to iterate it; iterate the range directly. +/
+			                ^^^^^^^^^^^^ [warn]: %s +/
 			foreach (value; range) {}
 			foreach (value; values) {}
 			auto copy = range.array;
 		}
-	}c, sac);
+	}c.format(
+		ArrayIterationCheck!ASTCodegen.MESSAGE,
+		ArrayIterationCheck!ASTCodegen.MESSAGE,
+		ArrayIterationCheck!ASTCodegen.MESSAGE,
+	), sac);
 }

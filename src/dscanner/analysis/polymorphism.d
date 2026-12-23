@@ -16,7 +16,7 @@ private struct TagAccess
 }
 
 /// Checks for switch statements and if chains that dispatch on a tag field instead of using polymorphism
-extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class PolymorphismCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"polymorphism_check";
@@ -25,36 +25,23 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Dispatch on `%s`; consider polymorphism instead.";
 
 	immutable int minBranches;
-	private string[] ignoredEnums;
 
-	extern (D) this(string fileName, bool skipTests = false, int minBranches = 3, string ignoredEnums = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int minBranches = 3,
+		string ignoredEnums = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
 
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.minBranches = minBranches;
-		this.ignoredEnums = ignoredEnums.splitter(',').map!(name => name.strip.idup).filter!(name => name.length > 0)
-			.array;
-	}
-
-	/// Whether every dispatched value is a member of an enum the project cannot make polymorphic
-	extern (D) private bool isIgnoredDispatch(const string[] values)
-	{
-		import std.algorithm.searching : all, any, canFind, startsWith;
-
-		return ignoredEnums.length > 0 && values.length > 0 && values.all!(value => ignoredEnums
-			.any!(name => value.startsWith(name ~ ".") || value.canFind("." ~ name ~ ".")));
+		exemptions.ignoredEnums = configuredNames(ignoredEnums);
 	}
 
 	override void visit(AST.SwitchStatement stmt)
 	{
 		auto cases = new CaseCounter!AST;
 		stmt._body.accept(cases);
-		const field = tagAccess(stmt.condition).field;
+		const field = TagComparison.tagAccess(stmt.condition).field;
 
-		if (field !is null && cases.count >= minBranches && !isIgnoredDispatch(cases.values))
+		if (field !is null && cases.count >= minBranches && !exemptions.isIgnoredDispatch(cases.values))
 		{
 			const keyword = findToken(source, stmt.loc.fileOffset, TOK.switch_);
 			addErrorMessage([keyword.start, keyword.end], KEY, format!MESSAGE(field));
@@ -65,70 +52,37 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.IfStatement stmt)
 	{
-		import std.algorithm.iteration : map;
-		import std.algorithm.searching : all, canFind, find;
-		import std.array : array;
+		import std.algorithm.searching : canFind;
 
-		auto chain = ifChain(stmt);
-		const comparisons = chain.map!(link => comparedTagAccesses(link.condition)).array;
-		const values = chain.map!(link => comparedValue(link.condition)).array;
+		auto chain = TagComparison.ifChain(stmt);
+		auto comparisons = new TagAccess[][chain.length];
+		auto values = new string[chain.length];
 
-		if (comparisons.length >= minBranches && !isIgnoredDispatch(values))
+		foreach (index, link; chain)
 		{
-			auto dispatched = comparisons[0].find!(candidate => comparisons.all!(links => links.canFind(candidate)));
+			comparisons[index] = TagComparison.comparedTagAccesses(link.condition);
+			values[index] = TagComparison.comparedValue(link.condition);
+		}
 
-			if (dispatched.length > 0)
+		if (comparisons.length < minBranches || exemptions.isIgnoredDispatch(values))
+		{
+			return visitBranches(stmt);
+		}
+
+		foreach (candidate; comparisons[0])
+		{
+			if (!TagComparison.appearsInEveryBranch(candidate, comparisons))
 			{
-				addErrorMessage(
-					[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
-					KEY, format!MESSAGE(dispatched[0].field));
+				continue;
 			}
+
+			addErrorMessage(
+				[stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length],
+				KEY, format!MESSAGE(candidate.field));
+			break;
 		}
 
 		visitBranches(stmt);
-	}
-
-	extern (D) private AST.IfStatement[] ifChain(AST.IfStatement head)
-	{
-		AST.IfStatement[] chain;
-
-		for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement())
-		{
-			chain ~= link;
-		}
-
-		return chain;
-	}
-
-	extern (D) private TagAccess[] comparedTagAccesses(AST.Expression condition)
-	{
-		import std.algorithm.iteration : filter;
-		import std.array : array;
-
-		auto equality = condition.isEqualExp();
-
-		if (equality is null || equality.op != EXP.equal)
-		{
-			return [];
-		}
-
-		return [tagAccess(equality.e1), tagAccess(equality.e2)].filter!(access => access.field !is null).array;
-	}
-
-	/// The side of an `==` that is not a tag access, as source-like text
-	extern (D) private string comparedValue(AST.Expression condition)
-	{
-		import std.string : fromStringz;
-
-		auto equality = condition.isEqualExp();
-
-		if (equality is null)
-		{
-			return null;
-		}
-
-		auto value = tagAccess(equality.e1).field is null ? equality.e1 : equality.e2;
-		return fromStringz(value.toChars()).idup;
 	}
 
 	extern (D) private void visitBranches(AST.IfStatement stmt)
@@ -151,23 +105,130 @@ extern (C++) class PolymorphismCheck(AST) : BaseAnalyzerDmd
 			visitBranches(elseIf);
 	}
 
-	extern (D) private TagAccess tagAccess(AST.Expression expression)
+	private extern (D) static struct TagComparison
 	{
-		import std.algorithm.searching : canFind;
-		import std.string : fromStringz;
-
-		auto member = expression.isDotIdExp();
-
-		if (member is null || !tagNames.canFind(member.ident.toString()))
+		static bool appearsInEveryBranch(TagAccess candidate, TagAccess[][] comparisons)
 		{
-			return TagAccess();
+			import std.algorithm : canFind;
+
+			foreach (links; comparisons)
+			{
+				if (!links.canFind(candidate))
+				{
+					return false;
+				}
+			}
+
+			return true;
 		}
 
-		return TagAccess(fromStringz(member.e1.toChars()).idup, member.ident.toString().idup);
+		static AST.IfStatement[] ifChain(AST.IfStatement head)
+		{
+			import std.array : appender;
+
+			auto chain = appender!(AST.IfStatement[])();
+
+			for (auto link = head; link !is null; link = link.elsebody is null ? null : link.elsebody.isIfStatement())
+			{
+				chain.put(link);
+			}
+
+			return chain.data;
+		}
+
+		static TagAccess[] comparedTagAccesses(AST.Expression condition)
+		{
+
+			auto equality = condition.isEqualExp();
+
+			if (equality is null || equality.op != EXP.equal)
+			{
+				return [];
+			}
+
+			auto left = tagAccess(equality.e1);
+			auto right = tagAccess(equality.e2);
+
+			if (left.field is null)
+			{
+				return right.field is null ? [] : [right];
+			}
+
+			return right.field is null ? [left] : [left, right];
+		}
+
+		/// The side of an `==` that is not a tag access, as source-like text
+		static string comparedValue(AST.Expression condition)
+		{
+			import std.string : fromStringz;
+
+			auto equality = condition.isEqualExp();
+
+			if (equality is null)
+			{
+				return null;
+			}
+
+			auto value = tagAccess(equality.e1).field is null ? equality.e1 : equality.e2;
+			return fromStringz(value.toChars()).idup;
+		}
+
+		static TagAccess tagAccess(AST.Expression expression)
+		{
+			import std.algorithm.searching : canFind;
+			import std.string : fromStringz;
+
+			auto member = expression.isDotIdExp();
+
+			if (member is null || !tagNames.canFind(member.ident.toString()))
+			{
+				return TagAccess();
+			}
+
+			return TagAccess(fromStringz(member.e1.toChars()).idup, member.ident.toString().idup);
+		}
 	}
+
+	private extern (D) static struct IgnoredDispatch
+	{
+		string[] ignoredEnums;
+
+		/// Whether every dispatched value is a member of an enum the project cannot make polymorphic
+		bool isIgnoredDispatch(const string[] values)
+		{
+			import std.algorithm.searching : canFind, startsWith;
+
+			foreach (value; values)
+			{
+				if (!isIgnoredValue(value))
+				{
+					return false;
+				}
+			}
+
+			return values.length > 0;
+		}
+
+		bool isIgnoredValue(string value)
+		{
+			import std.algorithm.searching : startsWith, canFind;
+
+			foreach (name; ignoredEnums)
+			{
+				if (value.startsWith(name ~ ".") || value.canFind("." ~ name ~ "."))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+	}
+
+	IgnoredDispatch exemptions;
 }
 
-extern (C++) private class CaseCounter(AST) : SemanticTimeTransitiveVisitor
+extern (C++) private final class CaseCounter(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 

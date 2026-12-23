@@ -9,87 +9,78 @@ import dscanner.analysis.base;
 import std.conv : to;
 import std.algorithm.searching : canFind;
 
-/**
- * Checks for auto functions without return statement.
- *
- * Auto function without return statement can be an omission and are not
- * detected by the compiler. However sometimes they can be used as a trick
- * to infer attributes.
- */
-extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
+/// Flags `auto` functions without a return value, including those using `auto` to infer attributes.
+extern (C++) final class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"auto_function_check";
-
-	private bool foundReturn;
-	private bool foundFalseAssert;
-	private bool inMixin;
-	private bool foundReturnLiteral;
-	private string[] literalsWithReturn;
 
 	private enum string KEY = "dscanner.suspicious.missing_return";
 	private enum string MESSAGE = "Auto function without return statement, prefer replacing auto with void";
 	private enum string MESSAGE_INSERT = "Auto function without return statement, prefer inserting void to be explicit";
 
 	///
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.FuncDeclaration d)
 	{
 		import dmd.astenums : STC;
 
-		if (d.storage_class & STC.disable || d.fbody is null || (d.fbody && d.fbody.isReturnStatement()))
+		if (d.storage_class & STC.disable || d.fbody is null || d.fbody.isReturnStatement())
 		{
 			return;
 		}
 
-		auto oldFoundReturn = foundReturn;
-		auto oldFoundFalseAssert = foundFalseAssert;
+		auto oldFoundReturn = evidence.foundReturn;
+		scope (success) evidence.foundReturn = oldFoundReturn;
+		auto oldFoundFalseAssert = evidence.foundFalseAssert;
+		scope (success) evidence.foundFalseAssert = oldFoundFalseAssert;
 
-		foundReturn = false;
-		foundFalseAssert = false;
+		evidence.foundReturn = false;
+		evidence.foundFalseAssert = false;
 		super.visitFuncBody(d);
 
-		if (!foundReturn && !foundFalseAssert)
+		if (evidence.foundReturn || evidence.foundFalseAssert)
 		{
-			if (d.storage_class & STC.auto_)
-			{
-				import std.string : lastIndexOf;
-
-				const autoStart = source[0 .. d.loc.fileOffset].lastIndexOf("auto");
-				addErrorMessage(
-					[autoStart, autoStart + "auto".length], KEY, MESSAGE,
-					[
-						AutoFix.replacement(autoStart, autoStart + "auto ".length, "", "Replace `auto` with `void`")
-							.concat(AutoFix.insertionAt(d.loc.fileOffset, "void "))
-					]
-				);
-			}
-			else if (auto returnType = cast(AST.TypeFunction) d.type)
-			{
-				if (returnType.next is null)
-				{
-					import std.string : stripRight;
-
-					const attributesEnd = source[0 .. d.loc.fileOffset].stripRight.length;
-					addErrorMessage(
-						[attributesEnd, attributesEnd + 1], KEY, MESSAGE_INSERT,
-						[AutoFix.insertionAt(d.loc.fileOffset, "void ")]
-					);
-				}
-			}
+			return;
 		}
 
-		foundReturn = oldFoundReturn;
-		foundFalseAssert = oldFoundFalseAssert;
+		if (d.storage_class & STC.auto_)
+		{
+			import std.string : lastIndexOf;
+
+			const autoStart = source[0 .. d.loc.fileOffset].lastIndexOf("auto");
+			addErrorMessage(
+				[autoStart, autoStart + "auto".length], KEY, MESSAGE,
+				[
+					AutoFix.replacement(autoStart, autoStart + "auto ".length, "", "Replace `auto` with `void`")
+						.concat(AutoFix.insertionAt(d.loc.fileOffset, "void "))
+				]
+			);
+			return;
+		}
+
+		auto returnType = cast(AST.TypeFunction) d.type;
+
+		if (returnType && returnType.next is null)
+		{
+			import std.string : stripRight;
+
+			const attributesEnd = source[0 .. d.loc.fileOffset].stripRight.length;
+			addErrorMessage(
+				[attributesEnd, attributesEnd + 1], KEY, MESSAGE_INSERT,
+				[AutoFix.insertionAt(d.loc.fileOffset, "void ")]
+			);
+		}
+
 	}
 
 	override void visit(AST.ReturnStatement s)
 	{
-		foundReturn = true;
+		evidence.foundReturn = true;
 	}
 
 	override void visit(AST.AssertExp assertExpr)
@@ -98,33 +89,34 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 
 		if (ie && ie.getInteger() == 0)
 		{
-			foundFalseAssert = true;
+			evidence.foundFalseAssert = true;
 		}
 	}
 
 	override void visit(AST.MixinStatement mixinStatement)
 	{
-		auto oldInMixin = inMixin;
-		inMixin = true;
+		auto oldInMixin = evidence.inMixin;
+		evidence.inMixin = true;
 		super.visit(mixinStatement);
-		inMixin = oldInMixin;
+		evidence.inMixin = oldInMixin;
 	}
 
 	override void visit(AST.StringExp stringExpr)
 	{
-		foundReturnLiteral = foundReturnLiteral || canFind(stringExpr.toStringz(), "return");
+		evidence.foundReturnLiteral = evidence.foundReturnLiteral || canFind(stringExpr.toStringz(), "return");
 
-		if (inMixin)
+		if (evidence.inMixin)
 		{
-			foundReturn = foundReturn || foundReturnLiteral;
+			evidence.foundReturn = evidence.foundReturn || evidence.foundReturnLiteral;
 		}
 	}
 
 	override void visit(AST.IdentifierExp ie)
 	{
-		if (inMixin)
+		if (evidence.inMixin)
 		{
-			foundReturn = foundReturn || canFind(literalsWithReturn, to!string(ie.ident.toString()));
+			evidence.foundReturn = evidence.foundReturn || canFind(evidence.literalsWithReturn,
+				to!string(ie.ident.toString()));
 		}
 
 		super.visit(ie);
@@ -132,17 +124,28 @@ extern (C++) class AutoFunctionChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.VarDeclaration vd)
 	{
-		auto oldFoundReturnLiteral = foundReturnLiteral;
-		foundFalseAssert = false;
+		auto oldFoundReturnLiteral = evidence.foundReturnLiteral;
+		scope (success) evidence.foundReturnLiteral = oldFoundReturnLiteral;
+		evidence.foundFalseAssert = false;
 		super.visit(vd);
 
-		if (foundReturnLiteral)
+		if (evidence.foundReturnLiteral)
 		{
-			literalsWithReturn ~= to!string(vd.ident.toString());
+			evidence.literalsWithReturn ~= to!string(vd.ident.toString());
 		}
 
-		foundReturnLiteral = oldFoundReturnLiteral;
 	}
+
+	private static struct ReturnEvidence
+	{
+		bool foundReturn;
+		bool foundFalseAssert;
+		bool inMixin;
+		bool foundReturnLiteral;
+		string[] literalsWithReturn;
+	}
+
+	ReturnEvidence evidence;
 }
 
 unittest
@@ -156,7 +159,6 @@ unittest
 	sac.auto_function_check = Check.enabled;
 
 	string MESSAGE = "Auto function without return statement, prefer replacing auto with void";
-	string MESSAGE_INSERT = "Auto function without return statement, prefer inserting void to be explicit";
 
 	assertAnalyzerWarningsDMD(q{
 		auto ref doStuff(){} /+
@@ -206,6 +208,7 @@ unittest
 		^^^^ [warn]: %s +/
 	}c.format(MESSAGE), sac);
 
+	string MESSAGE_INSERT = "Auto function without return statement, prefer inserting void to be explicit";
 	assertAnalyzerWarningsDMD(q{
 		@property doStuff(){} /+
 		         ^ [warn]: %s +/

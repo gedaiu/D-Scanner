@@ -1,6 +1,6 @@
 module dscanner.analysis.autofix;
 
-import std.algorithm : filter, findSplit;
+import std.algorithm : findSplit;
 import std.conv : to;
 import std.file : exists, remove;
 import std.stdio;
@@ -8,55 +8,39 @@ import std.stdio;
 import dscanner.analysis.base : AutoFix, Message;
 import dscanner.analysis.config : StaticAnalysisConfig;
 import dscanner.analysis.rundmd;
-import dscanner.utils : getModuleName, readFile, readStdin;
+import dscanner.utils : getModuleName, readFile, readStdin, InputSource;
 
+/// Lists the available edits for each diagnostic.
 void listAutofixes(
 	StaticAnalysisConfig config,
 	string resolveMessage,
-	bool usingStdin,
-	string fileName
+	InputSource inputSource,
+	string inputFileName
 )
 {
 	import std.format : format;
 	import std.json : JSONValue;
 
-	union RequestedLocation
-	{
-		struct
-		{
-			uint line, column;
-		}
-		ulong bytes;
-	}
-
-	RequestedLocation req;
-	bool isBytes = resolveMessage[0] == 'b';
-
-	if (isBytes)
-	{
-		req.bytes = resolveMessage[1 .. $].to!ulong;
-	}
-	else
-	{
-		auto parts = resolveMessage.findSplit(":");
-		req.line = parts[0].to!uint;
-		req.column = parts[2].to!uint;
-	}
+	const isBytes = resolveMessage[0] == 'b';
+	const bytes = isBytes ? resolveMessage[1 .. $].to!ulong : 0;
+	const parts = resolveMessage.findSplit(":");
+	const line = isBytes ? 0 : parts[0].to!uint;
+	const column = isBytes ? 0 : parts[2].to!uint;
 
 	bool matchesCursor(Message m)
 	{
-		return isBytes ? req.bytes >= m.startIndex && req.bytes <= m.endIndex
-			: req.line >= m.startLine && req.line <= m.endLine
-			&& (req.line > m.startLine || req.column >= m.startColumn)
-			&& (req.line < m.endLine || req.column <= m.endColumn);
+		return isBytes ? bytes >= m.startIndex && bytes <= m.endIndex
+			: line >= m.startLine && line <= m.endLine
+			&& (line > m.startLine || column >= m.startColumn)
+			&& (line < m.endLine || column <= m.endColumn);
 	}
 
+	const fileName = inputSource == InputSource.standardInput ? "stdin.d" : inputFileName;
 	ubyte[] code;
 
-	if (usingStdin)
+	if (inputSource == InputSource.standardInput)
 	{
 		code = readStdin();
-		fileName = "stdin.d";
 		File f = File(fileName, "w");
 		f.rawWrite(code);
 		f.close();
@@ -68,33 +52,51 @@ void listAutofixes(
 
 	auto dmdModule = parseDmdModule(fileName, cast(string) code);
 	auto moduleName = getModuleName(dmdModule.md);
-	auto messages = analyzeDmd(fileName, dmdModule, moduleName, config);
+
 
 	with (stdout.lockingTextWriter)
 	{
 		put("[");
 
-		foreach (message; messages[].filter!matchesCursor)
+		void writeReplacements(AutoFix autofix)
+		{
+			foreach (j, replacement; autofix.expectReplacements)
+			{
+				put(j == 0 ? "\n" : ",\n");
+				put(format!"\t\t\t{\"range\": [%d, %d], \"newText\": %s}"(
+					replacement.range[0],
+					replacement.range[1],
+					JSONValue(replacement.newText)));
+			}
+		}
+
+		void writeFix(size_t i, AutoFix autofix)
+		{
+			put(i == 0 ? "\n" : ",\n");
+			put("\t{\n");
+			put(format!"\t\t\"name\": %s,\n"(JSONValue(autofix.name)));
+			put("\t\t\"replacements\": [");
+
+			writeReplacements(autofix);
+
+			put("\n");
+			put("\t\t]\n");
+			put("\t}");
+		}
+
+		void writeFixes(Message message)
 		{
 			foreach (i, autofix; message.autofixes)
 			{
-				put(i == 0 ? "\n" : ",\n");
-				put("\t{\n");
-				put(format!"\t\t\"name\": %s,\n"(JSONValue(autofix.name)));
-				put("\t\t\"replacements\": [");
+				writeFix(i, autofix);
+			}
+		}
 
-				foreach (j, replacement; autofix.expectReplacements)
-				{
-					put(j == 0 ? "\n" : ",\n");
-					put(format!"\t\t\t{\"range\": [%d, %d], \"newText\": %s}"(
-						replacement.range[0],
-						replacement.range[1],
-						JSONValue(replacement.newText)));
-				}
-
-				put("\n");
-				put("\t\t]\n");
-				put("\t}");
+		foreach (message; analyzeDmd(fileName, dmdModule, moduleName, config)[])
+		{
+			if (matchesCursor(message))
+			{
+				writeFixes(message);
 			}
 		}
 
@@ -103,38 +105,60 @@ void listAutofixes(
 
 	stdout.flush();
 
-	if (usingStdin)
+	if (inputSource == InputSource.standardInput)
 	{
 		assert(exists(fileName));
 		remove(fileName);
 	}
 }
 
-/**
- * Keeps each fix whole or drops it whole: a fix is dropped when one of its replacements touches text that
- * an earlier kept fix already changes. Applying both would corrupt the file, the dropped one is found
- * again on the next run.
- */
-AutoFix.CodeReplacement[][] withoutOverlaps(AutoFix.CodeReplacement[][] fixes)
+/// Keeps whole fixes in order, deferring any fix that overlaps an earlier one until the next run.
+const(AutoFix.CodeReplacement)[][] withoutOverlaps(const(AutoFix.CodeReplacement[][]) fixes)
 {
-	import std.algorithm : any, joiner;
-
-	AutoFix.CodeReplacement[][] kept;
+	KeptFixes kept;
+	kept.fixes.reserve(fixes.length);
 
 	foreach (fix; fixes)
 	{
-		if (!fix.any!(change => kept.joiner.any!(other => overlaps(change, other))))
-		{
-			kept ~= fix;
-		}
+		kept.consider(fix);
 	}
 
-	return kept;
+	return kept.fixes.data;
 }
 
-private bool overlaps(AutoFix.CodeReplacement first, AutoFix.CodeReplacement second)
+private struct KeptFixes
 {
-	return first.range[0] < second.range[1] && second.range[0] < first.range[1];
+	import std.array : Appender;
+
+	Appender!(const(AutoFix.CodeReplacement)[][]) fixes;
+
+	void consider(const(AutoFix.CodeReplacement)[] fix)
+	{
+		foreach (change; fix)
+		{
+			if (overlapsEarlier(change))
+			{
+				return;
+			}
+		}
+
+		fixes.put(fix);
+	}
+
+	bool overlapsEarlier(AutoFix.CodeReplacement change)
+	{
+		import std.algorithm : joiner;
+
+		foreach (other; fixes.data.joiner)
+		{
+			if (change.range[0] < other.range[1] && other.range[0] < change.range[1])
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
 }
 
 /// Applies `changes` to `code` the way `dscanner fix` does: sorted, with whitespace cleaned up around them.
@@ -155,6 +179,19 @@ ubyte[] applyReplacements(const(ubyte)[] code, AutoFix.CodeReplacement[] changes
 	return result;
 }
 
+package string applySortedReplacements(string source, const AutoFix.CodeReplacement[] replacements)
+{
+	auto code = source;
+
+	foreach_reverse (change; replacements)
+	{
+		code = code[0 .. change.range[0]] ~ change.newText ~ code[change.range[1] .. $];
+	}
+
+	return code;
+}
+
+/// Adjusts edit boundaries to account for surrounding whitespace.
 void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[] replacements)
 {
 	import std.algorithm : endsWith, startsWith;
@@ -220,83 +257,69 @@ void improveAutoFixWhitespace(scope const(char)[] code, AutoFix.CodeReplacement[
 			}
 		}
 
+		void adjustInsertedText()
+		{
+			if (replacement.newText.startsWith(" ") && getWS(replacement.range[0] - 1))
+			{
+				replacement.newText = replacement.newText[1 .. $];
+			}
+
+			if (replacement.newText.startsWith("]", ")") && getWS(replacement.range[0] - 1) == WS.space)
+			{
+				growLeft();
+			}
+
+			if (replacement.newText.endsWith(" ") && getWS(replacement.range[1]))
+			{
+				replacement.newText = replacement.newText[0 .. $ - 1];
+			}
+
+			if (replacement.newText.endsWith("[", "(") && getWS(replacement.range[1]))
+			{
+				growRight();
+			}
+		}
+
 		if (replacement.newText.strip.length)
 		{
-			if (replacement.newText.startsWith(" "))
-			{
-				// we insert with leading space, but there is a space/NL/SOF before
-				// remove to-be-inserted space
+			adjustInsertedText();
+			continue;
+		}
+
+		if (replacement.newText.length)
+		{
+			continue;
+		}
+
+		// Keep one separator when removal brings two whitespace characters together.
+		switch (getWS(replacement.range[1]))
+		{
+			case WS.newline:
+				switch (getWS(replacement.range[0] - 1))
+				{
+					case WS.newline:
+					// Treat the start of the file like a newline, so removing its first line leaves no blank line.
+						growRight();
+						break;
+					case WS.space:
+					case WS.tab:
+						growLeft();
+						break;
+					default:
+						break;
+				}
+
+				break;
+			case WS.space:
+			case WS.tab:
 				if (getWS(replacement.range[0] - 1))
-				{
-					replacement.newText = replacement.newText[1 .. $];
-				}
-			}
-
-			if (replacement.newText.startsWith("]", ")"))
-			{
-				// when inserting `)`, consume regular space before
-				if (getWS(replacement.range[0] - 1) == WS.space)
-				{
-					growLeft();
-				}
-			}
-
-			if (replacement.newText.endsWith(" "))
-			{
-				// we insert with trailing space, but there is a space/NL/EOF after, chomp off
-				if (getWS(replacement.range[1]))
-				{
-					replacement.newText = replacement.newText[0 .. $ - 1];
-				}
-			}
-
-			if (replacement.newText.endsWith("[", "("))
-			{
-				if (getWS(replacement.range[1]))
 				{
 					growRight();
 				}
-			}
-		}
-		else if (!replacement.newText.length)
-		{
-			// after removing code and ending up with whitespace on both sides,
-			// collapse 2 whitespace into one
-			switch (getWS(replacement.range[1]))
-			{
-				case WS.newline:
-					switch (getWS(replacement.range[0] - 1))
-					{
-						case WS.newline:
-						// after removal we have NL ~ NL or SOF ~ NL,
-						// remove right NL
-							growRight();
-							break;
-						case WS.space:
-						case WS.tab:
-						// after removal we have space ~ NL,
-						// remove the space
-							growLeft();
-							break;
-						default:
-							break;
-					}
 
-					break;
-				case WS.space:
-				case WS.tab:
-				// for NL ~ space, SOF ~ space, space ~ space, tab ~ space,
-				// for NL ~ tab, SOF ~ tab, space ~ tab, tab ~ tab
-				// remove right space/tab
-					if (getWS(replacement.range[0] - 1))
-					{
-						growRight();
-					}
-
-					break;
-				default:
-					break;
-			}
+				break;
+			default:
+				break;
 		}
 	}
 }
@@ -310,17 +333,13 @@ unittest
 		return AutoFix.CodeReplacement([start, end], s);
 	}
 
-	string test(string code, AutoFix.CodeReplacement[] replacements...)
+	string test(string source, AutoFix.CodeReplacement[] replacements...)
 	{
+		auto code = source;
 		replacements.sort!"a.range[0] < b.range[0]";
 		improveAutoFixWhitespace(code, replacements);
 
-		foreach_reverse (r; replacements)
-		{
-			code = code[0 .. r.range[0]] ~ r.newText ~ code[r.range[1] .. $];
-		}
-
-		return code;
+		return applySortedReplacements(code, replacements);
 	}
 
 	assert(test("import a;\nimport b;", r(0, 9, "")) == "import b;");
@@ -333,8 +352,8 @@ unittest
 
 unittest
 {
-	auto insertion = AutoFix.CodeReplacement([4, 4], "moved\n");
-	auto removal = AutoFix.CodeReplacement([4, 9], "");
+	const insertion = AutoFix.CodeReplacement([4, 4], "moved\n");
+	const removal = AutoFix.CodeReplacement([4, 9], "");
 	auto result = cast(string) applyReplacements(cast(const(ubyte)[]) "one\ngone\ntwo\n", [removal, insertion]);
 	assert(result == "one\nmoved\ntwo\n", result);
 }
@@ -342,8 +361,8 @@ unittest
 /// An edit inside a range that an earlier fix moves away is dropped
 unittest
 {
-	auto move = [AutoFix.CodeReplacement([4, 9], ""), AutoFix.CodeReplacement([13, 13], "gone\n")];
-	auto editInsideMovedText = [AutoFix.CodeReplacement([6, 6], "{")];
+	const move = [AutoFix.CodeReplacement([4, 9], ""), AutoFix.CodeReplacement([13, 13], "gone\n")];
+	const editInsideMovedText = [AutoFix.CodeReplacement([6, 6], "{")];
 
 	assert(withoutOverlaps([move, editInsideMovedText]) == [move]);
 }
@@ -351,8 +370,8 @@ unittest
 /// A fix with one overlapping replacement is dropped together with its other replacements
 unittest
 {
-	auto edit = [AutoFix.CodeReplacement([6, 8], "xx")];
-	auto move = [AutoFix.CodeReplacement([4, 9], ""), AutoFix.CodeReplacement([13, 13], "gone\n")];
+	const edit = [AutoFix.CodeReplacement([6, 8], "xx")];
+	const move = [AutoFix.CodeReplacement([4, 9], ""), AutoFix.CodeReplacement([13, 13], "gone\n")];
 
 	assert(withoutOverlaps([edit, move]) == [edit]);
 }
@@ -360,8 +379,8 @@ unittest
 /// Two fixes that replace the same range keep only the first
 unittest
 {
-	auto first = [AutoFix.CodeReplacement([4, 9], "one")];
-	auto second = [AutoFix.CodeReplacement([4, 9], "two")];
+	const first = [AutoFix.CodeReplacement([4, 9], "one")];
+	const second = [AutoFix.CodeReplacement([4, 9], "two")];
 
 	assert(withoutOverlaps([first, second]) == [first]);
 }
@@ -369,10 +388,10 @@ unittest
 /// Fixes that only meet at a boundary are all kept
 unittest
 {
-	auto removal = [AutoFix.CodeReplacement([4, 9], "")];
-	auto insertionAtStart = [AutoFix.CodeReplacement([4, 4], "moved\n")];
-	auto insertionAtEnd = [AutoFix.CodeReplacement([9, 9], "after\n")];
-	auto sameInsertionPoint = [AutoFix.CodeReplacement([9, 9], "again\n")];
+	const removal = [AutoFix.CodeReplacement([4, 9], "")];
+	const insertionAtStart = [AutoFix.CodeReplacement([4, 4], "moved\n")];
+	const insertionAtEnd = [AutoFix.CodeReplacement([9, 9], "after\n")];
+	const sameInsertionPoint = [AutoFix.CodeReplacement([9, 9], "again\n")];
 	auto fixes = [removal, insertionAtStart, insertionAtEnd, sameInsertionPoint];
 
 	assert(withoutOverlaps(fixes) == fixes);

@@ -13,7 +13,8 @@ import dmd.location : Loc;
 import std.format : format;
 import std.regex;
 
-extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
+/// Checks declaration names against D naming conventions.
+extern (C++) final class StyleChecker(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"style_check";
 	alias visit = BaseAnalyzerDmd.visit;
@@ -23,11 +24,11 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 	private enum varFunNameRegex = `^([\p{Ll}_][_\w\d]*|[\p{Lu}\d_]+)$`;
 	private enum aggregateNameRegex = `^\p{Lu}[\w\d]*$`;
-	private const Regex!char moduleNameRegex;
+	const Regex!char moduleNameRegex;
 
-	extern (D) this(string fileName, bool skipTests = false, string moduleNamePattern = `^[\p{Ll}_\d]+$`)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string moduleNamePattern = `^[\p{Ll}_\d]+$`)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		moduleNameRegex = regex(moduleNamePattern);
 	}
 
@@ -50,7 +51,7 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 		if (moduleName.matchFirst(moduleNameRegex).length == 0)
 		{
-			addError(moduleDecl.loc, "Module/package", moduleName);
+			DeclarationName(this).addError(moduleDecl.loc, "Module/package", moduleName);
 		}
 
 		foreach (pkg; moduleDecl.packages)
@@ -59,7 +60,7 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 			if (pkgName.matchFirst(moduleNameRegex).length == 0)
 			{
-				addError(moduleDecl.loc, "Module/package", moduleName);
+				DeclarationName(this).addError(moduleDecl.loc, "Module/package", moduleName);
 			}
 		}
 	}
@@ -73,17 +74,11 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 		foreach (symbol; *linkDeclaration.decl)
 		{
-			if (!isWindowsFunctionWithNoBody(symbol, linkDeclaration.linkage))
+			if (!DeclarationName(this).isWindowsFunctionWithNoBody(symbol, linkDeclaration.linkage))
 			{
 				symbol.accept(this);
 		}
 			}
-	}
-
-	private bool isWindowsFunctionWithNoBody(AST.Dsymbol symbol, LINK linkage)
-	{
-		auto fd = symbol.isFuncDeclaration();
-		return linkage == LINK.windows && fd && !fd.fbody;
 	}
 
 	override void visit(AST.VarDeclaration varDeclaration)
@@ -101,21 +96,20 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 		if (varName.matchFirst(varFunNameRegex).length == 0)
 		{
-			addError(varDeclaration.loc, "Variable", varName);
+			DeclarationName(this).addError(varDeclaration.loc, "Variable", varName);
 		}
 	}
 
-	mixin VisitNode!(AST.ClassDeclaration, "Class", aggregateNameRegex);
-	mixin VisitNode!(AST.StructDeclaration, "Struct", aggregateNameRegex);
-	mixin VisitNode!(AST.InterfaceDeclaration, "Interface", aggregateNameRegex);
-	mixin VisitNode!(AST.UnionDeclaration, "Union", aggregateNameRegex);
-	mixin VisitNode!(AST.EnumDeclaration, "Enum", aggregateNameRegex);
-	mixin VisitNode!(AST.FuncDeclaration, "Function", varFunNameRegex);
+	mixin visitNode!(AST.ClassDeclaration, "Class", aggregateNameRegex);
+	mixin visitNode!(AST.StructDeclaration, "Struct", aggregateNameRegex);
+	mixin visitNode!(AST.InterfaceDeclaration, "Interface", aggregateNameRegex);
+	mixin visitNode!(AST.UnionDeclaration, "Union", aggregateNameRegex);
+	mixin visitNode!(AST.EnumDeclaration, "Enum", aggregateNameRegex);
+	mixin visitNode!(AST.FuncDeclaration, "Function", varFunNameRegex);
 
 	/// A templated aggregate follows its aggregate's rule; mixin templates and type aliases may be named like types
 	override void visit(AST.TemplateDeclaration templateDeclaration)
 	{
-		import std.algorithm.searching : any, find;
 
 		super.visit(templateDeclaration);
 
@@ -124,76 +118,45 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		auto templateName = cast(string) templateDeclaration.ident.toString();
-		auto eponymous = eponymousMembers(templateDeclaration.members, templateDeclaration.ident);
-		auto aggregates = eponymous.find!(member => member.isAggregateDeclaration() !is null);
+		auto eponymous = DeclarationName.eponymousMembers(templateDeclaration.members, templateDeclaration.ident);
+		AST.Dsymbol aggregate;
+		bool hasAlias;
 
-		if (aggregates.length)
+		foreach (member; eponymous)
 		{
-			if (templateName.matchFirst(aggregateNameRegex).length == 0)
-			{
-				addError(templateDeclaration.loc, aggregateKind(aggregates[0]), templateName);
-			}
+			hasAlias |= member.isAliasDeclaration() !is null;
 
+			if (member.isAggregateDeclaration() !is null)
+			{
+				aggregate = member;
+				break;
+			}
+		}
+
+		auto templateName = cast(string) templateDeclaration.ident.toString();
+
+		if (aggregate !is null && templateName.matchFirst(aggregateNameRegex).length == 0)
+		{
+			DeclarationName(this).addError(templateDeclaration.loc,
+				DeclarationName.aggregateKind(aggregate), templateName);
+		}
+
+		if (aggregate !is null)
+		{
 			return;
 		}
 
-		const mayBeTypeNamed = templateDeclaration.ismixin || eponymous.any!(member => member.isAliasDeclaration() !is null);
+		const mayBeTypeNamed = templateDeclaration.ismixin || hasAlias;
 		const matchesVariable = templateName.matchFirst(varFunNameRegex).length > 0;
 		const matchesType = mayBeTypeNamed && templateName.matchFirst(aggregateNameRegex).length > 0;
 
 		if (!matchesVariable && !matchesType)
 		{
-			addError(templateDeclaration.loc, "Template", templateName);
+			DeclarationName(this).addError(templateDeclaration.loc, "Template", templateName);
 		}
 	}
 
-	private extern (D) static string aggregateKind(AST.Dsymbol aggregate)
-	{
-		if (aggregate.isInterfaceDeclaration())
-		{
-			return "Interface";
-		}
-
-		if (aggregate.isClassDeclaration())
-		{
-			return "Class";
-		}
-
-		return aggregate.isUnionDeclaration() ? "Union" : "Struct";
-	}
-
-	private extern (D) static AST.Dsymbol[] eponymousMembers(AST.Dsymbols* members, Identifier name)
-	{
-		AST.Dsymbol[] found;
-
-		foreach (member; members ? (*members)[] : null)
-		{
-			if (member.ident == name)
-			{
-				found ~= member;
-			}
-
-			auto attribute = member.isAttribDeclaration();
-
-			if (attribute is null)
-			{
-				continue;
-			}
-
-			found ~= eponymousMembers(attribute.decl, name);
-			const isConditional = member.dsym == DSYM.conditionalDeclaration || member.isStaticIfDeclaration() !is null;
-
-			if (isConditional)
-			{
-				found ~= eponymousMembers((cast(AST.ConditionalDeclaration) cast(void*) member).elsedecl, name);
-			}
-		}
-
-		return found;
-	}
-
-	private template VisitNode(NodeType, string nodeName, string regex)
+	private template visitNode(NodeType, string nodeName, string regex)
 	{
 		override void visit(NodeType node)
 		{
@@ -208,17 +171,77 @@ extern (C++) class StyleChecker(AST) : BaseAnalyzerDmd
 
 			if (nodeSymbolName.matchFirst(regex).length == 0)
 			{
-				addError(node.loc, nodeName, nodeSymbolName);
+				DeclarationName(this).addError(node.loc, nodeName, nodeSymbolName);
 			}
 		}
 	}
 
-	private extern (D) void addError(Loc loc, string nodeType, string nodeName)
-	{
-		import dscanner.analysis.source_range : findIdentifier;
 
-		const name = findIdentifier(source, loc.fileOffset, nodeName);
-		addErrorMessage([name.start, name.end], KEY, MSG.format(nodeType, nodeName));
+	private extern (D) static struct DeclarationName
+	{
+		StyleChecker analyzer;
+
+		bool isWindowsFunctionWithNoBody(AST.Dsymbol symbol, LINK linkage)
+		{
+			auto fd = symbol.isFuncDeclaration();
+			return linkage == LINK.windows && fd && !fd.fbody;
+		}
+
+		static string aggregateKind(AST.Dsymbol aggregate)
+		{
+			if (aggregate.isInterfaceDeclaration())
+			{
+				return "Interface";
+			}
+
+			if (aggregate.isClassDeclaration())
+			{
+				return "Class";
+			}
+
+			return aggregate.isUnionDeclaration() ? "Union" : "Struct";
+		}
+
+		static AST.Dsymbol[] eponymousMembers(AST.Dsymbols* members, Identifier name)
+		{
+			AST.Dsymbol[] found;
+
+			found.reserve(members ? members.length : 0);
+
+			foreach (member; members ? (*members)[] : null)
+			{
+				if (member.ident == name)
+				{
+					found ~= member;
+				}
+
+				auto attribute = member.isAttribDeclaration();
+
+				if (attribute is null)
+				{
+					continue;
+				}
+
+				found ~= eponymousMembers(attribute.decl, name);
+				const isConditional = member.dsym == DSYM.conditionalDeclaration
+					|| member.isStaticIfDeclaration() !is null;
+
+				if (isConditional)
+				{
+					found ~= eponymousMembers((cast(AST.ConditionalDeclaration) cast(void*) member).elsedecl, name);
+				}
+			}
+
+			return found;
+		}
+
+		void addError(Loc loc, string nodeType, string nodeName)
+		{
+			import dscanner.analysis.source_range : findIdentifier;
+
+			const name = findIdentifier(analyzer.source, loc.fileOffset, nodeName);
+			analyzer.addErrorMessage([name.start, name.end], KEY, MSG.format(nodeType, nodeName));
+		}
 	}
 }
 

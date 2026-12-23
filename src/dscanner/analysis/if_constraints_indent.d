@@ -5,12 +5,11 @@
 module dscanner.analysis.if_constraints_indent;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : FileTokens, lexFileTokens;
 import dmd.tokens : Token, TOK;
 
-/**
-Checks whether all if constraints have the same indention as their declaration.
-*/
-extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
+/// Checks that template constraints align with their declarations.
+extern (C++) final class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"if_constraints_indent";
@@ -18,45 +17,17 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 	private enum string KEY = "dscanner.style.if_constraints_indent";
 	private enum string MSG = "If constraints should have the same indentation as the function";
 
-	private Token[] tokens;
+	ConstraintTokens fileTokens;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		lexFile();
-	}
-
-	private void lexFile()
-	{
-		import dscanner.utils : readFile;
-		import dmd.errorsink : ErrorSinkNull;
-		import dmd.globals : global;
-		import dmd.lexer : Lexer;
-
-		auto bytes = readFile(fileName) ~ '\0';
-
-		__gshared ErrorSinkNull errorSinkNull;
-
-		if (!errorSinkNull)
-		{
-			errorSinkNull = new ErrorSinkNull;
-		}
-
-		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0,  errorSinkNull, &global.compileEnv);
-
-		do
-		{
-			lexer.nextToken();
-			tokens ~= lexer.token;
-		}
-		while (lexer.token.value != TOK.endOfFile);
+		super(fileName, testCode);
+		fileTokens = ConstraintTokens(lexFileTokens(fileName, FileTokens.syntaxWithEnd));
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		import std.array : array;
-		import std.algorithm : filter;
-		import std.range : front, retro;
+		import std.range : front;
 
 		super.visit(templateDecl);
 
@@ -65,21 +36,12 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		auto firstTemplateToken = tokens.filter!(t => t.loc.linnum == templateDecl.loc.linnum)
-			.filter!(t => t.value != TOK.whitespace)
-			.front;
-		uint templateLine = firstTemplateToken.loc.linnum;
-		uint templateCol = firstTemplateToken.loc.charnum;
+		auto constraint = templateDecl.constraint;
+		const constraintToken = fileTokens.precedingConstraint(constraint.loc.fileOffset);
+		const firstTemplateToken = fileTokens.firstTokenOnLine(templateDecl.loc.linnum);
 
-		auto constraintToken = tokens.filter!(t => t.loc.fileOffset <= templateDecl.constraint.loc.fileOffset)
-			.array()
-			.retro()
-			.filter!(t => t.value == TOK.if_)
-			.front;
-		uint constraintLine = constraintToken.loc.linnum;
-		uint constraintCol = constraintToken.loc.charnum;
-
-		if (templateLine == constraintLine || templateCol != constraintCol)
+		if (firstTemplateToken.loc.linnum == constraintToken.loc.linnum
+			|| firstTemplateToken.loc.charnum != constraintToken.loc.charnum)
 		{
 			import std.string : lastIndexOf;
 
@@ -92,6 +54,38 @@ extern (C++) class IfConstraintsIndentCheck(AST) : BaseAnalyzerDmd
 			const start = startsLine && ifStart > lineStart ? ifStart - 1 : ifStart;
 			addErrorMessage([start, ifStart + "if".length], KEY, MSG);
 		}
+	}
+
+}
+
+private struct ConstraintTokens
+{
+	Token[] tokens;
+
+	Token precedingConstraint(size_t offset)
+	{
+		foreach_reverse (token; tokens)
+		{
+			if (token.loc.fileOffset <= offset && token.value == TOK.if_)
+			{
+				return token;
+			}
+		}
+
+		assert(0, "missing constraint token");
+	}
+
+	Token firstTokenOnLine(uint line)
+	{
+		foreach (token; tokens)
+		{
+			if (token.loc.linnum == line && token.value != TOK.whitespace)
+			{
+				return token;
+			}
+		}
+
+		assert(0, "missing declaration token");
 	}
 }
 

@@ -2,7 +2,7 @@ module dscanner.analysis.nondeterministic_tests;
 
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : findIdentifier;
-import std.algorithm.searching : any, canFind;
+import std.algorithm.searching : canFind;
 import std.format : format;
 
 private struct RandomCall
@@ -24,19 +24,34 @@ private static immutable randomCalls = [
 ];
 
 /// Overloads that take a generator are told apart from the default-generator ones by shape.
-private bool isUnseededRandomCall(Expression)(string name, Expression[] arguments, bool hasTotalLabel, const string[] numericVariables)
+private bool isUnseededRandomCall(Call, Expression)(string name, Call call,
+	Expression[] arguments, const string[] numericVariables)
 {
+	bool hasTotalLabel()
+	{
+		foreach (label; call.names ? (*call.names)[] : null)
+		{
+			if (label.name !is null && label.name.toString() == "total")
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	const argumentCount = arguments.length;
-	const isNumericVariable = (size_t index) => arguments[index].isIdentifierExp()
-		&& numericVariables.canFind(arguments[index].isIdentifierExp().ident.toString());
-	const isLiteral = (size_t index) => index < argumentCount
-		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp()
-			|| isNumericVariable(index));
 
 	if (name == "uniform" && argumentCount == 1)
 	{
 		return false;
 	}
+
+	const isNumericVariable = (size_t index) => arguments[index].isIdentifierExp()
+		&& numericVariables.canFind(arguments[index].isIdentifierExp().ident.toString());
+	const isLiteral = (size_t index) => index < argumentCount
+		&& (arguments[index].isIntegerExp() || arguments[index].isRealExp() || arguments[index].isArrayLiteralExp()
+			|| isNumericVariable(index));
 
 	if (name == "dice")
 	{
@@ -45,28 +60,25 @@ private bool isUnseededRandomCall(Expression)(string name, Expression[] argument
 
 	if (name == "randomSample" && argumentCount == 3)
 	{
-		return hasTotalLabel || arguments[2].isIntegerExp() !is null;
+		return hasTotalLabel() || arguments[2].isIntegerExp() !is null;
 	}
 
-	return randomCalls.canFind!(randomCall => randomCall.name == name && argumentCount < randomCall.argumentsWithGenerator);
+	foreach (randomCall; randomCalls)
+	{
+		if (randomCall.name == name && argumentCount < randomCall.argumentsWithGenerator)
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 private enum string globalGeneratorName = "rndGen";
 private static immutable clockNames = ["currTime", "currStdTime", "currAppTick"];
 
-/**
- * Checks for wall-clock time and unseeded randomness inside unittest blocks.
- *
- * The check is syntactic and only looks at unittests, so it ignores `skipTests` and always visits them.
- * Reported are member accesses named `currTime`, `currStdTime` and `currAppTick`, any reference to
- * `rndGen`, and calls to the `std.random` functions listed in `randomCalls`, whatever they resolve to.
- *
- * A call is exempt when it has enough arguments to pass an explicit generator. A UFCS receiver counts as
- * the first argument unless it is a module path rooted at `std` or at an import alias. Overloads that
- * share an argument count with a generator-free form are told apart by their literal arguments. Only calls
- * are matched, so a variable that merely shares a name with one of the functions is not reported.
- */
-extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
+/// Flags wall-clock reads and unseeded randomness in unittests, including when `skipTests` is enabled.
+extern (C++) final class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"nondeterministic_tests_check";
@@ -79,7 +91,7 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	private int unittestDepth;
+	int unittestDepth;
 
 	override void visit(AST.UnitTestDeclaration unitTest)
 	{
@@ -114,10 +126,7 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Module mod)
 	{
-		auto collector = new ImportAliasCollector!AST(false);
-		mod.accept(collector);
-		moduleAliases = collector.moduleAliases;
-		renamedImports = collector.renamedImports;
+		imports.collect(mod);
 		super.visit(mod);
 	}
 
@@ -138,92 +147,30 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
 		auto outerNumericVariables = numericVariables;
-		auto outerAliases = moduleAliases;
-		auto outerRenames = renamedImports;
-		auto collector = new ImportAliasCollector!AST(true);
-		collector.visitFuncBody(func);
-		moduleAliases = outerAliases ~ collector.moduleAliases;
-		renamedImports = outerRenames.dup;
-
-		foreach (written, original; collector.renamedImports)
-		{
-			renamedImports[written] = original;
-		}
-
+		scope (success) numericVariables = outerNumericVariables;
+		auto outerImports = imports;
+		imports = imports.withFunction(func);
 		super.visitFuncBody(func);
-		moduleAliases = outerAliases;
-		renamedImports = outerRenames;
-		numericVariables = outerNumericVariables;
+		imports = outerImports;
 	}
 
 	override void visit(AST.CallExp call)
 	{
 		const writtenName = calleeName(call.e1);
-		const name = renamedImports.get(writtenName, writtenName);
-		auto arguments = callArguments(call);
+		const name = imports.renames.get(writtenName, writtenName);
+		auto arguments = CallArguments(this).callArguments(call);
 
-		if (unittestDepth > 0 && isUnseededRandomCall(name, arguments, hasTotalLabel(call), numericVariables))
+		if (unittestDepth > 0 && isUnseededRandomCall(name, call, arguments, numericVariables))
 		{
-			reportName(call.e1.loc.fileOffset, writtenName, name);
+			auto calleeExpression = call.e1;
+			reportName(calleeExpression.loc.fileOffset, writtenName, name);
 		}
 
 		super.visit(call);
 	}
 
-	extern (D) private static bool hasTotalLabel(AST.CallExp call)
-	{
-		return call.names !is null && (*call.names)[].any!(label => label.name !is null && label.name.toString() == "total");
-	}
-
-	extern (D) private AST.Expression[] callArguments(AST.CallExp call)
-	{
-		AST.Expression[] explicitArguments = call.arguments ? (*call.arguments)[] : null;
-		auto receiver = receiverOf(call.e1);
-		return receiver && !isModulePath(receiver) ? receiver ~ explicitArguments : explicitArguments;
-	}
-
-	extern (D) private static string calleeName(AST.Expression callee)
-	{
-		if (auto identifier = callee.isIdentifierExp())
-		{
-			return identifier.ident.toString().idup;
-		}
-
-		if (auto access = callee.isDotIdExp())
-		{
-			return access.ident.toString().idup;
-		}
-
-		if (auto templated = callee.isDotTemplateInstanceExp())
-		{
-			return templated.ti.name.toString().idup;
-		}
-
-		auto scoped = callee.isScopeExp();
-		auto instance = scoped ? scoped.sds.isTemplateInstance() : null;
-		return instance ? instance.name.toString().idup : null;
-	}
-
-	extern (D) private static AST.Expression receiverOf(AST.Expression callee)
-	{
-		auto access = callee.isDotIdExp();
-		auto templated = callee.isDotTemplateInstanceExp();
-		return access ? access.e1 : templated ? templated.e1 : null;
-	}
-
-	extern (D) private bool isModulePath(AST.Expression receiver)
-	{
-		for (; receiver.isDotIdExp() !is null; receiver = receiver.isDotIdExp().e1)
-		{
-		}
-
-		auto root = receiver.isIdentifierExp();
-		return root !is null && (root.ident.toString() == "std" || moduleAliases.canFind(root.ident.toString()));
-	}
-
-	private string[] moduleAliases;
-	private string[] numericVariables;
-	private string[string] renamedImports;
+	ImportAliases!AST imports;
+	string[] numericVariables;
 
 	extern (D) private void reportName(size_t searchStart, string name, string reportedName = null)
 	{
@@ -236,12 +183,49 @@ extern (C++) class NondeterministicTestsCheck(AST) : BaseAnalyzerDmd
 
 		addErrorMessage([token.start, token.end], KEY, format!MESSAGE(name));
 	}
+
+	private extern (D) static struct CallArguments
+	{
+		NondeterministicTestsCheck analyzer;
+
+		AST.Expression[] callArguments(AST.CallExp call)
+		{
+			AST.Expression[] explicitArguments = call.arguments ? (*call.arguments)[] : null;
+			auto receiver = receiverOf(call.e1);
+			return receiver && !isModulePath(receiver) ? receiver ~ explicitArguments : explicitArguments;
+		}
+
+		static AST.Expression receiverOf(AST.Expression callee)
+		{
+			auto access = callee.isDotIdExp();
+			auto templated = callee.isDotTemplateInstanceExp();
+			return access ? access.e1 : templated ? templated.e1 : null;
+		}
+
+		bool isModulePath(AST.Expression receiver)
+		{
+			auto rootExpression = receiver;
+
+			while (auto access = rootExpression.isDotIdExp())
+			{
+				rootExpression = access.e1;
+			}
+
+			auto root = rootExpression.isIdentifierExp();
+
+			return root !is null && (root.ident.toString() == "std"
+				|| analyzer.imports.modules.canFind(root.ident.toString()));
+		}
+	}
 }
 
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import dmd.astcodegen : ASTCodegen;
+
+	enum clockMessage = NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("currTime");
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.nondeterministic_tests_check = Check.enabled;
@@ -250,9 +234,11 @@ unittest
 		unittest
 		{
 			auto now = Clock.currTime(); /+
-			                 ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                 ^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		clockMessage,
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
@@ -283,17 +269,23 @@ unittest
 		unittest
 		{
 			auto now = Clock.currTime; /+
-			                 ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                 ^^^^^^^^ [warn]: %s +/
 			auto ticks = MonoTime.currTime; /+
-			                      ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                      ^^^^^^^^ [warn]: %s +/
 			auto qualified = std.datetime.Clock.currTime(); /+
-			                                    ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                                    ^^^^^^^^ [warn]: %s +/
 			auto stdTime = Clock.currStdTime(); /+
-			                     ^^^^^^^^^^^ [warn]: Nondeterministic `currStdTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                     ^^^^^^^^^^^ [warn]: %s +/
 			auto appTick = MonoTime.currAppTick(); /+
-			                        ^^^^^^^^^^^ [warn]: Nondeterministic `currAppTick` in a unittest; inject a fixed value or a seeded generator. +/
+			                        ^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		clockMessage,
+		clockMessage,
+		clockMessage,
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("currStdTime"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("currAppTick"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		struct Suite
@@ -301,67 +293,86 @@ unittest
 			unittest
 			{
 				auto check = () => Clock.currTime(); /+
-				                         ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+				                         ^^^^^^^^ [warn]: %s +/
 				void helper()
 				{
 					Clock.currTime(); /+
-					      ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+					      ^^^^^^^^ [warn]: %s +/
 				}
 			}
 		}
-	}c, sac);
+	}c.format(
+		clockMessage,
+		clockMessage,
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto roll = uniform(0, 10); /+
-			            ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			            ^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto roll = uniform!"[]"(0, 10); /+
-			            ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			            ^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto shuffled = [1, 2].randomShuffle(); /+
-			                       ^^^^^^^^^^^^^ [warn]: Nondeterministic `randomShuffle` in a unittest; inject a fixed value or a seeded generator. +/
+			                       ^^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomShuffle"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto picked = std.random.uniform!"[]"(0, 10); /+
-			                         ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			                         ^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto unit = uniform01(); /+
-			            ^^^^^^^^^ [warn]: Nondeterministic `uniform01` in a unittest; inject a fixed value or a seeded generator. +/
+			            ^^^^^^^^^ [warn]: %s +/
 			auto id = randomUUID(); /+
-			          ^^^^^^^^^^ [warn]: Nondeterministic `randomUUID` in a unittest; inject a fixed value or a seeded generator. +/
+			          ^^^^^^^^^^ [warn]: %s +/
 			auto seed = unpredictableSeed(); /+
-			            ^^^^^^^^^^^^^^^^^ [warn]: Nondeterministic `unpredictableSeed` in a unittest; inject a fixed value or a seeded generator. +/
+			            ^^^^^^^^^^^^^^^^^ [warn]: %s +/
 			auto side = dice(0.5, 0.5); /+
-			            ^^^^ [warn]: Nondeterministic `dice` in a unittest; inject a fixed value or a seeded generator. +/
+			            ^^^^ [warn]: %s +/
 			auto one = choice([1, 2]); /+
-			           ^^^^^^ [warn]: Nondeterministic `choice` in a unittest; inject a fixed value or a seeded generator. +/
+			           ^^^^^^ [warn]: %s +/
 			auto cover = randomCover([1, 2]); /+
-			             ^^^^^^^^^^^ [warn]: Nondeterministic `randomCover` in a unittest; inject a fixed value or a seeded generator. +/
+			             ^^^^^^^^^^^ [warn]: %s +/
 			auto sample = randomSample([1, 2], 1); /+
-			              ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
+			              ^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform01"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomUUID"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("unpredictableSeed"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("dice"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("choice"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomCover"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomSample"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void helper()
@@ -402,11 +413,14 @@ unittest
 		unittest
 		{
 			auto generator = rndGen; /+
-			                 ^^^^^^ [warn]: Nondeterministic `rndGen` in a unittest; inject a fixed value or a seeded generator. +/
+			                 ^^^^^^ [warn]: %s +/
 			auto qualified = std.random.rndGen; /+
-			                            ^^^^^^ [warn]: Nondeterministic `rndGen` in a unittest; inject a fixed value or a seeded generator. +/
+			                            ^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("rndGen"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("rndGen"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
@@ -480,23 +494,29 @@ unittest
 		unittest
 		{
 			auto first = uniform(0, 10); /+
-			             ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			             ^^^^^^^ [warn]: %s +/
 			auto second = uniform(0, 10); /+
-			              ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			              ^^^^^^^ [warn]: %s +/
 			auto roll = std.random.uniform(0, 10); /+
-			                       ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			                       ^^^^^^^ [warn]: %s +/
 			auto seeded = std.random.uniform(0, 10, Random(42));
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto side = dice(generator, 0.5, 0.5);
 			auto weighted = dice(0.5, 0.25, 0.25); /+
-			                ^^^^ [warn]: Nondeterministic `dice` in a unittest; inject a fixed value or a seeded generator. +/
+			                ^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("dice"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
@@ -506,18 +526,21 @@ unittest
 				unittest
 				{
 					auto now = Clock.currTime(); /+
-					                 ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+					                 ^^^^^^^^ [warn]: %s +/
 				}
 			}
 			auto later = Clock.currTime(); /+
-			                   ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                   ^^^^^^^^ [warn]: %s +/
 		}
 
 		void helper()
 		{
 			auto now = Clock.currTime();
 		}
-	}c, sac);
+	}c.format(
+		clockMessage,
+		clockMessage,
+	), sac);
 
 	StaticAnalysisConfig skippingTests = disabledConfig();
 	skippingTests.nondeterministic_tests_check = Check.skipTests;
@@ -526,9 +549,11 @@ unittest
 		unittest
 		{
 			auto now = Clock.currTime(); /+
-			                 ^^^^^^^^ [warn]: Nondeterministic `currTime` in a unittest; inject a fixed value or a seeded generator. +/
+			                 ^^^^^^^^ [warn]: %s +/
 		}
-	}c, skippingTests);
+	}c.format(
+		clockMessage,
+	), skippingTests);
 
 	assertAnalyzerWarnings(q{
 		import std.random;
@@ -547,40 +572,48 @@ unittest
 		unittest
 		{
 			auto n = r.uniform(0, 10); /+
-			           ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			           ^^^^^^^ [warn]: %s +/
 			auto seeded = r.uniform(0, 10, generator);
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		import std.random : pick = uniform;
 		unittest
 		{
 			auto n = pick(0, 10); /+
-			         ^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			         ^^^^ [warn]: %s +/
 			auto seeded = pick(0, 10, generator);
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		import std.random;
 		unittest
 		{
 			auto s = randomSample([1, 2, 3], 1, 3); /+
-			         ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
+			         ^^^^^^^^^^^^ [warn]: %s +/
 			auto seeded = randomSample([1, 2, 3], 1, generator);
 			auto both = randomSample([1, 2, 3], 1, 3, generator);
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomSample"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		unittest
 		{
 			auto n = r.uniform(0, 10); /+
-			           ^^^^^^^ [warn]: Nondeterministic `uniform` in a unittest; inject a fixed value or a seeded generator. +/
+			           ^^^^^^^ [warn]: %s +/
 		}
 		import r = std.random;
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("uniform"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void load() { import std.random : draw = uniform; }
@@ -594,9 +627,11 @@ unittest
 		{
 			int[] a = [1, 2, 3];
 			auto s = randomSample(a, 1, total: a.length); /+
-			         ^^^^^^^^^^^^ [warn]: Nondeterministic `randomSample` in a unittest; inject a fixed value or a seeded generator. +/
+			         ^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NondeterministicTestsCheck!ASTCodegen.MESSAGE.format("randomSample"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		import std.random;

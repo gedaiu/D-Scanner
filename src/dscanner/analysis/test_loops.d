@@ -4,11 +4,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.test_scope : TestScope;
 import dmd.tokens : TOK;
 
-/**
- * Checks for loops inside tests: `unittest` blocks and trial `it`, `describe`
- * and `describeCredentialsRule` calls. `static foreach` is compile-time and never counts.
- */
-extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
+/// Flags runtime loops in unittest blocks and trial test bodies.
+extern (C++) final class TestLoopsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"test_loops_check";
@@ -22,23 +19,11 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	mixin VisitLoop!(AST.ForStatement);
-	mixin VisitLoop!(AST.ForeachStatement);
-	mixin VisitLoop!(AST.ForeachRangeStatement);
-	mixin VisitLoop!(AST.WhileStatement);
-	mixin VisitLoop!(AST.DoStatement);
-
-	extern (D) private static string keywordOf(AST.ForStatement) => "for";
-
-	extern (D) private static string keywordOf(AST.WhileStatement) => "while";
-
-	extern (D) private static string keywordOf(AST.DoStatement) => "do";
-
-	extern (D) private static string keywordOf(AST.ForeachStatement stmt) => foreachKeyword(stmt.op);
-
-	extern (D) private static string keywordOf(AST.ForeachRangeStatement stmt) => foreachKeyword(stmt.op);
-
-	extern (D) private static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
+	mixin visitLoop!(AST.ForStatement);
+	mixin visitLoop!(AST.ForeachStatement);
+	mixin visitLoop!(AST.ForeachRangeStatement);
+	mixin visitLoop!(AST.WhileStatement);
+	mixin visitLoop!(AST.DoStatement);
 
 	/// `each` runs its callback once per element, which is a loop under another name
 	override void visit(AST.DotTemplateInstanceExp exp)
@@ -47,24 +32,42 @@ extern (C++) class TestLoopsCheck(AST) : BaseAnalyzerDmd
 
 		if (insideTest && exp.ti.name.toString() == "each")
 		{
-			const start = exp.e1.loc.fileOffset + (cast(const(char)[]) source[exp.e1.loc.fileOffset .. $]).indexOf("each");
+			auto receiver = exp.e1;
+			const start = receiver.loc.fileOffset
+				+ (cast(const(char)[]) source[receiver.loc.fileOffset .. $]).indexOf("each");
 			addErrorMessage([start, start + "each".length], KEY, MESSAGE);
 		}
 
 		super.visit(exp);
 	}
 
-	private template VisitLoop(NodeType)
+	private template visitLoop(NodeType)
 	{
 		override void visit(NodeType stmt)
 		{
 			if (insideTest)
 			{
-				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + keywordOf(stmt).length], KEY, MESSAGE);
+				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + LoopKeyword.keywordOf(stmt).length],
+					KEY, MESSAGE);
 			}
 
 			super.visit(stmt);
 		}
+	}
+
+	private extern (D) static struct LoopKeyword
+	{
+		static string keywordOf(AST.ForeachRangeStatement stmt) => foreachKeyword(stmt.op);
+
+		static string keywordOf(AST.ForeachStatement stmt) => foreachKeyword(stmt.op);
+
+		static string keywordOf(AST.DoStatement) => "do";
+
+		static string keywordOf(AST.WhileStatement) => "while";
+
+		static string keywordOf(AST.ForStatement) => "for";
+
+		static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
 	}
 }
 

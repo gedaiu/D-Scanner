@@ -8,20 +8,19 @@ module dscanner.analysis.redundant_storage_class;
 import std.string;
 import dscanner.analysis.base;
 
-/**
- * Checks for redundant storage classes such immutable and __gshared, static and __gshared
- */
-extern (C++) class RedundantStorageClassCheck(AST) : BaseAnalyzerDmd
+/// Flags redundant storage classes, such as `static` on a `__gshared` declaration.
+extern (C++) final class RedundantStorageClassCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"redundant_storage_classes";
 
 	private enum KEY = "dscanner.unnecessary.duplicate_attribute";
-	private enum string REDUNDANT_VARIABLE_ATTRIBUTES = "Variable declaration for `%s` has redundant attributes (%-(`%s`%|, %)).";
+	private enum string REDUNDANT_VARIABLE_ATTRIBUTES = "Variable declaration for `%s` has redundant "
+		~ "attributes (%-(`%s`%|, %)).";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.VarDeclaration varDecl)
@@ -46,12 +45,12 @@ extern (C++) class RedundantStorageClassCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void addErrorFor(AST.VarDeclaration varDecl, string attr1, string attr2)
 	{
-		auto lineNum = cast(size_t) varDecl.loc.linnum;
-		auto charNum = cast(size_t) varDecl.loc.charnum;
 		auto varName = varDecl.ident.toString();
 		auto errorMsg = REDUNDANT_VARIABLE_ATTRIBUTES.format(varName, [
 			attr1, attr2
 		]);
+		auto lineNum = cast(size_t) varDecl.loc.linnum;
+		auto charNum = cast(size_t) varDecl.loc.charnum;
 		addErrorMessage(lineNum, charNum, KEY, errorMsg);
 	}
 }

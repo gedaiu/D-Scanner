@@ -8,20 +8,18 @@ module dscanner.analysis.auto_ref_assignment;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : extentOf;
 
-/**
- * Checks for assignment to auto-ref function parameters.
- */
-extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
+/// Flags assignments to `auto ref` parameters.
+extern(C++) final class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"auto_ref_assignment_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	mixin ScopedVisit!(AST.ClassDeclaration);
-	mixin ScopedVisit!(AST.StructDeclaration);
-	mixin ScopedVisit!(AST.FuncDeclaration);
-	mixin ScopedVisit!(AST.InterfaceDeclaration);
-	mixin ScopedVisit!(AST.UnionDeclaration);
-	mixin ScopedVisit!(AST.ScopeStatement);
+	mixin scopedVisit!(AST.ClassDeclaration);
+	mixin scopedVisit!(AST.StructDeclaration);
+	mixin scopedVisit!(AST.FuncDeclaration);
+	mixin scopedVisit!(AST.InterfaceDeclaration);
+	mixin scopedVisit!(AST.UnionDeclaration);
+	mixin scopedVisit!(AST.ScopeStatement);
 
 	///
 	extern(D) this(string fileName)
@@ -32,6 +30,7 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.TemplateDeclaration td)
 	{
 		auto autoRefParamsOld = autoRefParams;
+		scope (success) autoRefParams = autoRefParamsOld;
 		autoRefParams = [];
 		auto previousTemplateScope = inTemplateScope;
 		inTemplateScope = true;
@@ -39,7 +38,6 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 		super.visit(td);
 		
 		inTemplateScope = previousTemplateScope;
-		autoRefParams = autoRefParamsOld;
 	}
 
 	override void visit(AST.Parameter p)
@@ -65,7 +63,7 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	template ScopedVisit(NodeType)
+	template scopedVisit(NodeType)
 	{
 		override void visit(NodeType n)
 		{
@@ -77,8 +75,8 @@ extern(C++) class AutoRefAssignmentCheck(AST) : BaseAnalyzerDmd
 	}
 
 private:
-	const(char[])[] autoRefParams;
-	bool inTemplateScope;
+	public const(char[])[] autoRefParams;
+	public bool inTemplateScope;
 
 	enum KEY = "dscanner.suspicious.object_const";
 }

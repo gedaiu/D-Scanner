@@ -4,57 +4,32 @@
 
 module dscanner.analysis.cyclomatic_complexity;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : tokenAt;
 import dmd.location : Loc;
 import std.format;
 
-/// Implements a basic cyclomatic complexity algorithm using the AST.
-///
-/// Issues a warning on functions whenever the cyclomatic complexity of them
-/// passed over a configurable threshold.
-///
-/// The complexity score starts at 1 and is increased each time on
-/// - `if`
-/// - switch `case`
-/// - any loop
-/// - `&&`
-/// - `||`
-/// - `?:` (ternary operator)
-/// - `throw`
-/// - `catch`
-/// - `return`
-/// - `break` (unless in case)
-/// - `continue`
-/// - `goto`
-/// - function literals
-///
-/// See: https://en.wikipedia.org/wiki/Cyclomatic_complexity
-/// Rules based on http://cyvis.sourceforge.net/cyclomatic_complexity.html
-/// and https://github.com/fzipp/gocyclo
-extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
+// Counting conventions adapted from CyVis (cyvis.sourceforge.net) and gocyclo (github.com/fzipp/gocyclo).
+
+/// Counts branches, jumps, exits and function literals against a per-function complexity limit.
+extern (C++) final class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"cyclomatic_complexity";
 
-	/// Maximum cyclomatic complexity. Once the cyclomatic complexity is greater
-	/// than this threshold, a warning is issued.
-	///
-	/// By default 50 is used as threshold, which is considered almost
-	/// unmaintainable / untestable.
-	///
-	/// For clean development a threshold like 20 can be used instead.
+	/// Warn when a function's complexity exceeds this value.
 	immutable int maxCyclomaticComplexity;
 
 	private enum string KEY = "dscanner.metric.cyclomatic_complexity";
 	private enum string MESSAGE = "Cyclomatic complexity of this function is %s.";
 
-	private int[] complexityStack = [0];
-	private bool[] inLoop = [false];
+	int[] complexityStack = [0];
+	bool[] inLoop = [false];
 
-	extern (D) this(string fileName, bool skipTests = false, int maxCyclomaticComplexity = 50)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxCyclomaticComplexity = 50)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.maxCyclomaticComplexity = maxCyclomaticComplexity;
 	}
 
@@ -78,7 +53,7 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (testCode == TestCode.skip)
 		{
 			return;
 		}
@@ -88,6 +63,16 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	private void analyzeFunctionBody(AST.Statement functionBody, Loc location)
 	{
+		void testComplexity(size_t[2] range)
+		{
+			auto complexity = complexityStack[$ - 1];
+
+			if (complexity > maxCyclomaticComplexity)
+			{
+				addErrorMessage(range, KEY, format!MESSAGE(complexity));
+			}
+		}
+
 		complexityStack.assumeSafeAppend ~= 1;
 		inLoop.assumeSafeAppend ~= false;
 		scope (exit)
@@ -101,16 +86,6 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 		testComplexity([nameToken.start, nameToken.end]);
 	}
 
-	extern (D) private void testComplexity(size_t[2] range)
-	{
-		auto complexity = complexityStack[$ - 1];
-
-		if (complexity > maxCyclomaticComplexity)
-		{
-			addErrorMessage(range, KEY, format!MESSAGE(complexity));
-		}
-	}
-
 	override void visit(AST.FuncExp funcExp)
 	{
 		if (funcExp.fd is null)
@@ -122,25 +97,19 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 		funcExp.fd.accept(this);
 	}
 
-	mixin VisitComplex!(AST.IfStatement);
-	mixin VisitComplex!(AST.LogicalExp);
-	mixin VisitComplex!(AST.CondExp);
-	mixin VisitComplex!(AST.CaseStatement);
-	mixin VisitComplex!(AST.CaseRangeStatement);
-	mixin VisitComplex!(AST.ReturnStatement);
-	mixin VisitComplex!(AST.ContinueStatement);
-	mixin VisitComplex!(AST.GotoStatement);
-	mixin VisitComplex!(AST.TryFinallyStatement);
-	mixin VisitComplex!(AST.ThrowExp);
-
-	private template VisitComplex(NodeType, int increase = 1)
+	static foreach (NodeType; AliasSeq!(
+		AST.IfStatement, AST.LogicalExp, AST.CondExp, AST.CaseStatement, AST.CaseRangeStatement,
+		AST.ReturnStatement, AST.ContinueStatement, AST.GotoStatement, AST.TryFinallyStatement,
+		AST.ThrowExp))
 	{
 		override void visit(NodeType nodeType)
 		{
-			complexityStack[$ - 1] += increase;
+			complexityStack[$ - 1]++;
 			super.visit(nodeType);
 		}
 	}
+
+
 
 	override void visit(AST.SwitchStatement switchStatement)
 	{
@@ -154,10 +123,12 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.BreakStatement breakStatement)
 	{
-		if (inLoop[$ - 1])
+		if (!inLoop[$ - 1])
 		{
-			complexityStack[$ - 1]++;
+			return;
 		}
+
+		complexityStack[$ - 1]++;
 	}
 
 	override void visit(AST.TryCatchStatement tryCatchStatement)
@@ -176,18 +147,13 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.StaticForeachStatement staticForeachStatement)
 	{
-		// StaticForeachStatement visit has to be overridden in order to avoid visiting
-		// its forEachStatement member, which would increase the complexity.
+		// Visiting the embedded foreach statement would count a static loop as a runtime branch.
 		return;
 	}
 
-	mixin VisitLoop!(AST.DoStatement);
-	mixin VisitLoop!(AST.WhileStatement);
-	mixin VisitLoop!(AST.ForStatement);
-	mixin VisitLoop!(AST.ForeachRangeStatement);
-	mixin VisitLoop!(AST.ForeachStatement);
-
-	private template VisitLoop(NodeType, int increase = 1)
+	static foreach (NodeType; AliasSeq!(
+		AST.DoStatement, AST.WhileStatement, AST.ForStatement, AST.ForeachRangeStatement,
+		AST.ForeachStatement))
 	{
 		override void visit(NodeType nodeType)
 		{
@@ -195,10 +161,12 @@ extern (C++) class CyclomaticComplexityCheck(AST) : BaseAnalyzerDmd
 			scope (exit)
 				inLoop.length--;
 
-			complexityStack[$ - 1] += increase;
+			complexityStack[$ - 1]++;
 			super.visit(nodeType);
 		}
 	}
+
+
 }
 
 unittest

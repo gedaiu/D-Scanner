@@ -3,13 +3,8 @@ module dscanner.analysis.explicit_return_type;
 import dscanner.analysis.base;
 import dmd.astenums : STC;
 
-/**
- * Checks for `auto` return types on functions whose return type can be named.
- *
- * Function templates, function literals, `auto ref` returns, Voldemort types and
- * returns built from template instances (such as range pipelines) are not reported.
- */
-extern (C++) class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
+/// Flags inferred return types when the function has a concrete, nameable return type.
+extern (C++) final class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"explicit_return_type_check";
@@ -17,16 +12,11 @@ extern (C++) class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.explicit_return_type";
 	enum string MESSAGE = "Function `%s` infers its return type; name the type instead of `auto`.";
 
-	private size_t templateDepth;
-	private bool returnsValue;
-	private bool hasUnnameableReturn;
-	private bool isTracking;
-	private bool sawTemplateInstance;
-	private string[] templatedLocals;
+	size_t templateDepth;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.TemplateDeclaration templ)
@@ -38,113 +28,133 @@ extern (C++) class ExplicitReturnTypeCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncLiteralDeclaration literal)
 	{
-		const enclosingReturnsValue = returnsValue;
-		const enclosingUnnameable = hasUnnameableReturn;
+		const enclosingReturnsValue = inference.returnsValue;
+		const enclosingUnnameable = inference.hasUnnameableReturn;
 		super.visit(literal);
-		returnsValue = enclosingReturnsValue;
-		hasUnnameableReturn = enclosingUnnameable;
+		inference.returnsValue = enclosingReturnsValue;
+		inference.hasUnnameableReturn = enclosingUnnameable;
 	}
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		const enclosingReturnsValue = returnsValue;
-		const enclosingUnnameable = hasUnnameableReturn;
-		auto enclosingLocals = templatedLocals;
-		returnsValue = false;
-		hasUnnameableReturn = false;
-		templatedLocals = null;
+		const enclosingReturnsValue = inference.returnsValue;
+		scope (success) inference.returnsValue = enclosingReturnsValue;
+		const enclosingUnnameable = inference.hasUnnameableReturn;
+		scope (success) inference.hasUnnameableReturn = enclosingUnnameable;
+		auto enclosingLocals = inference.templatedLocals;
+		scope (success) inference.templatedLocals = enclosingLocals;
+		inference.returnsValue = false;
+		inference.hasUnnameableReturn = false;
+		inference.templatedLocals = null;
 
 		super.visit(func);
 
-		if (isReported(func))
+		if (ReturnTypeDiagnostic(this).isReported(func))
 		{
-			reportAuto(func);
+			ReturnTypeDiagnostic(this).reportAuto(func);
 		}
 
-		returnsValue = enclosingReturnsValue;
-		hasUnnameableReturn = enclosingUnnameable;
-		templatedLocals = enclosingLocals;
 	}
 
 	override void visit(AST.ReturnStatement statement)
 	{
 		import std.algorithm.searching : canFind;
 
-		returnsValue = returnsValue || statement.exp !is null;
+		inference.returnsValue = inference.returnsValue || statement.exp !is null;
 
 		auto identifier = statement.exp ? statement.exp.isIdentifierExp() : null;
 		const returnsTemplatedLocal = identifier !is null
-			&& templatedLocals.canFind(identifier.ident.toString().idup);
+			&& inference.templatedLocals.canFind(identifier.ident.toString().idup);
 
-		hasUnnameableReturn = hasUnnameableReturn || returnsTemplatedLocal || usesTemplateInstance(statement);
+		inference.hasUnnameableReturn = inference.hasUnnameableReturn || returnsTemplatedLocal
+			|| usesTemplateInstance(statement);
 	}
 
 	override void visit(AST.VarDeclaration declaration)
 	{
-		if (usesTemplateInstance(declaration))
+		if (!usesTemplateInstance(declaration))
 		{
-			templatedLocals ~= declaration.ident.toString().idup;
+			return;
 		}
+
+		inference.templatedLocals ~= declaration.ident.toString().idup;
 	}
 
 	override void visit(AST.DotTemplateInstanceExp instance)
 	{
-		sawTemplateInstance = sawTemplateInstance || isTracking;
+		inference.sawTemplateInstance = inference.sawTemplateInstance || inference.isTracking;
 		super.visit(instance);
 	}
 
 	override void visit(AST.ScopeExp scopeExp)
 	{
-		sawTemplateInstance = sawTemplateInstance || (isTracking && scopeExp.sds.isTemplateInstance() !is null);
+		inference.sawTemplateInstance = inference.sawTemplateInstance || (inference.isTracking
+			&& scopeExp.sds.isTemplateInstance() !is null);
 		super.visit(scopeExp);
 	}
 
 	extern (D) private bool usesTemplateInstance(Node)(Node node)
 	{
-		const enclosingTracking = isTracking;
-		const enclosingSaw = sawTemplateInstance;
-		isTracking = true;
-		sawTemplateInstance = false;
+		const enclosingTracking = inference.isTracking;
+		scope (success) inference.isTracking = enclosingTracking;
+		const enclosingSaw = inference.sawTemplateInstance;
+		scope (success) inference.sawTemplateInstance = enclosingSaw;
+		inference.isTracking = true;
+		inference.sawTemplateInstance = false;
 
 		super.visit(node);
-		const found = sawTemplateInstance;
-
-		isTracking = enclosingTracking;
-		sawTemplateInstance = enclosingSaw;
+		const found = inference.sawTemplateInstance;
 
 		return found;
 	}
 
 	override void visit(AST.StructDeclaration aggregate)
 	{
-		hasUnnameableReturn = true;
+		inference.hasUnnameableReturn = true;
 		super.visit(aggregate);
 	}
 
 	override void visit(AST.ClassDeclaration aggregate)
 	{
-		hasUnnameableReturn = true;
+		inference.hasUnnameableReturn = true;
 		super.visit(aggregate);
 	}
 
-	extern (D) private bool isReported(AST.FuncDeclaration func)
+	private static struct ReturnInference
 	{
-		const isAuto = (func.storage_class & STC.auto_) != 0;
-		auto functionType = func.type ? func.type.isTypeFunction() : null;
-		const isAutoRef = (func.storage_class & (STC.autoref | STC.ref_)) != 0
-			|| (functionType !is null && functionType.isRef);
-
-		return isAuto && !isAutoRef && templateDepth == 0 && func.fbody !is null
-			&& returnsValue && !hasUnnameableReturn;
+		bool returnsValue;
+		bool hasUnnameableReturn;
+		bool isTracking;
+		bool sawTemplateInstance;
+		string[] templatedLocals;
 	}
 
-	extern (D) private void reportAuto(AST.FuncDeclaration func)
-	{
-		import std.format : format;
-		import std.string : lastIndexOf;
+	ReturnInference inference;
 
-		const autoStart = source[0 .. func.loc.fileOffset].lastIndexOf("auto");
-		addErrorMessage([autoStart, autoStart + "auto".length], KEY, MESSAGE.format(func.ident.toString()));
+	private extern (D) static struct ReturnTypeDiagnostic
+	{
+		ExplicitReturnTypeCheck analyzer;
+
+		void reportAuto(AST.FuncDeclaration func)
+		{
+			import std.format : format;
+			import std.string : lastIndexOf;
+
+			const autoStart = analyzer.source[0 .. func.loc.fileOffset].lastIndexOf("auto");
+			analyzer.addErrorMessage([autoStart, autoStart + "auto".length], KEY,
+				MESSAGE.format(func.ident.toString()));
+		}
+
+		bool isReported(AST.FuncDeclaration func)
+		{
+			const isAuto = (func.storage_class & STC.auto_) != 0;
+			auto functionType = func.type ? func.type.isTypeFunction() : null;
+			const isAutoRef = (func.storage_class & (STC.autoref | STC.ref_)) != 0
+				|| (functionType !is null && functionType.isRef);
+
+			return isAuto && !isAutoRef && analyzer.templateDepth == 0 && func.fbody !is null
+				&& analyzer.inference.returnsValue && !analyzer.inference.hasUnnameableReturn;
+		}
 	}
 }
 

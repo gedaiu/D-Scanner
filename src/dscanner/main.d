@@ -41,13 +41,7 @@ import inifiled;
 
 import dsymbol.modulecache;
 
-version (unittest)
-	void main()
-{
-}
-
-else
-	int main(string[] args)
+private struct CommandLineOptions
 {
 	bool autofix;
 	bool sloc;
@@ -84,48 +78,99 @@ else
 	bool verbose;
 	string errorFormat;
 
+	static string[] sourceArguments(string[] args, string[] excludePaths)
+	{
+		auto expanded = expandArgs(args);
+
+		if (!excludePaths.length)
+		{
+			return expanded;
+		}
+
+		bool isIncluded(string argument)
+		{
+			foreach (path; excludePaths)
+			{
+				if (argument.isSubpathOf(path))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		import std.array : appender;
+
+		auto included = appender!(string[]);
+		included.put(expanded[0]);
+
+		foreach (argument; args[1 .. $])
+		{
+			if (isIncluded(argument))
+			{
+				included.put(argument);
+			}
+		}
+
+		return included.data;
+	}
+}
+
+version (unittest)
+	void main()
+{
+}
+
+else
+	int main(string[] commandLine)
+{
+	auto args = commandLine;
+
 	if (args.length == 2 && args[1].startsWith("@"))
 	{
 		args = args[0] ~ readText(args[1][1 .. $]).chomp.splitLines;
 	}
 
+	CommandLineOptions options;
+
 	try
 	{
 		// dfmt off
 		getopt(args, std.getopt.config.caseSensitive,
-				"sloc|l", &sloc,
-				"highlight", &highlight,
-				"theme", &theme,
-				"ctags|c", &ctags,
-				"help|h", &help,
-				"etags|e", &etags,
-				"etagsAll", &etagsAll,
-				"tokenCount|t", &tokenCount,
-				"syntaxCheck|s", &syntaxCheck,
-				"ast|xml", &ast,
-				"imports|i", &imports,
-				"recursiveImports", &recursiveImports,
-				"outline|o", &outline,
-				"tokenDump", &tokenDump,
-				"styleCheck|S", &styleCheck,
-				"defaultConfig", &defaultConfig,
-				"convertConfig", &convertConfig,
-				"configReference", &configReference,
-				"declaration|d", &symbolName,
-				"config", &configLocation,
-				"report", &report,
-				"reportFormat", &reportFormat,
-				"reportFile", &reportFile,
-				"resolveMessage", &resolveMessage,
-				"applySingle", &applySingleFixes,
-				"I", &importPaths,
-				"exclude", &excludePaths,
-				"version", &printVersion,
-				"muffinButton", &muffin,
-				"explore", &explore,
-				"skipTests", &skipTests,
-				"errorFormat|f", &errorFormat,
-				"verbose|v", &verbose
+				"sloc|l", &options.sloc,
+				"highlight", &options.highlight,
+				"theme", &options.theme,
+				"ctags|c", &options.ctags,
+				"help|h", &options.help,
+				"etags|e", &options.etags,
+				"etagsAll", &options.etagsAll,
+				"tokenCount|t", &options.tokenCount,
+				"syntaxCheck|s", &options.syntaxCheck,
+				"ast|xml", &options.ast,
+				"imports|i", &options.imports,
+				"recursiveImports", &options.recursiveImports,
+				"outline|o", &options.outline,
+				"tokenDump", &options.tokenDump,
+				"styleCheck|S", &options.styleCheck,
+				"defaultConfig", &options.defaultConfig,
+				"convertConfig", &options.convertConfig,
+				"configReference", &options.configReference,
+				"declaration|d", &options.symbolName,
+				"config", &options.configLocation,
+				"report", &options.report,
+				"reportFormat", &options.reportFormat,
+				"reportFile", &options.reportFile,
+				"resolveMessage", &options.resolveMessage,
+				"applySingle", &options.applySingleFixes,
+				"I", &options.importPaths,
+				"exclude", &options.excludePaths,
+				"version", &options.printVersion,
+				"muffinButton", &options.muffin,
+				"explore", &options.explore,
+				"skipTests", &options.skipTests,
+				"errorFormat|f", &options.errorFormat,
+				"verbose|v", &options.verbose
 				);
 		//dfmt on
 	}
@@ -146,17 +191,14 @@ else
 		else
 			import std.experimental.logger : globalLogLevel, LogLevel;
 
-		// we don't use std.logger, but dsymbol does, so we surpress all
-		// messages that aren't errors from it by default
-		// users can use verbose to enable all logs (this will log things like
-		// dsymbol couldn't find some modules due to wrong import paths)
+		// Only verbose mode shows dsymbol's non-error messages, such as unresolved import paths.
 		static if (__VERSION__ >= 2_101)
-			(cast() sharedLog).logLevel = verbose ? LogLevel.all : LogLevel.error;
+			(cast() sharedLog).logLevel = options.verbose ? LogLevel.all : LogLevel.error;
 		else
-			globalLogLevel = verbose ? LogLevel.all : LogLevel.error;
+			globalLogLevel = options.verbose ? LogLevel.all : LogLevel.error;
 	}
 
-	if (muffin)
+	if (options.muffin)
 	{
 		stdout.writeln(`       ___________
     __(#*O 0** @%*)__
@@ -170,67 +212,53 @@ else
 		return 0;
 	}
 
-	if (explore)
+	if (options.explore)
 	{
 		stdout.writeln("D-Scanner: Scanning...");
 		stderr.writeln("D-Scanner: No new astronomical objects discovered.");
 		return 1;
 	}
 
-	if (help)
+	if (options.help)
 	{
 		printHelp(args[0]);
 		return 0;
 	}
 
-	if (printVersion)
+	if (options.printVersion)
 	{
 		writeln(DSCANNER_VERSION);
 		return 0;
 	}
 
-	bool needsProjectConfig;
+	const command = args.length > 1 ? args[1] : "";
+	bool needsProjectConfig = command == "lint";
+	const hasCommand = needsProjectConfig || command == "fix";
 
-	if (args.length > 1)
+	if (hasCommand)
 	{
-		switch (args[1])
-		{
-		case "lint":
-			args = args[0] ~ args[2 .. $];
-			styleCheck = true;
-			needsProjectConfig = true;
-
-			if (!errorFormat.length)
-			{
-				errorFormat = "pretty";
-			}
-
-			break;
-		case "fix":
-			args = args[0] ~ args[2 .. $];
-			autofix = true;
-
-			if (!errorFormat.length)
-			{
-				errorFormat = "pretty";
-			}
-
-			break;
-		default:
-			break;
-		}
+		args = args[0] ~ args[2 .. $];
+		options.styleCheck |= needsProjectConfig;
+		options.autofix |= command == "fix";
 	}
 
-	if (reportFormat.length || reportFile.length)
+	if (options.reportFormat.length || options.reportFile.length)
 	{
-		report = true;
+		options.report = true;
 	}
 
-	immutable optionCount = count!"a"([sloc, highlight, ctags, tokenCount,
-			syntaxCheck, ast, imports, outline, tokenDump, styleCheck,
-			defaultConfig, convertConfig, configReference, report, autofix, resolveMessage.length,
-			symbolName !is null, etags, etagsAll, recursiveImports,
-	]);
+	const selections = [options.sloc, options.highlight, options.ctags, options.tokenCount,
+			options.syntaxCheck, options.ast, options.imports, options.outline, options.tokenDump, options.styleCheck,
+			options.defaultConfig, options.convertConfig, options.configReference, options.report, options.autofix,
+			options.resolveMessage.length,
+			options.symbolName !is null, options.etags, options.etagsAll, options.recursiveImports,
+	];
+	size_t optionCount;
+
+	foreach (selection; selections)
+	{
+		optionCount += selection != 0;
+	}
 
 	if (optionCount > 1)
 	{
@@ -246,50 +274,37 @@ else
 
 	if (optionCount < 1)
 	{
-		styleCheck = true;
+		options.styleCheck = true;
 		needsProjectConfig = true;
-
-		if (!errorFormat.length)
-		{
-			errorFormat = "pretty";
-		}
 	}
 
-	if (needsProjectConfig && configLocation is null && tryFindConfigurationLocation() is null)
+	if ((hasCommand || needsProjectConfig) && !options.errorFormat.length)
+	{
+		options.errorFormat = "pretty";
+	}
+
+	if (needsProjectConfig && options.configLocation is null && tryFindConfigurationLocation() is null)
 	{
 		stderr.writefln("No dscanner.yaml or dscanner.ini found in %s or any of its parent folders.", getcwd());
 		return 1;
 	}
 
-	auto expandedArgs = () {
-		auto expanded = expandArgs(args);
+	return runCommand(options, args, CommandLineOptions.sourceArguments(args, options.excludePaths));
+}
 
-		if (excludePaths.length)
-		{
-			string[] newArgs = [expanded[0]];
-
-			foreach (arg; args[1 .. $])
-			{
-				if (!excludePaths.map!(p => arg.isSubpathOf(p))
-								.fold!((a, b) => a || b))
-								{
-									newArgs ~= arg;
-								}
-			}
-
-			return newArgs;
-		}
-		else
-			return expanded;
-	}();
-
-	if (!errorFormat.length)
+private int runCommand(CommandLineOptions options, string[] args, string[] expandedArgs)
+{
+	void doNothing(string, size_t, size_t, string, bool)
 	{
-		errorFormat = defaultErrorFormat;
 	}
-	else if (auto errorFormatSuppl = errorFormat in errorFormatMap)
+
+	if (!options.errorFormat.length)
 	{
-		errorFormat = (*errorFormatSuppl)
+		options.errorFormat = defaultErrorFormat;
+	}
+	else if (auto errorFormatSuppl = options.errorFormat in errorFormatMap)
+	{
+		options.errorFormat = (*errorFormatSuppl)
 			// support some basic formatting things so it's easier for the user to type these
 			.replace("\\x1B", "\x1B")
 			.replace("\\033", "\x1B")
@@ -298,7 +313,12 @@ else
 			.replace("\\t", "\t");
 	}
 
-	const(string[]) absImportPaths = importPaths.map!absoluteNormalizedPath.array;
+	auto absImportPaths = new string[options.importPaths.length];
+
+	foreach (index, path; options.importPaths)
+	{
+		absImportPaths[index] = absoluteNormalizedPath(path);
+	}
 
 	ModuleCache moduleCache;
 
@@ -308,27 +328,26 @@ else
 	}
 
 	// --report implies --styleCheck
-	if (report)
+	if (options.report)
 	{
-		styleCheck = true;
+		options.styleCheck = true;
 	}
 
-	immutable usingStdin = args.length == 1;
-
-	StringCache cache = StringCache(StringCache.defaultBucketCount);
-
-	if (defaultConfig)
+	if (options.defaultConfig)
 	{
 		string s = buildPath(dirName(getConfigurationLocation()), CONFIG_FILE_NAMES[0]);
 		mkdirRecurse(dirName(s));
 		writeln("Writing default config file to ", s);
 		std.file.write(s, toYaml(yamlDefaultConfig()));
+		return 0;
 	}
-	else if (convertConfig)
+
+	if (options.convertConfig)
 	{
-		return convertIniConfig(configLocation) ? 0 : 1;
+		return ConfigurationFiles.convertIniConfig(options.configLocation) ? 0 : 1;
 	}
-	else if (configReference && args.length > 1)
+
+	if (options.configReference && args.length > 1)
 	{
 		std.file.write(args[1], withReference(readText(args[1])));
 		const folder = buildPath(dirName(args[1]), CHECKS_FOLDER);
@@ -338,67 +357,86 @@ else
 		{
 			std.file.write(buildPath(folder, category.file ~ ".md"), categoryPage(category));
 		}
+
+		return 0;
 	}
-	else if (configReference)
+
+	if (options.configReference)
 	{
 		writeln(referenceText());
+		return 0;
 	}
-	else if (tokenDump || highlight)
+
+	immutable usingStdin = args.length == 1;
+
+	StringCache cache = StringCache(StringCache.defaultBucketCount);
+
+	int printLexerOutput()
 	{
 		ubyte[] bytes = usingStdin ? readStdin() : readFile(args[1]);
 		LexerConfig config;
 		config.stringBehavior = StringBehavior.source;
 
-		if (highlight)
+		if (options.highlight)
 		{
 			auto tokens = byToken(bytes, config, &cache);
-			dscanner.highlighter.highlight(tokens, args.length == 1 ? "stdin" : args[1], theme);
+			dscanner.highlighter.highlight(tokens, args.length == 1 ? "stdin" : args[1], options.theme);
 			return 0;
 		}
-		else if (tokenDump)
+
+		auto tokens = getTokensForParser(bytes, config, &cache);
+		writeln(
+				"text                    \tblank\tindex\tline\tcolumn\ttype\tcomment\ttrailingComment");
+
+		foreach (token; tokens)
 		{
-			auto tokens = getTokensForParser(bytes, config, &cache);
-			writeln(
-					"text                    \tblank\tindex\tline\tcolumn\ttype\tcomment\ttrailingComment");
-
-			foreach (token; tokens)
-			{
-				writefln("<<%20s>>\t%b\t%d\t%d\t%d\t%d\t%s\t%s",
-						token.text is null ? str(token.type) : token.text,
-						token.text is null,
-						token.index,
-						token.line,
-						token.column,
-						token.type,
-						token.comment,
-						token.trailingComment);
-			}
-
-			return 0;
+			writefln("<<%20s>>\t%b\t%d\t%d\t%d\t%d\t%s\t%s",
+					token.text is null ? str(token.type) : token.text,
+					token.text is null,
+					token.index,
+					token.line,
+					token.column,
+					token.type,
+					token.comment,
+					token.trailingComment);
 		}
+
+		return 0;
 	}
-	else if (symbolName !is null)
+
+	if (options.tokenDump || options.highlight)
 	{
-		stdout.findDeclarationOf(symbolName, expandedArgs);
+		return printLexerOutput();
 	}
-	else if (ctags)
+
+	if (options.symbolName !is null)
+	{
+		stdout.findDeclarationOf(options.symbolName, expandedArgs);
+		return 0;
+	}
+
+	if (options.ctags)
 	{
 		stdout.printCtags(expandedArgs);
+		return 0;
 	}
-	else if (etags || etagsAll)
+
+	if (options.etags || options.etagsAll)
 	{
-		stdout.printEtags(etagsAll, expandedArgs);
+		stdout.printEtags(options.etagsAll ? TagVisibility.exposed : TagVisibility.hidden, expandedArgs);
+		return 0;
 	}
-	else if (styleCheck || autofix || resolveMessage.length)
+
+	int runAnalysis()
 	{
-		StaticAnalysisConfig config = defaultStaticAnalysisConfig();
-		string s = configLocation is null ? getConfigurationLocation() : configLocation;
+		auto config = defaultStaticAnalysisConfig();
+		string s = options.configLocation is null ? getConfigurationLocation() : options.configLocation;
 
 		try
 		{
 			if (s.exists())
 			{
-				config = readConfigFile(s);
+				config = ConfigurationFiles.readConfigFile(s);
 			}
 		}
 		catch (Exception error)
@@ -407,114 +445,119 @@ else
 			return 1;
 		}
 
-		if (skipTests)
+		if (options.skipTests)
 		{
 			config.enabled2SkipTests;
 		}
 
-		if (autofix)
+		if (options.autofix)
 		{
-			return .autofix(expandedArgs, config, errorFormat, applySingleFixes) ? 1 : 0;
+			return .autofix(AnalysisInputs(expandedArgs, config), options.errorFormat,
+				options.applySingleFixes ? SingleFix.apply : SingleFix.prompt) ? 1 : 0;
 		}
-		else if (resolveMessage.length)
+
+		if (options.resolveMessage.length)
 		{
-			listAutofixes(config, resolveMessage, usingStdin, usingStdin ? "stdin" : args[1]);
+			listAutofixes(config, options.resolveMessage, usingStdin ? InputSource.standardInput : InputSource.file,
+				usingStdin ? "stdin" : args[1]);
 			return 0;
 		}
-		else if (report)
+
+		if (!options.report)
 		{
-			switch (reportFormat)
-			{
-				default:
-					stderr.writeln("Unknown report format specified, using dscanner format");
-					goto case;
-				case "":
-				case "dscanner":
-					generateReport(expandedArgs, config, reportFile);
-					break;
-				case "sonarQubeGenericIssueData":
-					generateSonarQubeGenericIssueDataReport(expandedArgs, config, reportFile);
-					break;
-			}
+			return analyze(AnalysisInputs(expandedArgs, config), options.errorFormat) ? 1 : 0;
 		}
-		else
-			return analyze(expandedArgs, config, errorFormat) ? 1 : 0;
+
+		switch (options.reportFormat)
+		{
+			default:
+				stderr.writeln("Unknown report format specified, using dscanner format");
+				goto case;
+			case "":
+			case "dscanner":
+				generateReport(AnalysisInputs(expandedArgs, config), options.reportFile);
+				break;
+			case "sonarQubeGenericIssueData":
+				generateSonarQubeGenericIssueDataReport(AnalysisInputs(expandedArgs, config), options.reportFile);
+				break;
+		}
+
+		return 0;
 	}
-	else if (syntaxCheck)
+
+	if (options.styleCheck || options.autofix || options.resolveMessage.length)
 	{
-		return .syntaxCheck(usingStdin ? ["stdin"] : expandedArgs, errorFormat) ? 1 : 0;
+		return runAnalysis();
 	}
-	else
+
+	if (options.syntaxCheck)
 	{
-		if (sloc || tokenCount)
-		{
-			if (usingStdin)
-			{
-				LexerConfig config;
-				config.stringBehavior = StringBehavior.source;
-				auto tokens = byToken(readStdin(), config, &cache);
-
-				if (tokenCount)
-				{
-					printTokenCount(stdout, "stdin", tokens);
-				}
-				else
-					printLineCount(stdout, "stdin", tokens);
-			}
-			else
-			{
-				ulong count;
-
-				foreach (f; expandedArgs)
-				{
-
-					LexerConfig config;
-					config.stringBehavior = StringBehavior.source;
-					auto tokens = byToken(readFile(f), config, &cache);
-
-					if (tokenCount)
-					{
-						count += printTokenCount(stdout, f, tokens);
-					}
-					else
-						count += printLineCount(stdout, f, tokens);
-				}
-
-				writefln("total:\t%d", count);
-			}
-		}
-		else if (imports || recursiveImports)
-		{
-			printImports(usingStdin, args, importPaths, recursiveImports);
-		}
-		else if (ast || outline)
-		{
-			string fileName = usingStdin ? "stdin" : args[1];
-			RollbackAllocator rba;
-			LexerConfig config;
-			config.fileName = fileName;
-			config.stringBehavior = StringBehavior.source;
-			auto tokens = getTokensForParser(usingStdin ? readStdin()
-					: readFile(args[1]), config, &cache);
-			auto mod = parseModule(tokens, fileName, &rba, toDelegate(&doNothing));
-
-			if (ast)
-			{
-				auto printer = new XMLPrinter;
-				printer.output = stdout;
-				printer.visit(mod);
-			}
-			else if (outline)
-			{
-				auto outliner = new Outliner(stdout);
-				outliner.visit(mod);
-			}
-		}
+		return .syntaxCheck(usingStdin ? ["stdin"] : expandedArgs, options.errorFormat) ? 1 : 0;
 	}
+
+	ulong printCount(string name, ubyte[] bytes)
+	{
+		LexerConfig config;
+		config.stringBehavior = StringBehavior.source;
+		auto tokens = byToken(bytes, config, &cache);
+		return options.tokenCount ? printTokenCount(stdout, name, tokens) : printLineCount(stdout, name, tokens);
+	}
+
+	if ((options.sloc || options.tokenCount) && usingStdin)
+	{
+		cast(void) printCount("stdin", readStdin());
+		return 0;
+	}
+
+	if (options.sloc || options.tokenCount)
+	{
+		ulong count;
+
+		foreach (fileName; expandedArgs)
+		{
+			count += printCount(fileName, readFile(fileName));
+		}
+
+		writefln("total:\t%d", count);
+		return 0;
+	}
+
+	if (options.imports || options.recursiveImports)
+	{
+		printImports(usingStdin ? InputSource.standardInput : InputSource.file, args, options.importPaths,
+			options.recursiveImports ? ImportTraversal.recursive : ImportTraversal.direct);
+		return 0;
+	}
+
+	if (!options.ast && !options.outline)
+	{
+		return 0;
+	}
+
+	string fileName = usingStdin ? "stdin" : args[1];
+	LexerConfig config;
+	config.fileName = fileName;
+	config.stringBehavior = StringBehavior.source;
+	auto tokens = getTokensForParser(usingStdin ? readStdin()
+			: readFile(args[1]), config, &cache);
+	RollbackAllocator rba;
+	auto mod = parseModule(tokens, fileName, &rba, toDelegate(&doNothing));
+
+	if (options.ast)
+	{
+		auto printer = new XMLPrinter;
+		printer.output = stdout;
+		printer.visit(mod);
+		return 0;
+	}
+
+	auto outliner = new Outliner(stdout);
+	outliner.visit(mod);
 
 	return 0;
 }
 
+/// Prints command usage using the executable's invocation name.
 void printHelp(string programName)
 {
 	stdout.writefln(`
@@ -680,59 +723,103 @@ Options:
     programName, defaultErrorFormat, errorFormatMap);
 }
 
-private void doNothing(string, size_t, size_t, string, bool)
-{
-}
-
 private static immutable CONFIG_FILE_NAMES = ["dscanner.yaml", "dscanner.yml", "dscanner.ini"];
 
-/// Reads a dscanner.yaml, or a dscanner.ini when the file has another extension
-private auto readConfigFile(string path)
+private struct ConfigurationFiles
 {
-	if ([".yaml", ".yml"].canFind(path.extension))
+	/// Reads a dscanner.yaml, or a dscanner.ini when the file has another extension
+	static auto readConfigFile(string path)
 	{
-		return parseYamlConfig(readText(path), path);
+		if ([".yaml", ".yml"].canFind(path.extension))
+		{
+			return parseYamlConfig(readText(path), path);
+		}
+
+		auto config = defaultStaticAnalysisConfig();
+		readINIFile(config, path);
+		return config;
 	}
 
-	auto config = defaultStaticAnalysisConfig();
-	readINIFile(config, path);
-	return config;
-}
-
-/// Writes the dscanner.yaml of a dscanner.ini next to it, and reports whether it did
-private bool convertIniConfig(string iniPath)
-{
-	auto folders = pathSplitter(getcwd()).array;
-
-	while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini")))
+	/// Writes the dscanner.yaml of a dscanner.ini next to it, and reports whether it did
+	static bool convertIniConfig(string requestedPath)
 	{
-		folders.popBack();
+		auto iniPath = requestedPath;
+		auto folders = pathSplitter(getcwd()).array;
+
+		while (iniPath is null && folders.length && !exists(buildPath(buildPath(folders), "dscanner.ini")))
+		{
+			folders.popBack();
+		}
+
+		if (iniPath is null && folders.length)
+		{
+			iniPath = buildPath(buildPath(folders), "dscanner.ini");
+		}
+
+		if (iniPath is null || !exists(iniPath))
+		{
+			stderr.writefln("No dscanner.ini found in %s or any of its parent folders.", getcwd());
+			return false;
+		}
+
+		const yamlPath = buildPath(dirName(iniPath), CONFIG_FILE_NAMES[0]);
+
+		if (exists(yamlPath))
+		{
+			stderr.writefln("%s already exists.", yamlPath);
+			return false;
+		}
+
+		auto config = defaultStaticAnalysisConfig();
+		readINIFile(config, iniPath);
+		std.file.write(yamlPath, iniConfigToYaml(config));
+		writefln("Wrote %s. It now takes precedence over %s, which you can delete.", yamlPath, iniPath);
+		return true;
 	}
 
-	if (iniPath is null && folders.length)
+	/// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
+	static string configFileIn(string folder)
 	{
-		iniPath = buildPath(buildPath(folders), "dscanner.ini");
+		foreach (name; CONFIG_FILE_NAMES)
+		{
+			if (exists(buildPath(folder, name)))
+			{
+				return buildPath(folder, name);
+		}
+			}
+
+		return null;
 	}
 
-	if (iniPath is null || !exists(iniPath))
+	/// The folder of the configuration file that is used when a project has none
+	static string defaultConfigurationFolder()
 	{
-		stderr.writefln("No dscanner.ini found in %s or any of its parent folders.", getcwd());
-		return false;
+		import std.process : environment;
+		import std.exception : enforce;
+
+		version (useXDG)
+		{
+			string configDir = environment.get("XDG_CONFIG_HOME", null);
+
+			if (configDir is null)
+			{
+				configDir = environment.get("HOME", null);
+				enforce(configDir !is null, "Both $XDG_CONFIG_HOME and $HOME are unset");
+				configDir = buildPath(configDir, ".config", "dscanner");
+			}
+			else
+				configDir = buildPath(configDir, "dscanner");
+
+			return configDir;
+		}
+		else version (Windows)
+		{
+			string configDir = environment.get("APPDATA", null);
+			enforce(configDir !is null, "%APPDATA% is unset");
+			configDir = buildPath(configDir, "dscanner");
+			return configDir;
+		}
 	}
-
-	const yamlPath = buildPath(dirName(iniPath), CONFIG_FILE_NAMES[0]);
-
-	if (exists(yamlPath))
-	{
-		stderr.writefln("%s already exists.", yamlPath);
-		return false;
-	}
-
-	auto config = defaultStaticAnalysisConfig();
-	readINIFile(config, iniPath);
-	std.file.write(yamlPath, iniConfigToYaml(config));
-	writefln("Wrote %s. It now takes precedence over %s, which you can delete.", yamlPath, iniPath);
-	return true;
 }
 
 version (linux) version = useXDG;
@@ -743,9 +830,7 @@ version (NetBSD) version = useXDG;
 version (DragonflyBSD) version = useXDG;
 version (OSX) version = useXDG;
 
-/**
- * Searches upwards from the CWD through the directory hierarchy
- */
+/// Searches the current directory and its parents for a configuration file.
 string tryFindConfigurationLocation()
 {
 	auto path = pathSplitter(getcwd());
@@ -753,7 +838,7 @@ string tryFindConfigurationLocation()
 
 	while (!path.empty)
 	{
-		result = configFileIn(buildPath(path));
+		result = ConfigurationFiles.configFileIn(buildPath(path));
 
 		if (result !is null)
 		{
@@ -771,23 +856,7 @@ string tryFindConfigurationLocation()
 	return result;
 }
 
-/// The configuration file of a folder, where a dscanner.yaml wins over a dscanner.ini, or null
-private string configFileIn(string folder)
-{
-	foreach (name; CONFIG_FILE_NAMES)
-	{
-		if (exists(buildPath(folder, name)))
-		{
-			return buildPath(folder, name);
-	}
-		}
-
-	return null;
-}
-
-/**
- * Tries to find a config file and returns the default one on failure
- */
+/// Returns the nearest project configuration path or the default path.
 string getConfigurationLocation()
 {
 	immutable config = tryFindConfigurationLocation();
@@ -800,42 +869,10 @@ string getConfigurationLocation()
 	return getDefaultConfigurationLocation();
 }
 
-/**
- * Locates the default configuration file, which is a dscanner.yaml unless only a dscanner.ini exists
- */
+/// Uses `dscanner.yaml` by default, or `dscanner.ini` when it is the only configuration present.
 string getDefaultConfigurationLocation()
 {
-	const folder = defaultConfigurationFolder();
-	const existing = configFileIn(folder);
+	const folder = ConfigurationFiles.defaultConfigurationFolder();
+	const existing = ConfigurationFiles.configFileIn(folder);
 	return existing is null ? buildPath(folder, CONFIG_FILE_NAMES[0]) : existing;
-}
-
-/// The folder of the configuration file that is used when a project has none
-private string defaultConfigurationFolder()
-{
-	import std.process : environment;
-	import std.exception : enforce;
-
-	version (useXDG)
-	{
-		string configDir = environment.get("XDG_CONFIG_HOME", null);
-
-		if (configDir is null)
-		{
-			configDir = environment.get("HOME", null);
-			enforce(configDir !is null, "Both $XDG_CONFIG_HOME and $HOME are unset");
-			configDir = buildPath(configDir, ".config", "dscanner");
-		}
-		else
-			configDir = buildPath(configDir, "dscanner");
-
-		return configDir;
-	}
-	else version (Windows)
-	{
-		string configDir = environment.get("APPDATA", null);
-		enforce(configDir !is null, "%APPDATA% is unset");
-		configDir = buildPath(configDir, "dscanner");
-		return configDir;
-	}
 }

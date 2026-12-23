@@ -10,18 +10,15 @@ import dscanner.analysis.base;
 import dscanner.analysis.helpers;
 import dmd.tokens;
 
-/**
- * Checks for confusing asm expressions.
- * See_also: $(LINK https://issues.dlang.org/show_bug.cgi?id=9738)
- */
-extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
+/// Flags ambiguous assembly expressions. See $(LINK https://issues.dlang.org/show_bug.cgi?id=9738).
+extern (C++) final class AsmStyleCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"asm_style_check";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.AsmStatement asmStatement)
@@ -33,7 +30,8 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 			if (isConfusingStatement(token))
 			{
 				const start = (previous ? previous : token).loc.fileOffset;
-				addErrorMessage([start, token.next.next.loc.fileOffset + 1], KEY, MESSAGE);
+				auto closingBracket = token.next.next;
+				addErrorMessage([start, closingBracket.loc.fileOffset + 1], KEY, MESSAGE);
 			}
 		}
 	}
@@ -52,7 +50,8 @@ extern (C++) class AsmStyleCheck(AST) : BaseAnalyzerDmd
 
 		TOK tok1 = token.value;
 		TOK tok2 = token.next.value;
-		TOK tok3 = token.next.next.value;
+		auto thirdToken = token.next.next;
+		TOK tok3 = thirdToken.value;
 
 		if (tok1 == TOK.leftBracket && tok2 == TOK.int32Literal && tok3 == TOK.rightBracket)
 		{
@@ -70,6 +69,8 @@ private:
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.asm_style_check = Check.enabled;
@@ -79,11 +80,13 @@ unittest
 			asm
 			{
 				mov a, someArray[1]; /+
-				       ^^^^^^^^^^^^ [warn]: This is confusing because it looks like an array index. Rewrite a[1] as [a + 1] to clarify. +/
+				       ^^^^^^^^^^^^ [warn]: %s +/
 				add near ptr [EAX], 3;
 			}
 		}
-	}c, sac);
+	}c.format(
+		AsmStyleCheck!ASTCodegen.MESSAGE,
+	), sac);
 
 	stderr.writeln("Unittest for AsmStyleCheck passed.");
 }

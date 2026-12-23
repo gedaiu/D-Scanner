@@ -9,10 +9,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : extentOf;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for subtraction from a .length property. This is usually a bug.
- */
-extern (C++) class LengthSubtractionCheck(AST) : BaseAnalyzerDmd
+/// Flags subtraction from `.length` that can underflow.
+extern (C++) final class LengthSubtractionCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"length_subtraction_check";

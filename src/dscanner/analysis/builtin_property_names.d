@@ -5,23 +5,12 @@
 
 module dscanner.analysis.builtin_property_names;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 
-/**
- * The following code should be killed with fire:
- * ---
- * class SomeClass
- * {
- * 	void init();
- * 	int init;
- * 	string mangleof = "LOL";
- * 	auto init = 10;
- * 	enum sizeof = 10;
- * }
- * ---
- */
+/// Flags aggregate members that shadow built-in properties such as `init`, `sizeof` and `mangleof`.
 
-extern(C++) class BuiltinPropertyNameCheck(AST) : BaseAnalyzerDmd
+extern(C++) final class BuiltinPropertyNameCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"builtin_property_names_check";
@@ -31,47 +20,8 @@ extern(C++) class BuiltinPropertyNameCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	mixin AggregateVisit!(AST.StructDeclaration);
-	mixin AggregateVisit!(AST.ClassDeclaration);
-	mixin AggregateVisit!(AST.InterfaceDeclaration);
-	mixin AggregateVisit!(AST.UnionDeclaration);
-
-	override void visit(AST.VarDeclaration vd)
-	{
-		if (inAggregate && isBuiltinProperty(vd.ident.toString()))
-		{
-			addErrorMessage(nameRange(vd), KEY, generateErrorMessage(vd.ident.toString()));
-		}
-	}
-
-	override void visit(AST.FuncDeclaration fd)
-	{
-		if (inAggregate && isBuiltinProperty(fd.ident.toString()))
-		{
-			addErrorMessage(nameRange(fd), KEY, generateErrorMessage(fd.ident.toString()));
-		}
-	}
-
-	override void visit(AST.AliasDeclaration ad)
-	{
-		if (inAggregate && isBuiltinProperty(ad.ident.toString()))
-		{
-			addErrorMessage(nameRange(ad), KEY, generateErrorMessage(ad.ident.toString()));
-		}
-	}
-
-	override void visit(AST.TemplateDeclaration td)
-	{
-		if (inAggregate && isBuiltinProperty(td.ident.toString()))
-		{
-			addErrorMessage(nameRange(td), KEY, generateErrorMessage(td.ident.toString()));
-		}
-	}
-
-private:
-	enum string KEY = "dscanner.confusing.builtin_property_names";
-
-	template AggregateVisit(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.StructDeclaration, AST.ClassDeclaration, AST.InterfaceDeclaration, AST.UnionDeclaration))
 	{
 		override void visit(NodeType n)
 		{
@@ -81,23 +31,60 @@ private:
 		}
 	}
 
-	extern(D) string generateErrorMessage(const(char)[] name)
+	override void visit(AST.VarDeclaration vd)
 	{
-		import std.string : format;
-
-		return format("Avoid naming members '%s'. This can"
-				~ " confuse code that depends on the '.%s' property of a type.", name, name);
+		checkPropertyName(vd);
 	}
 
-	extern(D) bool isBuiltinProperty(const(char)[] name)
+	override void visit(AST.FuncDeclaration fd)
 	{
-		import std.algorithm : canFind;
-
-		return BuiltinProperties.canFind(name);
+		checkPropertyName(fd);
 	}
+
+	override void visit(AST.AliasDeclaration ad)
+	{
+		checkPropertyName(ad);
+	}
+
+	override void visit(AST.TemplateDeclaration td)
+	{
+		checkPropertyName(td);
+	}
+
+	private void checkPropertyName(AST.Dsymbol declaration)
+	{
+		if (!inAggregate || !BuiltinProperty.isBuiltinProperty(declaration.ident.toString()))
+		{
+			return;
+		}
+
+		addErrorMessage(nameRange(declaration), KEY,
+			BuiltinProperty.generateErrorMessage(declaration.ident.toString()));
+	}
+
+private:
+	enum string KEY = "dscanner.confusing.builtin_property_names";
 
 	enum string[] BuiltinProperties = ["init", "sizeof", "mangleof", "alignof", "stringof"];
-	int inAggregate;
+	public int inAggregate;
+
+	extern (D) static struct BuiltinProperty
+	{
+		static string generateErrorMessage(const(char)[] name)
+		{
+			import std.string : format;
+
+			return format("Avoid naming members '%s'. This can"
+					~ " confuse code that depends on the '.%s' property of a type.", name, name);
+		}
+
+		static bool isBuiltinProperty(const(char)[] name)
+		{
+			import std.algorithm : canFind;
+
+			return BuiltinProperties.canFind(name);
+		}
+	}
 }
 
 unittest
@@ -105,33 +92,50 @@ unittest
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
 	import std.stdio : stderr;
+	import std.format : format;
+
+
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.builtin_property_names_check = Check.enabled;
+	enum expectedMessage = "Avoid naming members 'init'. This can confuse code that depends on the "
+		~ "'.init' property of a type.";
+
 	assertAnalyzerWarnings(q{
 class SomeClass
 {
 	void init(); /+
-	     ^^^^ [warn]: Avoid naming members 'init'. This can confuse code that depends on the '.init' property of a type. +/
+	     ^^^^ [warn]: %s +/
 	int init; /+
-	    ^^^^ [warn]: Avoid naming members 'init'. This can confuse code that depends on the '.init' property of a type. +/
+	    ^^^^ [warn]: %s +/
 	auto init = 10; /+
-	     ^^^^ [warn]: Avoid naming members 'init'. This can confuse code that depends on the '.init' property of a type. +/
+	     ^^^^ [warn]: %s +/
 }
-	}c, sac);
+	}c.format(
+		expectedMessage,
+		expectedMessage,
+		expectedMessage,
+	), sac);
 
 	// aliases and templates are members too
+	enum expectedStringofMessage = "Avoid naming members 'stringof'. This can confuse code that depends "
+		~ "on the '.stringof' property of a type.";
+
 	assertAnalyzerWarnings(q{
 struct S
 {
 	alias init = int; /+
-	      ^^^^ [warn]: Avoid naming members 'init'. This can confuse code that depends on the '.init' property of a type. +/
+	      ^^^^ [warn]: %s +/
 	template init() {} /+
-	         ^^^^ [warn]: Avoid naming members 'init'. This can confuse code that depends on the '.init' property of a type. +/
+	         ^^^^ [warn]: %s +/
 	alias stringof = int; /+
-	      ^^^^^^^^ [warn]: Avoid naming members 'stringof'. This can confuse code that depends on the '.stringof' property of a type. +/
+	      ^^^^^^^^ [warn]: %s +/
 }
-	}c, sac);
+	}c.format(
+		expectedMessage,
+		expectedMessage,
+		expectedStringofMessage,
+	), sac);
 
 	stderr.writeln("Unittest for BuiltinPropertyNamesCheck passed.");
 }

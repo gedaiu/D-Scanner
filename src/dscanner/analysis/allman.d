@@ -5,63 +5,26 @@
 module dscanner.analysis.allman;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : FileTokens, lexFileTokens;
 import dmd.tokens : Token, TOK;
-import std.algorithm : canFind, until;
-import std.range : retro;
 
-/**
-Checks for the allman style (braces should be on their own line)
-------------
-if (param < 0) {
-}
-------------
-should be
-------------
-if (param < 0)
-{
-}
-------------
-*/
-extern (C++) class AllManCheck : BaseAnalyzerDmd
+/// Checks that braces appear on their own lines.
+extern (C++) final class AllManCheck : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"allman_braces_check";
 
 	private enum string KEY = "dscanner.style.allman";
 	private enum string MESSAGE = "Braces should be on their own line";
 
-	private Token[] tokens;
+	/// Tokens used to locate opening braces and their preceding lines.
+	Token[] tokens;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	/// Sets up the check for one source file with the requested unittest policy.
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		lexFile();
+		super(fileName, testCode);
+		tokens = lexFileTokens(fileName, FileTokens.syntaxWithEnd);
 		checkBraces();
-	}
-
-	private void lexFile()
-	{
-		import dscanner.utils : readFile;
-		import dmd.errorsink : ErrorSinkNull;
-		import dmd.globals : global;
-		import dmd.lexer : Lexer;
-
-		auto bytes = readFile(fileName) ~ '\0';
-
-		__gshared ErrorSinkNull errorSinkNull;
-
-		if (!errorSinkNull)
-		{
-			errorSinkNull = new ErrorSinkNull;
-		}
-
-		scope lexer = new Lexer(null, cast(char*) bytes, 0, bytes.length, 0, 0,  errorSinkNull, &global.compileEnv);
-
-		do
-		{
-			lexer.nextToken();
-			tokens ~= lexer.token;
-		}
-		while (lexer.token.value != TOK.endOfFile);
 	}
 
 	private void checkBraces()
@@ -71,43 +34,48 @@ extern (C++) class AllManCheck : BaseAnalyzerDmd
 			const curLine = tokens[i].loc.linnum;
 			const prevTokenLine = tokens[i - 1].loc.linnum;
 
-			if (tokens[i].value == TOK.leftCurly && curLine == prevTokenLine)
+			const brace = tokens[i].value;
+
+			if (curLine != prevTokenLine || (brace != TOK.leftCurly && brace != TOK.rightCurly))
 			{
-				// ignore struct initialization
-				if (tokens[i - 1].value == TOK.assign)
-				{
-					continue;
-				}
-
-				// ignore duplicate braces
-				if (tokens[i - 1].value == TOK.leftCurly && tokens[i - 2].loc.linnum != curLine)
-				{
-					continue;
-				}
-
-				// ignore inline { } braces
-				if (curLine != tokens[i + 1].loc.linnum)
-				{
-					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
-				}
+				continue;
 			}
 
-			if (tokens[i].value == TOK.rightCurly && curLine == prevTokenLine)
-			{
-				// ignore duplicate braces
-				if (tokens[i-1].value == TOK.rightCurly && tokens[i - 2].loc.linnum != curLine)
-				{
-					continue;
-				}
+			const previous = tokens[i - 1].value;
+			const repeated = previous == brace && tokens[i - 2].loc.linnum != curLine;
 
-				// ignore inline { } braces
-				if (!tokens[0 .. i].retro.until!(t => t.loc.linnum != curLine).canFind!(t => t.value == TOK.leftCurly))
-				{
-					addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
-				}
+			if (repeated || (brace == TOK.leftCurly && previous == TOK.assign))
+			{
+				continue;
+			}
+
+			const inlineBrace = brace == TOK.leftCurly ? curLine == tokens[i + 1].loc.linnum
+				: hasOpeningBrace(tokens[0 .. i], curLine);
+
+			if (!inlineBrace)
+			{
+				addErrorMessage([tokens[i].loc.fileOffset, tokens[i].loc.fileOffset + 1], KEY, MESSAGE);
 			}
 		}
 	}
+}
+
+private bool hasOpeningBrace(Token[] tokens, uint line)
+{
+	foreach_reverse (token; tokens)
+	{
+		if (token.loc.linnum != line)
+		{
+			break;
+		}
+
+		if (token.value == TOK.leftCurly)
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 unittest

@@ -3,71 +3,47 @@ module dscanner.analysis.vague_names;
 import dscanner.analysis.base;
 
 /// Checks for declared names that say nothing, such as data, temp or obj
-extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class VagueNamesCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"vague_names_check";
 
 	enum string KEY = "dscanner.style.vague_names";
 	enum string MESSAGE = "Name `%s` is vague; use a name that says what it holds.";
-	enum string TYPE_SUFFIX_MESSAGE = "Type `%s` ends in `%s`, a technical role; name it after the domain concept it represents.";
+	enum string TYPE_SUFFIX_MESSAGE = "Type `%s` ends in `%s`, a technical role; name it after the "
+		~ "domain concept it represents.";
 
-	private string[] vagueNames;
-	private string[] vagueTypeSuffixes;
-	private size_t annotationDepth;
+	size_t annotationDepth;
 
-	extern (D) this(string fileName, bool skipTests = false, string vagueNames = "", string vagueTypeSuffixes = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse,
+		string vagueNames = "", string vagueTypeSuffixes = "")
 	{
-		super(fileName, skipTests);
-		this.vagueNames = commaSeparated(vagueNames);
-		this.vagueTypeSuffixes = commaSeparated(vagueTypeSuffixes);
+		super(fileName, testCode);
+		patterns.vagueNames = commaSeparated(vagueNames);
+		patterns.vagueTypeSuffixes = commaSeparated(vagueTypeSuffixes);
 	}
 
 	extern (D) private static string[] commaSeparated(string list)
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
-
-		return list.splitter(',').map!strip.filter!"a.length".array;
+		return configuredNames(list);
 	}
 
 	override void visit(AST.ClassDeclaration classDeclaration)
 	{
-		reportIfVagueType(classDeclaration);
+		NameDiagnostic(this).reportIfVagueType(classDeclaration);
 		super.visit(classDeclaration);
 	}
 
 	override void visit(AST.InterfaceDeclaration interfaceDeclaration)
 	{
-		reportIfVagueType(interfaceDeclaration);
+		NameDiagnostic(this).reportIfVagueType(interfaceDeclaration);
 		super.visit(interfaceDeclaration);
 	}
 
 	override void visit(AST.StructDeclaration structDeclaration)
 	{
-		reportIfVagueType(structDeclaration);
+		NameDiagnostic(this).reportIfVagueType(structDeclaration);
 		super.visit(structDeclaration);
-	}
-
-	extern (D) private void reportIfVagueType(AST.AggregateDeclaration aggregate)
-	{
-		import std.algorithm.searching : endsWith, find;
-		import std.format : format;
-		import std.range : empty, front;
-
-		if (aggregate.ident is null || aggregate.isAnonymous())
-		{
-			return;
-		}
-
-		const name = aggregate.ident.toString().idup;
-		auto suffix = vagueTypeSuffixes.find!(candidate => name.endsWith(candidate));
-
-		if (!suffix.empty)
-		{
-			addErrorMessage(nameRange(aggregate), KEY, TYPE_SUFFIX_MESSAGE.format(name, suffix.front));
-		}
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
@@ -83,7 +59,7 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		if (annotationDepth == 0)
 		{
-			reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
+			NameDiagnostic(this).reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
 		}
 
 		super.visit(variable);
@@ -97,7 +73,7 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 
 			if (variable !is null)
 			{
-				reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
+				NameDiagnostic(this).reportIfVague(variable.ident.toString(), variable.loc.fileOffset);
 			}
 		}
 
@@ -108,7 +84,8 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 	{
 		if (conditional.param !is null && conditional.param.ident !is null)
 		{
-			reportIfVague(conditional.param.ident.toString(), conditional.param.loc.fileOffset);
+			auto parameter = conditional.param;
+			NameDiagnostic(this).reportIfVague(parameter.ident.toString(), parameter.loc.fileOffset);
 		}
 
 		super.visit(conditional);
@@ -116,58 +93,98 @@ extern (C++) class VagueNamesCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		reportIfVagueSignature(func);
+		NameDiagnostic(this).reportIfVagueSignature(func);
 		super.visit(func);
 	}
 
 	override void visit(AST.CtorDeclaration constructor)
 	{
-		reportIfVagueSignature(constructor);
+		NameDiagnostic(this).reportIfVagueSignature(constructor);
 		super.visit(constructor);
 	}
 
 	override void visit(AST.TemplateDeclaration templ)
 	{
-		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
-		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
+		auto member = eponymousMember(templ);
 
-		if (func !is null && func.ident == templ.ident)
+		if (auto func = member ? member.isFuncDeclaration() : null)
 		{
-			reportIfVagueSignature(func);
+			NameDiagnostic(this).reportIfVagueSignature(func);
 		}
 
-		auto aggregate = isEponymousFunction ? (*templ.members)[0].isAggregateDeclaration() : null;
-
-		if (aggregate !is null && aggregate.ident == templ.ident)
+		if (auto aggregate = member ? member.isAggregateDeclaration() : null)
 		{
-			reportIfVagueType(aggregate);
+			NameDiagnostic(this).reportIfVagueType(aggregate);
 		}
 
 		super.visit(templ);
 	}
 
-	extern (D) private void reportIfVagueSignature(AST.FuncDeclaration func)
+	private static struct NamePatterns
 	{
-		import std.algorithm.iteration : filter;
-
-		reportIfVague(func.ident.toString(), func.loc.fileOffset);
-		auto signature = func.type ? func.type.isTypeFunction() : null;
-		auto parameters = signature && signature.parameterList.parameters ? (*signature.parameterList.parameters)[] : null;
-
-		foreach (parameter; parameters.filter!(parameter => parameter.ident !is null))
-		{
-			reportIfVague(parameter.ident.toString(), parameter.loc.fileOffset);
-		}
+		string[] vagueNames;
+		string[] vagueTypeSuffixes;
 	}
 
-	extern (D) private void reportIfVague(const(char)[] name, size_t declarationOffset)
-	{
-		import std.algorithm.searching : canFind;
-		import std.format : format;
+	NamePatterns patterns;
 
-		if (vagueNames.canFind(name))
+	private extern (D) static struct NameDiagnostic
+	{
+		VagueNamesCheck analyzer;
+
+		void reportIfVagueType(AST.AggregateDeclaration aggregate)
 		{
-			addErrorMessage(identifierRange(declarationOffset, name), KEY, MESSAGE.format(name));
+			import std.algorithm.searching : endsWith;
+			import std.format : format;
+			import std.range : empty, front;
+
+			if (aggregate.ident is null || aggregate.isAnonymous())
+			{
+				return;
+			}
+
+			const name = aggregate.ident.toString().idup;
+
+			foreach (suffix; analyzer.patterns.vagueTypeSuffixes)
+			{
+				if (!name.endsWith(suffix))
+				{
+					continue;
+				}
+
+				analyzer.addErrorMessage(analyzer.nameRange(aggregate), KEY, TYPE_SUFFIX_MESSAGE.format(name, suffix));
+				return;
+			}
+		}
+
+		void reportIfVagueSignature(AST.FuncDeclaration func)
+		{
+
+			reportIfVague(func.ident.toString(), func.loc.fileOffset);
+			auto signature = func.type ? func.type.isTypeFunction() : null;
+			auto parameters = signature && signature.parameterList.parameters
+				? (*signature.parameterList.parameters)[] : null;
+
+			foreach (parameter; parameters)
+			{
+				if (parameter.ident is null)
+				{
+					continue;
+				}
+
+				reportIfVague(parameter.ident.toString(), parameter.loc.fileOffset);
+			}
+		}
+
+		void reportIfVague(const(char)[] name, size_t declarationOffset)
+		{
+			import std.algorithm.searching : canFind;
+			import std.format : format;
+
+			if (analyzer.patterns.vagueNames.canFind(name))
+			{
+				analyzer.addErrorMessage(analyzer.identifierRange(declarationOffset, name), KEY, MESSAGE.format(name));
+			}
 		}
 	}
 }
@@ -176,6 +193,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.vague_names_check = Check.enabled;
@@ -428,13 +447,18 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		class SessionManager {} /+
-		      ^^^^^^^^^^^^^^ [warn]: Type `SessionManager` ends in `Manager`, a technical role; name it after the domain concept it represents. +/
+		      ^^^^^^^^^^^^^^ [warn]: %s +/
 		struct StringHelper {} /+
-		       ^^^^^^^^^^^^ [warn]: Type `StringHelper` ends in `Helper`, a technical role; name it after the domain concept it represents. +/
+		       ^^^^^^^^^^^^ [warn]: %s +/
 		interface DateUtil {} /+
-		          ^^^^^^^^ [warn]: Type `DateUtil` ends in `Util`, a technical role; name it after the domain concept it represents. +/
+		          ^^^^^^^^ [warn]: %s +/
 		class Box(T) {}
 		class CacheHelper(T) {} /+
-		      ^^^^^^^^^^^ [warn]: Type `CacheHelper` ends in `Helper`, a technical role; name it after the domain concept it represents. +/
-	}c, suffixSac);
+		      ^^^^^^^^^^^ [warn]: %s +/
+	}c.format(
+		VagueNamesCheck!ASTCodegen.TYPE_SUFFIX_MESSAGE.format("SessionManager", "Manager"),
+		VagueNamesCheck!ASTCodegen.TYPE_SUFFIX_MESSAGE.format("StringHelper", "Helper"),
+		VagueNamesCheck!ASTCodegen.TYPE_SUFFIX_MESSAGE.format("DateUtil", "Util"),
+		VagueNamesCheck!ASTCodegen.TYPE_SUFFIX_MESSAGE.format("CacheHelper", "Helper"),
+	), suffixSac);
 }

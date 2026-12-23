@@ -1,10 +1,11 @@
 module dscanner.analysis.nested_loop;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dmd.tokens : TOK;
 
 /// Checks for loops nested inside other loops; `static foreach` is compile-time and never counts
-extern (C++) class NestedLoopCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class NestedLoopCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"nested_loop_check";
@@ -12,44 +13,41 @@ extern (C++) class NestedLoopCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.nested_loop";
 	enum string MESSAGE = "Nested loop; extract the inner loop into a function or use range algorithms.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
-	private int loopDepth;
-	private AST.Statement[] compileTimeLoops;
+	int loopDepth;
 
-	mixin VisitLoop!(AST.ForStatement);
-	mixin VisitLoop!(AST.ForeachStatement);
-	mixin VisitLoop!(AST.ForeachRangeStatement);
-	mixin VisitLoop!(AST.WhileStatement);
-	mixin VisitLoop!(AST.DoStatement);
-
-	extern (D) private static string keywordOf(AST.ForStatement) => "for";
-
-	extern (D) private static string keywordOf(AST.WhileStatement) => "while";
-
-	extern (D) private static string keywordOf(AST.DoStatement) => "do";
-
-	extern (D) private static string keywordOf(AST.ForeachStatement stmt) => foreachKeyword(stmt.op);
-
-	extern (D) private static string keywordOf(AST.ForeachRangeStatement stmt) => foreachKeyword(stmt.op);
-
-	extern (D) private static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
-
-	extern (D) private bool isCompileTimeLoop(AST.Statement stmt)
+	static foreach (NodeType; AliasSeq!(
+		AST.ForStatement, AST.ForeachStatement, AST.ForeachRangeStatement, AST.WhileStatement,
+		AST.DoStatement))
 	{
-		import std.algorithm.searching : canFind;
+		override void visit(NodeType stmt)
+		{
+			if (compileTime.isCompileTimeLoop(stmt))
+			{
+				return super.visit(stmt);
+			}
 
-		return compileTimeLoops.canFind!"a is b"(stmt);
+			if (loopDepth > 0)
+			{
+				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + LoopKeyword.keywordOf(stmt).length],
+					KEY, MESSAGE);
+			}
+
+			loopDepth++;
+			super.visit(stmt);
+			loopDepth--;
+		}
 	}
 
 	override void visit(AST.StaticForeachStatement stmt)
 	{
-		compileTimeLoops ~= [stmt.sfe.aggrfe, stmt.sfe.rangefe];
+		compileTime.compileTimeLoops ~= [stmt.sfe.aggrfe, stmt.sfe.rangefe];
 		super.visit(stmt);
-		compileTimeLoops = compileTimeLoops[0 .. $ - 2];
+		compileTime.compileTimeLoops = compileTime.compileTimeLoops[0 .. $ - 2];
 	}
 
 	override void visitFuncBody(AST.FuncDeclaration func)
@@ -65,25 +63,41 @@ extern (C++) class NestedLoopCheck(AST) : BaseAnalyzerDmd
 		visit(cast(AST.FuncDeclaration) literal);
 	}
 
-	private template VisitLoop(NodeType)
+	private extern (D) static struct LoopKeyword
 	{
-		override void visit(NodeType stmt)
+		static string keywordOf(AST.ForeachRangeStatement stmt) => foreachKeyword(stmt.op);
+
+		static string keywordOf(AST.ForeachStatement stmt) => foreachKeyword(stmt.op);
+
+		static string keywordOf(AST.DoStatement) => "do";
+
+		static string keywordOf(AST.WhileStatement) => "while";
+
+		static string keywordOf(AST.ForStatement) => "for";
+
+		static string foreachKeyword(TOK op) => op == TOK.foreach_reverse_ ? "foreach_reverse" : "foreach";
+	}
+
+	private extern (D) static struct CompileTimeLoops
+	{
+		AST.Statement[] compileTimeLoops;
+
+		bool isCompileTimeLoop(AST.Statement stmt)
 		{
-			if (isCompileTimeLoop(stmt))
+
+			foreach (loop; compileTimeLoops)
 			{
-				return super.visit(stmt);
+				if (loop is stmt)
+				{
+					return true;
+				}
 			}
 
-			if (loopDepth > 0)
-			{
-				addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + keywordOf(stmt).length], KEY, MESSAGE);
-			}
-
-			loopDepth++;
-			super.visit(stmt);
-			loopDepth--;
+			return false;
 		}
 	}
+
+	CompileTimeLoops compileTime;
 }
 
 unittest

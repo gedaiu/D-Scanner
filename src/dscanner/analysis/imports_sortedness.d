@@ -4,14 +4,13 @@
 
 module dscanner.analysis.imports_sortedness;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : findIdentifier, findToken, qualifiedNameEnd;
 import dmd.tokens : TOK;
 
-/**
- * Checks the sortedness of module imports
- */
-extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
+/// Checks whether module imports are sorted.
+extern(C++) final class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 {
 	enum string KEY = "dscanner.style.imports_sortedness";
 	enum string MESSAGE = "The imports are not sorted in alphabetical order";
@@ -24,32 +23,40 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	mixin ScopedVisit!(AST.StructDeclaration);
-	mixin ScopedVisit!(AST.ClassDeclaration);
-	mixin ScopedVisit!(AST.UnitTestDeclaration);
-	mixin ScopedVisit!(AST.FuncDeclaration);
-	mixin ScopedVisit!(AST.InterfaceDeclaration);
-	mixin ScopedVisit!(AST.UnionDeclaration);
-	mixin ScopedVisit!(AST.TemplateDeclaration);
-	mixin ScopedVisit!(AST.IfStatement);
-	mixin ScopedVisit!(AST.WhileStatement);
-	mixin ScopedVisit!(AST.ForStatement);
-	mixin ScopedVisit!(AST.ForeachStatement);
-	mixin ScopedVisit!(AST.ScopeStatement);
-	mixin ScopedVisit!(AST.ConditionalDeclaration);
+	static foreach (NodeType; AliasSeq!(
+		AST.StructDeclaration, AST.ClassDeclaration, AST.UnitTestDeclaration, AST.FuncDeclaration,
+		AST.InterfaceDeclaration, AST.UnionDeclaration, AST.TemplateDeclaration, AST.IfStatement,
+		AST.WhileStatement, AST.ForStatement, AST.ForeachStatement, AST.ScopeStatement,
+		AST.ConditionalDeclaration))
+	{
+		override void visit(NodeType n)
+		{
+			order.imports[order.level] = [];
+			order.imports[++order.level] = [];
+			order.levelAvailable[order.level] = true;
+			super.visit(n);
+			order.level--;
+		}
+	}
 
 	override void visit(AST.VarDeclaration vd)
 	{
-		imports[level] = [];
+		order.imports[order.level] = [];
 	}
 
 	override void visit(AST.Import i)
 	{
-		import std.algorithm : map;
 		import std.array : join;
 		import std.conv : to;
 
-		string importModuleName = i.packages.map!(a => a.toString().dup).join(".");
+		auto packages = new string[i.packages.length];
+
+		foreach (index, part; i.packages)
+		{
+			packages[index] = part.toString().idup;
+		}
+
+		string importModuleName = packages.join(".");
 
 		if (importModuleName != "")
 		{
@@ -80,36 +87,23 @@ extern(C++) class ImportSortednessCheck(AST) : BaseAnalyzerDmd
 	}
 
 private:
-	int level;
-	string[][int] imports;
-	bool[int] levelAvailable;
 
-	template ScopedVisit(NodeType)
-	{
-		override void visit(NodeType n)
-		{
-			imports[level] = [];
-			imports[++level] = [];
-			levelAvailable[level] = true;
-			super.visit(n);
-			level--;
-		}
-	}
+
 
 	extern(D) void addImport(string importModuleName, AST.Import i, size_t[2] range, size_t[2] moduleRange)
 	{
 		import std.algorithm : findSplit;
 		import std.uni : sicmp;
 
-		if (!levelAvailable.get(level, false))
+		if (order.level !in order.levelAvailable)
 		{
-			imports[level] = [];
-			levelAvailable[level] = true;
+			order.imports[order.level] = [];
+			order.levelAvailable[order.level] = true;
 		}
 
-		if (imports[level].length == 0 || imports[level][$ - 1].sicmp(importModuleName) <= 0)
+		if (order.imports[order.level].length == 0 || order.imports[order.level][$ - 1].sicmp(importModuleName) <= 0)
 		{
-			imports[level] ~= importModuleName;
+			order.imports[order.level] ~= importModuleName;
 			return;
 		}
 
@@ -124,12 +118,21 @@ private:
 		reportedDeclarationEnd = declarationEnd;
 
 		// a module out of place is reported on its name rather than on the selected symbols
-		const previousModule = imports[level][$ - 1].findSplit("-")[0];
+		const previousModule = order.imports[order.level][$ - 1].findSplit("-")[0];
 		const modulePlacement = i.names.length ? previousModule.sicmp(importModuleName.findSplit("-")[0]) : 0;
 		addErrorMessage(modulePlacement > 0 ? moduleRange : range, KEY, MESSAGE);
 	}
 
-	size_t reportedDeclarationEnd = size_t.max;
+	public size_t reportedDeclarationEnd = size_t.max;
+
+	static struct ImportOrder
+	{
+		int level;
+		string[][int] imports;
+		bool[int] levelAvailable;
+	}
+
+	public ImportOrder order;
 }
 
 unittest

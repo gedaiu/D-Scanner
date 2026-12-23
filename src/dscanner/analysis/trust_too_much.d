@@ -9,10 +9,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : declarationStart, findIdentifier;
 import dmd.astenums : STC;
 
-/**
- * Checks that `@trusted` is only applied to a a single function
- */
-extern(C++) class TrustTooMuchCheck(AST) : BaseAnalyzerDmd
+/// Checks that `@trusted` applies to an individual function.
+extern(C++) final class TrustTooMuchCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"trust_too_much";
 	alias visit = BaseAnalyzerDmd.visit;
@@ -24,28 +22,29 @@ private:
 
 public:
 	///
-	extern(D) this(string fileName, bool skipTests = false)
+	extern(D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.StorageClassDeclaration scd)
 	{
-		if (scd.stc & STC.trusted)
+		if (!(scd.stc & STC.trusted))
 		{
-			// with several attributes dmd may locate the declaration after `@trusted`,
-			// and a local declaration has no location, so search from its first member
-			const located = scd.loc.isValid || scd.decl is null || scd.decl.length == 0
-				? scd.loc : (*scd.decl)[0].loc;
+			return super.visit(scd);
+		}
 
-			if (located.isValid)
-			{
-				const trusted = findIdentifier(source, declarationStart(source, located.fileOffset), "trusted");
-				addErrorMessage([trusted.start - "@".length, trusted.end], KEY, MESSAGE);
-			}
+		// DMD may locate stacked attributes after `@trusted` and omit the location of local declarations.
+		const located = scd.loc.isValid || scd.decl is null || scd.decl.length == 0
+			? scd.loc : (*scd.decl)[0].loc;
+
+		if (located.isValid)
+		{
+			const trusted = findIdentifier(source, declarationStart(source, located.fileOffset), "trusted");
+			addErrorMessage([trusted.start - "@".length, trusted.end], KEY, MESSAGE);
 		}
 	
-			super.visit(scd);
+		super.visit(scd);
 	}
 }
 

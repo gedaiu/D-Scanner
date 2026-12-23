@@ -7,34 +7,32 @@ module dscanner.analysis.unused_label;
 import dscanner.analysis.base;
 import dmd.tokens;
 
-/**
- * Checks for labels that are never used.
- */
-extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
+/// Flags labels that are never used.
+extern (C++) final class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unused_label_check";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module m)
 	{
-		pushScope();
+		labels.pushScope();
 		super.visit(m);
 		popScope();
 	}
 
 	override void visit(AST.LabelStatement ls)
 	{
-		Label* label = ls.ident.toString() in current;
+		Label* label = ls.ident.toString() in labels.current;
 
 		if (label is null)
 		{
-			current[ls.ident.toString()] = Label(ls.ident.toString(),
-					ls.loc.linnum, ls.loc.charnum, false, ls.loc.fileOffset);
+			labels.current[ls.ident.toString()] = Label(ls.ident.toString(),
+					ls.loc.linnum, ls.loc.charnum, offset: ls.loc.fileOffset);
 		}
 		else
 		{
@@ -48,18 +46,22 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.GotoStatement gs)
 	{
-		if (gs.ident)
+		if (!gs.ident)
 		{
-			labelUsed(gs.ident.toString());
+			return;
 		}
+
+		labels.labelUsed(gs.ident.toString());
 	}
 
 	override void visit(AST.BreakStatement bs)
 	{
-		if (bs.ident)
+		if (!bs.ident)
 		{
-			labelUsed(bs.ident.toString());
+			return;
 		}
+
+		labels.labelUsed(bs.ident.toString());
 	}
 
 	override void visit(AST.StaticForeachStatement s)
@@ -77,28 +79,49 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ContinueStatement cs)
 	{
-		if (cs.ident)
+		if (!cs.ident)
 		{
-			labelUsed(cs.ident.toString());
+			return;
 		}
+
+		labels.labelUsed(cs.ident.toString());
 	}
 
 	override void visit(AST.FuncDeclaration fd)
 	{
-		pushScope();
+		labels.pushScope();
 		super.visit(fd);
 		popScope();
 	}
 
 	override void visit(AST.FuncLiteralDeclaration fd)
 	{
-		pushScope();
+		labels.pushScope();
 		super.visit(fd);
 		popScope();
 	}
 
 	override void visit(AST.AsmStatement as)
 	{
+		char getFirstLetterOf(char* text)
+		{
+			auto str = text;
+
+			import std.ascii : isAlpha;
+
+			if (str is null)
+			{
+				return '\0';
+			}
+
+			while (str && !isAlpha(*str))
+			{
+				str++;
+			}
+
+			return *str;
+		}
+
 		if (!as.tokens)
 		{
 			return;
@@ -119,25 +142,8 @@ extern (C++) class UnusedLabelCheck(AST) : BaseAnalyzerDmd
 
 		if (jmp && label.ident)
 		{
-			labelUsed(label.ident.toString());
+			labels.labelUsed(label.ident.toString());
 		}
-	}
-
-	private char getFirstLetterOf(char* str)
-	{
-		import std.ascii : isAlpha;
-
-		if (str is null)
-		{
-			return '\0';
-		}
-
-		while (str && !isAlpha(*str))
-		{
-			str++;
-		}
-
-		return *str;
 	}
 
 private:
@@ -151,23 +157,11 @@ private:
 		size_t offset;
 	}
 
-	extern (D) Label[const(char)[]][] stack;
-
-	extern (D) auto ref current()
-	{
-		return stack[$ - 1];
-	}
-
-	void pushScope()
-	{
-		stack.length++;
-	}
-
 	void popScope()
 	{
 		import std.conv : to;
 
-		foreach (label; current.byValue())
+		foreach (label; labels.current.byValue())
 		{
 			if (label.line == size_t.max || label.column == size_t.max)
 			{
@@ -180,20 +174,37 @@ private:
 			}
 		}
 
-		stack.length--;
+		labels.stack.length--;
 	}
 
-	extern (D) void labelUsed(const(char)[] name)
+	extern (D) static struct LabelScopes
 	{
-		Label* entry = name in current;
+		Label[const(char)[]][] stack;
 
-		if (entry is null)
+		ref current()
 		{
-			current[name] = Label(name, size_t.max, size_t.max, true);
+			return stack[$ - 1];
 		}
-		else
-			entry.used = true;
+
+		void pushScope()
+		{
+			stack.length++;
+		}
+
+		void labelUsed(const(char)[] name)
+		{
+			Label* entry = name in current;
+
+			if (entry is null)
+			{
+				current[name] = Label(name, size_t.max, size_t.max, used: true);
+			}
+			else
+				entry.used = true;
+		}
 	}
+
+	public LabelScopes labels;
 }
 
 unittest

@@ -1,9 +1,11 @@
 module dscanner.analysis.config_reference;
 
+import dscanner.analysis.base : AnalysisPhase;
+
 import dscanner.analysis.config;
 import dscanner.analysis.config_yaml;
-import std.algorithm : canFind, endsWith, findSplit, map, sort, startsWith;
-import std.array : array, join, replace;
+import std.algorithm : canFind, endsWith, findSplit, sort, startsWith;
+import std.array : appender, join, replace;
 import std.format : format;
 import std.string : indexOf, splitLines, strip, stripRight;
 
@@ -31,15 +33,18 @@ struct CheckCategory
 
 /// Every check belongs to exactly one of these groups
 immutable CheckCategory[] CATEGORIES = [
-	CheckCategory("bugs", "Bugs and suspicious code", "Code that is likely wrong or that behaves differently from how it reads.", [
+	CheckCategory("bugs", "Bugs and suspicious code",
+		"Code that is likely wrong or that behaves differently from how it reads.", [
 		"asm_style", "auto_function", "auto_ref_assignment", "backwards_range", "body_on_disabled_func",
 		"builtin_property_names", "catch_control_flow", "constructor", "delete", "exception",
 		"http_timeout", "if_else_same", "incorrect_infinite_range", "label_var_same_name", "lambda_return",
 		"length_subtraction", "logical_precedence", "mismatched_args", "object_const", "opequals_tohash",
 		"static_if_else", "trust_too_much", "unused_result", "useless_assert", "vcall_in_ctor"
 	]),
-	CheckCategory("unused", "Unused and redundant code", "Code that can be removed without changing what the program does.", [
-		"could_be_immutable", "final_attribute", "redundant_attributes", "redundant_parens", "redundant_storage_classes",
+	CheckCategory("unused", "Unused and redundant code",
+		"Code that can be removed without changing what the program does.", [
+		"could_be_immutable", "final_attribute", "redundant_attributes", "redundant_parens",
+			"redundant_storage_classes",
 		"unused_imports", "unused_label", "unused_parameter", "unused_variable", "useless_initializer"
 	]),
 	CheckCategory("formatting", "Formatting and layout", "Where braces, blank lines, attributes and declarations go.", [
@@ -50,7 +55,8 @@ immutable CheckCategory[] CATEGORIES = [
 	CheckCategory("naming", "Naming", "Names of modules, types, functions and variables.", [
 		"module_name_matches_file", "negative_names", "style", "vague_names"
 	]),
-	CheckCategory("complexity", "Complexity and control flow", "Functions that branch, nest or chain more than a reader can follow.", [
+	CheckCategory("complexity", "Complexity and control flow",
+		"Functions that branch, nest or chain more than a reader can follow.", [
 		"cyclomatic_complexity", "early_return", "else_if_chain", "enforce", "max_boolean_operators",
 		"member_chain", "nested_if", "nested_loop", "param_mutation", "polymorphism"
 	]),
@@ -60,11 +66,14 @@ immutable CheckCategory[] CATEGORIES = [
 		"public_import_only_module"
 	]),
 	CheckCategory("tests", "Tests", "How unit tests are named, written and annotated.", [
-		"assert_without_msg", "explicitly_annotated_unittests", "max_asserts", "nondeterministic_tests", "test_conditionals",
+		"assert_without_msg", "explicitly_annotated_unittests", "max_asserts",
+			"nondeterministic_tests", "test_conditionals",
 		"test_imports_subject", "test_loops", "test_name_should", "unittest_string_name"
 	]),
-	CheckCategory("documentation", "Documentation and comments", "Doc comments on public declarations and the comments inside the code.", [
-		"closing_brace_comment", "commented_code", "has_public_example", "max_comment_lines", "properly_documented_public_functions",
+	CheckCategory("documentation", "Documentation and comments",
+		"Doc comments on public declarations and the comments inside the code.", [
+		"closing_brace_comment", "commented_code", "has_public_example", "max_comment_lines",
+			"properly_documented_public_functions",
 		"undocumented_declaration"
 	]),
 	CheckCategory("performance", "Performance", "Hidden allocations and indirection in code that has to be fast.", [
@@ -90,6 +99,45 @@ struct CheckExample
 
 	/// The dscanner.yaml the example needs, or null when enabling the check is enough
 	string yaml;
+
+	/// Renders the settings and source examples for a single check.
+	string section(const CheckInfo check)
+	{
+		string[] parts = ["## `%s`".format(check.name), CheckReference.sentence(check.description),
+			CheckReference.settingsTable(check)];
+
+		if (yaml.length)
+		{
+			parts ~= "The example uses this configuration:\n\n```yaml\n%s\n```".format(yaml.strip);
+		}
+
+		auto project = exampleFiles(check.name, files);
+
+		if (files.length)
+		{
+			parts ~= "The example is the file `%s`.".format(project.analysed);
+		}
+
+		parts.reserve(parts.length + project.companions.length);
+
+		foreach (path; sort(project.companions.keys))
+		{
+			parts ~= "The project also holds `%s`:\n\n```%s\n%s\n```".format(path,
+				path.endsWith(".json") ? "json" : "d", project.companions[path].strip);
+		}
+
+		if (flagged.length)
+		{
+			parts ~= "Reported:\n\n```d\n%s\n```".format(readableExample(flagged));
+		}
+
+		if (fixed.length)
+		{
+			parts ~= "Accepted:\n\n```d\n%s\n```".format(fixed.strip);
+		}
+
+		return parts.join("\n\n");
+	}
 }
 
 private template exampleFile(string name)
@@ -134,119 +182,114 @@ struct ExampleFiles
 /// The Markdown file of a group: its checks with their settings and examples
 string categoryPage(const CheckCategory category)
 {
+	auto sections = new string[category.checks.length];
+
+	foreach (index, name; category.checks)
+	{
+		sections[index] = exampleOf(name).section(CheckReference.checkNamed(name));
+	}
+
 	return [
 		"# " ~ category.title,
 		category.description,
 		"This file is generated with `dscanner --configReference README.md`. Every example in it is run by "
 			~ "the unit tests. [Back to the configuration reference](../../README.md#configuration-reference).",
-		category.checks.map!(name => "[`%s`](#%s)".format(name, name)).join(" · "),
-		category.checks.map!(name => checkSection(checkNamed(name))).join("\n\n"),
+		CheckReference.checkLinks(category, ""),
+		sections.join("\n\n"),
 	].join("\n\n") ~ "\n";
 }
 
-private immutable(CheckInfo) checkNamed(string name)
+private struct CheckReference
 {
-	foreach (check; CHECKS)
+	static string checkLinks(const CheckCategory category, string document)
 	{
-		if (check.name == name)
+		auto links = new string[category.checks.length];
+
+		foreach (index, name; category.checks)
 		{
-			return check;
-	}
+			links[index] = "[`%s`](%s#%s)".format(name, document, name);
 		}
 
-	assert(false, name);
-}
-
-private string checkSection(const CheckInfo check)
-{
-	const example = exampleOf(check.name);
-	string[] parts = ["## `%s`".format(check.name), check.description.sentence, settingsTable(check)];
-
-	if (example.yaml.length)
-	{
-		parts ~= "The example uses this configuration:\n\n```yaml\n%s\n```".format(example.yaml.strip);
+		return links.join(" · ");
 	}
 
-	auto files = exampleFiles(check.name, example.files);
-
-	if (example.files.length)
+	static immutable(CheckInfo) checkNamed(string name)
 	{
-		parts ~= "The example is the file `%s`.".format(files.analysed);
+		foreach (check; CHECKS)
+		{
+			if (check.name == name)
+			{
+				return check;
+		}
+			}
+
+		assert(false, name);
 	}
 
-	foreach (path; sort(files.companions.keys))
+	static string settingsTable(const CheckInfo check)
 	{
-		parts ~= "The project also holds `%s`:\n\n```%s\n%s\n```".format(path,
-			path.endsWith(".json") ? "json" : "d", files.companions[path].strip);
+		const defaults = yamlDefaultConfig();
+		const level = getField(defaults, check.field);
+
+		string[] rows = [
+			"| Setting | Type | Default | Description |",
+			"|---|---|---|---|",
+			"| `enabled` | bool | `%s` | Runs the check |".format(level != Check.disabled),
+			"| `skip_tests` | bool | `%s` | Leaves unittest code out of the check |".format(level == Check.skipTests),
+			"| `include` | list | `[]` | Runs the check only in modules whose name contains one of these |",
+			"| `exclude` | list | `[]` | Leaves out modules whose name contains one of these |",
+		];
+
+		rows.reserve(rows.length + check.options.length);
+
+		foreach (option; check.options)
+		{
+			rows ~= optionRow(option, defaults);
+		}
+
+		return rows.join("\n");
 	}
 
-	if (example.flagged.length)
+	static string optionRow(const OptionInfo option, const ref StaticAnalysisConfig defaults)
 	{
-		parts ~= "Reported:\n\n```d\n%s\n```".format(readableExample(example.flagged));
+		const type = option.type;
+		return "| `%s` | %s | `%s` | %s |".format(option.name, type,
+			tableCell(yamlValue(getField(defaults, option.field), type)),
+			tableCell(sentence(option.description)));
 	}
 
-	if (example.fixed.length)
+	/// A description that names checks the way dscanner.yaml does and ends with a full stop
+	static string sentence(string description)
 	{
-		parts ~= "Accepted:\n\n```d\n%s\n```".format(example.fixed.strip);
+		import std.regex : ctRegex, replaceAll;
+
+		const text = description.replaceAll(ctRegex!`\b(\w+)_check\b`, "$1").strip;
+		return [".", "!", "?", ")"].canFind(text[$ - 1 .. $]) ? text : text ~ ".";
 	}
 
-	return parts.join("\n\n");
-}
-
-/// A description that names checks the way dscanner.yaml does and ends with a full stop
-private string sentence(string description)
-{
-	import std.regex : ctRegex, replaceAll;
-
-	const text = description.replaceAll(ctRegex!`\b(\w+)_check\b`, "$1").strip;
-	return [".", "!", "?", ")"].canFind(text[$ - 1 .. $]) ? text : text ~ ".";
-}
-
-private string settingsTable(const CheckInfo check)
-{
-	const defaults = yamlDefaultConfig();
-	const level = getField(defaults, check.field);
-
-	string[] rows = [
-		"| Setting | Type | Default | Description |",
-		"|---|---|---|---|",
-		"| `enabled` | bool | `%s` | Runs the check |".format(level != Check.disabled),
-		"| `skip_tests` | bool | `%s` | Leaves unittest code out of the check |".format(level == Check.skipTests),
-		"| `include` | list | `[]` | Runs the check only in modules whose name contains one of these |",
-		"| `exclude` | list | `[]` | Leaves out modules whose name contains one of these |",
-	];
-
-	foreach (option; check.options)
+	static string tableCell(string text)
 	{
-		rows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
-			yamlValue(getField(defaults, option.field), option.type).tableCell,
-			option.description.sentence.tableCell);
+		return text.replace("|", "\\|");
 	}
-
-	return rows.join("\n");
-}
-
-private string tableCell(string text)
-{
-	return text.replace("|", "\\|");
 }
 
 /// Turns every `/+ ^^^ [warn]: message +/` marker into a `// warning: message` line under the reported code
 string readableExample(string flagged)
 {
-	string[] lines;
+	import std.array : appender;
+
+	auto lines = appender!(string[])();
 	string indentation;
 	bool insideMarker;
 
 	foreach (line; flagged.splitLines)
 	{
-		const warning = line.findSplit("[warn]: ");
 		const trailing = line.findSplit(" // [warn]: ");
 
 		if (!insideMarker && trailing[1].length)
 		{
 			const code = trailing[0].stripRight;
-			lines ~= [code, code[0 .. $ - code.strip.length] ~ "// warning: " ~ trailing[2].strip];
+			lines.put([code, code[0 .. $ - code.strip.length] ~ "// warning: " ~ trailing[2].strip]);
 			continue;
 		}
 
@@ -255,35 +298,38 @@ string readableExample(string flagged)
 			insideMarker = true;
 			const code = line.stripRight[0 .. $ - 2].stripRight;
 			indentation = code[0 .. $ - code.strip.length];
-			lines ~= code;
+			lines.put(code);
 			continue;
 		}
 
 		if (!insideMarker)
 		{
-			lines ~= line;
+			lines.put(line);
 			continue;
 		}
 
+		const warning = line.findSplit("[warn]: ");
+
 		if (warning[1].length)
 		{
-			lines ~= indentation ~ "// warning: " ~ warning[2].replace("+/", "").strip;
+			lines.put(indentation ~ "// warning: " ~ warning[2].replace("+/", "").strip);
 		}
 
 		insideMarker = !line.canFind("+/");
 	}
 
-	return lines.join("\n").strip;
+	return lines.data.join("\n").strip;
 }
 
-/**
- * Reads a `.files` description: a first line `analysed: <path>`, then for every companion file a line
- * `--- <path>` followed by its contents.
- */
+/// Reads a `.files` manifest with an `analysed: <path>` header and `--- <path>` companion file sections.
 ExampleFiles exampleFiles(string check, string description)
 {
-	auto files = ExampleFiles(check ~ "_example.d");
+	import std.array : Appender;
+
+	Appender!string contents;
 	string companion;
+
+	auto files = ExampleFiles(check ~ "_example.d");
 
 	foreach (line; description.splitLines)
 	{
@@ -294,11 +340,14 @@ ExampleFiles exampleFiles(string check, string description)
 		else if (line.startsWith("--- "))
 		{
 			companion = line["--- ".length .. $].strip;
+			contents = Appender!string.init;
 			files.companions[companion] = "";
 		}
 		else if (companion.length)
 		{
-			files.companions[companion] ~= line ~ "\n";
+			contents.put(line);
+			contents.put('\n');
+			files.companions[companion] = contents.data;
 		}
 	}
 
@@ -338,20 +387,20 @@ string configReference()
 	const defaults = yamlDefaultConfig();
 	string[] formatRows = ["| Setting | Type | Default | Description |", "|---|---|---|---|"];
 
+	formatRows.reserve(formatRows.length + FORMAT_OPTIONS.length);
+
 	foreach (option; FORMAT_OPTIONS)
 	{
-		formatRows ~= "| `%s` | %s | `%s` | %s |".format(option.name, option.type,
-			yamlValue(getField(defaults, option.field), option.type).tableCell,
-			option.description.sentence.tableCell);
+		formatRows ~= CheckReference.optionRow(option, defaults);
 	}
 
 	string[] groups;
+	groups.reserve(CATEGORIES.length);
 
 	foreach (category; CATEGORIES)
 	{
 		groups ~= "#### [%s](%s/%s.md)\n\n%s\n\n%s".format(category.title, CHECKS_FOLDER, category.file,
-			category.description, category.checks.map!(name => "[`%s`](%s/%s.md#%s)".format(name,
-			CHECKS_FOLDER, category.file, name)).join(" · "));
+			category.description, CheckReference.checkLinks(category, CHECKS_FOLDER ~ "/" ~ category.file ~ ".md"));
 	}
 
 	return [
@@ -368,12 +417,11 @@ string configReference()
 /// Every check is in exactly one group, and every group lists its checks in alphabetical order
 unittest
 {
-	import std.algorithm : all, equal, isSorted;
-	import std.array : array;
+	import std.algorithm : equal, isSorted;
 
-	assert(CATEGORIES.all!(category => category.checks.isSorted));
-	auto grouped = CATEGORIES.map!(category => category.checks).join.dup;
-	auto known = CHECKS.map!(check => check.name).array.dup;
+	assert(checksAreSorted());
+	auto grouped = groupedCheckNames();
+	auto known = settingNames(CHECKS);
 	assert(grouped.sort.equal(known.sort), "CATEGORIES must list every check exactly once");
 }
 
@@ -421,24 +469,98 @@ unittest
 /// Every check has a flagged and a fixed example
 unittest
 {
-	import std.algorithm : filter;
 
-	const missing = CHECKS.map!(check => check.name).filter!(name => !hasBothExamples(exampleOf(name))).array;
+	const missing = missingExamples();
 	assert(!missing.length, "Checks without docs/examples files: " ~ missing.join(", "));
 }
 
 /// Every flagged example is reported at its markers and every fixed example is accepted
 unittest
 {
-	import std.algorithm : filter;
 
-	auto examples = CHECKS.filter!(check => hasBothExamples(exampleOf(check.name)));
-	const failures = examples.map!exampleFailures.array.join;
+	const failures = allExampleFailures();
 	assert(!failures.length, failures.join("\n\n"));
 }
 
 version (unittest)
 {
+	private bool checksAreSorted()
+	{
+		import std.algorithm : isSorted;
+
+		foreach (category; CATEGORIES)
+		{
+			if (!category.checks.isSorted)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private string[] groupedCheckNames()
+	{
+		auto names = appender!(string[])();
+
+		foreach (category; CATEGORIES)
+		{
+			names.put(category.checks);
+		}
+
+		return names.data;
+	}
+
+	private string[] missingExamples()
+	{
+		auto missing = appender!(string[])();
+
+		foreach (check; CHECKS)
+		{
+			if (!hasBothExamples(exampleOf(check.name)))
+			{
+				missing.put(check.name);
+			}
+		}
+
+		return missing.data;
+	}
+
+	private string[] allExampleFailures()
+	{
+		auto failures = appender!(string[])();
+
+		foreach (check; CHECKS)
+		{
+			if (hasBothExamples(exampleOf(check.name)))
+			{
+				failures.put(exampleFailures(check));
+			}
+		}
+
+		return failures.data;
+	}
+
+	private string[] outdatedPages()
+	{
+		import std.file : readText;
+		import std.path : buildPath;
+
+		auto outdated = appender!(string[])();
+
+		foreach (category; CATEGORIES)
+		{
+			const path = buildPath(CHECKS_FOLDER, category.file ~ ".md");
+
+			if (readText(path) != categoryPage(category))
+			{
+				outdated.put(category.file);
+			}
+		}
+
+		return outdated.data;
+	}
+
 	private bool hasBothExamples(const CheckExample example)
 	{
 		return example.flagged.length && example.fixed.length;
@@ -447,7 +569,7 @@ version (unittest)
 	private string[] exampleFailures(const CheckInfo check)
 	{
 		import core.exception : AssertError;
-		import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+		import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, TestProject;
 		import std.exception : collectException;
 
 		const example = exampleOf(check.name);
@@ -458,7 +580,8 @@ version (unittest)
 		void checkCode(string kind, string code)
 		{
 			auto error = collectException!AssertError(
-				assertAnalyzerWarningsDMDAt(files.analysed, code, config, false, files.companions));
+				assertAnalyzerWarningsDMD(code, config, AnalysisPhase.syntax,
+					TestProject(files.analysed, files.companions)));
 
 			if (error !is null)
 			{
@@ -489,14 +612,7 @@ unittest
 
 	assert(readme == withReference(readme), "README.md" ~ hint);
 
-	import std.algorithm : filter;
 
-	static bool pageMatches(const CheckCategory category)
-	{
-		const path = buildPath(CHECKS_FOLDER, category.file ~ ".md");
-		return readText(path) == categoryPage(category);
-	}
-
-	const outdated = CATEGORIES.filter!(category => !pageMatches(category)).map!(category => category.file).array;
+	const outdated = outdatedPages();
 	assert(!outdated.length, outdated.join(", ") ~ hint);
 }

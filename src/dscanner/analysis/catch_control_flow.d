@@ -8,7 +8,7 @@ extern (C++) private final class IdentifierUsage(AST) : SemanticTimeTransitiveVi
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
-	private Identifier identifier;
+	Identifier identifier;
 	bool found;
 
 	extern (D) this(Identifier identifier)
@@ -24,7 +24,7 @@ extern (C++) private final class IdentifierUsage(AST) : SemanticTimeTransitiveVi
 }
 
 /// Checks for catch clauses that swallow the exception or only branch on it
-extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"catch_control_flow_check";
@@ -33,23 +33,22 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 	enum string SWALLOW_MESSAGE = "Catch swallows the exception.";
 	enum string BRANCH_MESSAGE = "Catch branches on the exception; use control flow instead of exceptions.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Catch catchClause)
 	{
-		import std.algorithm.searching : all;
 
 		size_t[2] catchKeyword = [catchClause.loc.fileOffset, catchClause.loc.fileOffset + "catch".length];
-		auto statements = statementsOf(catchClause.handler);
+		auto statements = CatchBody.statementsOf(catchClause.handler);
 
-		if (statements.all!(statement => isJump(statement) && !usesIdentifier(statement, catchClause.ident)))
+		if (CatchBody.swallows(statements, catchClause.ident))
 		{
 			addErrorMessage(catchKeyword, KEY, SWALLOW_MESSAGE);
 		}
-		else if (statements.length == 1 && branchesOn(statements[0], catchClause.ident))
+		else if (statements.length == 1 && CatchBody.branchesOn(statements[0], catchClause.ident))
 		{
 			addErrorMessage(catchKeyword, KEY, BRANCH_MESSAGE);
 		}
@@ -57,101 +56,129 @@ extern (C++) class CatchControlFlowCheck(AST) : BaseAnalyzerDmd
 		super.visit(catchClause);
 	}
 
-	extern (D) private static bool branchesOn(AST.Statement statement, Identifier identifier)
+	private extern (D) static struct CatchBody
 	{
-		auto condition = conditionOf(statement);
-		return condition !is null && usesIdentifier(condition, identifier);
-	}
-
-	extern (D) private static AST.Expression conditionOf(AST.Statement statement)
-	{
-		if (auto ifStatement = statement.isIfStatement())
+		static bool swallows(AST.Statement[] statements, Identifier exception)
 		{
-			const rethrowsOnBothArms = ifStatement.elsebody !is null
-				&& onlyThrows(ifStatement.ifbody) && onlyThrows(ifStatement.elsebody);
-			return rethrowsOnBothArms ? null : ifStatement.condition;
+			foreach (statement; statements)
+			{
+				if (!isJump(statement) || usesIdentifier(statement, exception))
+				{
+					return false;
+				}
+			}
+
+			return true;
 		}
 
-		auto switchStatement = statement.isSwitchStatement();
-
-		if (switchStatement is null)
+		static bool branchesOn(AST.Statement statement, Identifier identifier)
 		{
-			return null;
+			auto condition = conditionOf(statement);
+			return condition !is null && usesIdentifier(condition, identifier);
 		}
 
-		return rethrowsOnEveryArm(switchStatement) ? null : switchStatement.condition;
-	}
-
-	extern (D) private static bool rethrowsOnEveryArm(AST.SwitchStatement switchStatement)
-	{
-		import std.algorithm.searching : all, any;
-
-		auto arms = statementsOf(switchStatement._body);
-		const hasDefault = arms.any!(arm => arm.isDefaultStatement() !is null);
-		return hasDefault && arms.all!(arm => onlyThrows(armBody(arm)));
-	}
-
-	extern (D) private static AST.Statement armBody(AST.Statement arm)
-	{
-		if (auto caseArm = arm.isCaseStatement())
+		static AST.Expression conditionOf(AST.Statement statement)
 		{
-			return caseArm.statement;
+			if (auto ifStatement = statement.isIfStatement())
+			{
+				const rethrowsOnBothArms = ifStatement.elsebody !is null
+					&& onlyThrows(ifStatement.ifbody) && onlyThrows(ifStatement.elsebody);
+				return rethrowsOnBothArms ? null : ifStatement.condition;
+			}
+
+			auto switchStatement = statement.isSwitchStatement();
+
+			if (switchStatement is null)
+			{
+				return null;
+			}
+
+			return rethrowsOnEveryArm(switchStatement) ? null : switchStatement.condition;
 		}
 
-		auto defaultArm = arm.isDefaultStatement();
-		return defaultArm is null ? arm : defaultArm.statement;
-	}
-
-	extern (D) private static bool usesIdentifier(Node)(Node node, Identifier identifier)
-	{
-		auto usage = new IdentifierUsage!AST(identifier);
-		node.accept(usage);
-		return usage.found;
-	}
-
-	extern (D) private static bool isJump(AST.Statement statement)
-		=> statement.isReturnStatement() !is null || statement.isContinueStatement() !is null
-			|| statement.isBreakStatement() !is null || statement.isGotoStatement() !is null;
-
-	extern (D) private static bool isEmptyStatement(AST.Statement statement)
-	{
-		auto expression = statement.isExpStatement();
-		return expression !is null && expression.exp is null;
-	}
-
-	extern (D) private static AST.Statement[] statementsOf(AST.Statement statement)
-	{
-		if (auto block = statement.isScopeStatement())
+		static bool rethrowsOnEveryArm(AST.SwitchStatement switchStatement)
 		{
-			return statementsOf(block.statement);
+
+			auto arms = statementsOf(switchStatement._body);
+			bool hasDefault;
+
+			foreach (arm; arms)
+			{
+				if (!onlyThrows(armBody(arm)))
+				{
+					return false;
+				}
+
+				hasDefault = hasDefault || arm.isDefaultStatement() !is null;
+			}
+
+			return hasDefault;
 		}
 
-		if (isEmptyStatement(statement))
+		static AST.Statement armBody(AST.Statement arm)
 		{
-			return [];
+			if (auto caseArm = arm.isCaseStatement())
+			{
+				return caseArm.statement;
+			}
+
+			auto defaultArm = arm.isDefaultStatement();
+			return defaultArm is null ? arm : defaultArm.statement;
 		}
 
-		auto compound = statement.isCompoundStatement();
-
-		if (compound is null)
+		static bool usesIdentifier(Node)(Node node, Identifier identifier)
 		{
-			return [statement];
+			auto usage = new IdentifierUsage!AST(identifier);
+			node.accept(usage);
+			return usage.found;
 		}
 
-		AST.Statement[] flattened;
+		static bool isJump(AST.Statement statement)
+			=> statement.isReturnStatement() !is null || statement.isContinueStatement() !is null
+				|| statement.isBreakStatement() !is null || statement.isGotoStatement() !is null;
 
-		foreach (nested; compound.statements[])
+		static bool isEmptyStatement(AST.Statement statement)
 		{
-			flattened ~= statementsOf(nested);
+			auto expression = statement.isExpStatement();
+			return expression !is null && expression.exp is null;
 		}
 
-		return flattened;
-	}
+		static AST.Statement[] statementsOf(AST.Statement statement)
+		{
+			if (auto block = statement.isScopeStatement())
+			{
+				return statementsOf(block.statement);
+			}
 
-	extern (D) private static bool onlyThrows(AST.Statement arm)
-	{
-		auto statements = statementsOf(arm);
-		return statements.length == 1 && statements[0].isThrowStatement() !is null;
+			if (isEmptyStatement(statement))
+			{
+				return [];
+			}
+
+			auto compound = statement.isCompoundStatement();
+
+			if (compound is null)
+			{
+				return [statement];
+			}
+
+			AST.Statement[] flattened;
+
+			flattened.reserve(compound.statements.length);
+
+			foreach (nested; compound.statements[])
+			{
+				flattened ~= statementsOf(nested);
+			}
+
+			return flattened;
+		}
+
+		static bool onlyThrows(AST.Statement arm)
+		{
+			auto statements = statementsOf(arm);
+			return statements.length == 1 && statements[0].isThrowStatement() !is null;
+		}
 	}
 }
 

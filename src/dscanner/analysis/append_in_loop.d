@@ -1,9 +1,10 @@
 module dscanner.analysis.append_in_loop;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 
 /// Checks for `~=` inside a loop on an array that was not given a `reserve` call earlier in the function
-extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"append_in_loop_check";
@@ -11,21 +12,17 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.performance.append_in_loop";
 	enum string MESSAGE = "`%s ~=` inside a loop reallocates as the array grows; call `%s.reserve` before the loop.";
 
-	private int loopDepth;
-	private string[] reservedArrays;
+	int loopDepth;
+	string[] reservedArrays;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
-	mixin VisitLoop!(AST.ForStatement);
-	mixin VisitLoop!(AST.ForeachStatement);
-	mixin VisitLoop!(AST.ForeachRangeStatement);
-	mixin VisitLoop!(AST.WhileStatement);
-	mixin VisitLoop!(AST.DoStatement);
-
-	private template VisitLoop(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.ForStatement, AST.ForeachStatement, AST.ForeachRangeStatement, AST.WhileStatement,
+		AST.DoStatement))
 	{
 		override void visit(NodeType statement)
 		{
@@ -34,6 +31,8 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 			loopDepth--;
 		}
 	}
+
+
 
 	override void visitFuncBody(AST.FuncDeclaration func)
 	{
@@ -60,6 +59,7 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CatAssignExp append)
 	{
+		import dscanner.analysis.source_range : extentOf;
 		import std.algorithm.searching : canFind;
 		import std.format : format;
 
@@ -67,7 +67,7 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 
 		if (loopDepth > 0 && !reservedArrays.canFind(target))
 		{
-			addErrorMessage(extentOf(append.e1), KEY, MESSAGE.format(target, target));
+			addErrorMessage(extentOf(source, append.e1), KEY, MESSAGE.format(target, target));
 		}
 
 		super.visit(append);
@@ -94,18 +94,14 @@ extern (C++) class AppendInLoopCheck(AST) : BaseAnalyzerDmd
 		return null;
 	}
 
-	extern (D) private size_t[2] extentOf(AST.Expression expression)
-	{
-		import source_range = dscanner.analysis.source_range;
-
-		return source_range.extentOf(source, expression);
-	}
 }
 
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.append_in_loop_check = Check.enabled;
@@ -116,7 +112,7 @@ unittest
 			int[] result;
 			foreach (value; values)
 				result ~= value; /+
-				^^^^^^ [warn]: `result ~=` inside a loop reallocates as the array grows; call `result.reserve` before the loop. +/
+				^^^^^^ [warn]: %s +/
 
 			int[] squares;
 			squares.reserve(values.length);
@@ -131,5 +127,7 @@ unittest
 			int[] once;
 			once ~= 1;
 		}
-	}c, sac);
+	}c.format(
+		AppendInLoopCheck!ASTCodegen.MESSAGE.format("result", "result"),
+	), sac);
 }

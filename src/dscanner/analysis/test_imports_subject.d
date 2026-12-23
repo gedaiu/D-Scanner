@@ -2,13 +2,13 @@ module dscanner.analysis.test_imports_subject;
 
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : qualifiedNameEnd, tokensFrom;
-import std.algorithm.searching : any, endsWith, startsWith;
+import std.algorithm.searching : endsWith, startsWith;
 import std.array : join;
 import std.range : drop;
 import std.format : format;
 
 /// Checks that a test module imports the module it is named after
-extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"test_imports_subject_check";
@@ -30,6 +30,8 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 
 		string[] moduleName;
 
+		moduleName.reserve(mod.md.packages.length + 1);
+
 		foreach (package_; mod.md.packages)
 		{
 			moduleName ~= package_.toString().idup;
@@ -37,9 +39,9 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 
 		moduleName ~= mod.md.id.toString().idup;
 
-		const subject = subjectOf(moduleName);
+		const subject = TestModulePath.subjectOf(moduleName);
 
-		if (subject.length == 0 || !subjectExists(fileName, moduleName, subject))
+		if (subject.length == 0 || !TestModulePath.subjectExists(fileName, moduleName, subject))
 		{
 			return;
 		}
@@ -47,12 +49,16 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 		auto collector = new ImportedModuleCollector!AST;
 		mod.accept(collector);
 
-		if (collector.modules.any!(imported => subject.startsWith(imported)))
+		foreach (imported; collector.modules)
 		{
-			return;
+			if (subject.startsWith(imported))
+			{
+				return;
+			}
 		}
 
-		const nameToken = tokensFrom(source, mod.md.loc.fileOffset).drop(1).front;
+		auto declaration = mod.md;
+		const nameToken = tokensFrom(source, declaration.loc.fileOffset).drop(1).front;
 		addErrorMessage([nameToken.start, qualifiedNameEnd(source, nameToken.start)], KEY,
 			format!MESSAGE(moduleName.join("."), subject.join(".")));
 	}
@@ -61,70 +67,99 @@ extern (C++) class TestImportsSubjectCheck(AST) : BaseAnalyzerDmd
 private static immutable testSuffixes = ["_test", "_tests", "_spec", "Test", "Tests"];
 private static immutable testPackages = ["test", "tests"];
 
-/// The module a test module is named after, or null when `moduleName` is not a test module.
-/// A leading `test` or `tests` package is dropped first, then a test suffix is removed from
-/// the last segment; either one alone makes a test module.
-private const(string)[] subjectOf(const string[] moduleName)
+private struct TestModulePath
 {
-	import std.algorithm.searching : canFind;
-
-	const isInTestPackage = moduleName.length >= 2 && testPackages.canFind(moduleName[0]);
-	const remainder = isInTestPackage ? moduleName[1 .. $] : moduleName;
-	const lastSegment = remainder[$ - 1];
-	const suffixLength = testSuffixLength(lastSegment);
-
-	if (!isInTestPackage && suffixLength == 0)
+	/// Removes a leading test package and a trailing test suffix, returning null if neither matched.
+	static const(string)[] subjectOf(const string[] moduleName)
 	{
-		return null;
+		import std.algorithm.searching : canFind;
+
+		const isInTestPackage = moduleName.length >= 2 && testPackages.canFind(moduleName[0]);
+		const remainder = isInTestPackage ? moduleName[1 .. $] : moduleName;
+		const lastSegment = remainder[$ - 1];
+		const suffixLength = testSuffixLength(lastSegment);
+
+		if (!isInTestPackage && suffixLength == 0)
+		{
+			return null;
+		}
+
+		return remainder[0 .. $ - 1] ~ lastSegment[0 .. $ - suffixLength];
 	}
 
-	return remainder[0 .. $ - 1] ~ lastSegment[0 .. $ - suffixLength];
-}
-
-/// True when the subject is a module of this project: under the project root, `source` or `src`.
-/// The root is where the test module's own path starts, or else the test's directory or the working directory.
-private bool subjectExists(string fileName, const string[] moduleName, const(string)[] subject)
-{
-	import std.algorithm.searching : canFind;
-	import std.file : exists, getcwd;
-	import std.path : absolutePath, buildPath, dirName;
-
-	auto testDirectory = fileName.absolutePath.dirName;
-	auto roots = [testDirectory, getcwd()];
-	const packagePath = buildPath(moduleName[0 .. $ - 1]);
-
-	if (packagePath.length == 0 || testDirectory.endsWith(packagePath))
+	/// Looks for the subject module at the project root or in its `source` and `src` directories.
+	static bool subjectExists(string fileName, const string[] moduleName, const(string)[] subject)
 	{
-		roots ~= moduleRoot(testDirectory, cast(ptrdiff_t) moduleName.length - 1);
+		import std.algorithm.searching : canFind;
+		import std.file : exists, getcwd;
+		import std.path : absolutePath, buildPath, dirName;
+
+		auto testDirectory = fileName.absolutePath.dirName;
+		auto roots = [testDirectory, getcwd()];
+		const packagePath = buildPath(moduleName[0 .. $ - 1]);
+
+		if (packagePath.length == 0 || testDirectory.endsWith(packagePath))
+		{
+			roots ~= moduleRoot(testDirectory, cast(ptrdiff_t) moduleName.length - 1);
+		}
+
+		const subjectPath = buildPath(subject);
+		const testFile = fileName.absolutePath;
+		// a top level `tests/auth.d` names `auth`, which resolves back to the test file itself
+		const isSubjectFile = (string path) => path != testFile && path.exists;
+		bool containsSubject(string root)
+		{
+			foreach (layout; ["", "source", "src"])
+			{
+				if (isSubjectFile(buildPath(root, layout, subjectPath ~ ".d"))
+					|| isSubjectFile(buildPath(root, layout, subjectPath, "package.d")))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		foreach (root; roots)
+		{
+			if (containsSubject(root))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
-	const subjectPath = buildPath(subject);
-	const testFile = fileName.absolutePath;
-	// a top level `tests/auth.d` names `auth`, which resolves back to the test file itself
-	const isSubjectFile = (string path) => path != testFile && path.exists;
-	return roots.canFind!(root => ["", "source", "src"].canFind!(layout =>
-		isSubjectFile(buildPath(root, layout, subjectPath ~ ".d"))
-		|| isSubjectFile(buildPath(root, layout, subjectPath, "package.d"))));
-}
-
-private string moduleRoot(string directory, size_t packageDepth)
-{
-	import std.path : dirName;
-
-	foreach (_; 0 .. packageDepth)
+	static string moduleRoot(string moduleDirectory, size_t packageDepth)
 	{
-		directory = directory.dirName;
+		import std.path : dirName;
+
+		auto directory = moduleDirectory;
+
+		foreach (_; 0 .. packageDepth)
+		{
+			directory = directory.dirName;
+		}
+
+		return directory;
 	}
 
-	return directory;
-}
+	static size_t testSuffixLength(string segment)
+	{
+		import std.algorithm.searching : endsWith;
 
-private size_t testSuffixLength(string segment)
-{
-	import std.algorithm.searching : endsWith, find;
+		foreach (suffix; testSuffixes)
+		{
+			if (segment.length > suffix.length && segment.endsWith(suffix))
+			{
+				return suffix.length;
+			}
+		}
 
-	const suffixes = testSuffixes.find!(suffix => segment.length > suffix.length && segment.endsWith(suffix));
-	return suffixes.length == 0 ? 0 : suffixes[0].length;
+		return 0;
+	}
 }
 
 version (unittest)
@@ -141,44 +176,52 @@ version (unittest)
 	/// The subjects the tests name exist beside the analysed file, as they would in a real project
 	private void assertWithSubjects(string code, string file = __FILE__, size_t line = __LINE__)
 	{
-		import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+		import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, TestLocation, TestProject;
 
-		assertAnalyzerWarningsDMDAt("test.d", code, enabledConfig(), false,
-			["foo/bar.d": "module foo.bar;", "bar.d": "module bar;", "demo.d": "module demo;"], file, line);
+		assertAnalyzerWarningsDMD(code, enabledConfig(), AnalysisPhase.syntax, TestProject("test.d",
+			["foo/bar.d": "module foo.bar;", "bar.d": "module bar;", "demo.d": "module demo;"]),
+				TestLocation(file, line));
 	}
 }
 
 unittest
 {
-	import dscanner.analysis.helpers : assertAnalyzerWarningsDMDAt;
+	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD, TestProject;
+	import dmd.astcodegen : ASTCodegen;
 
-	assertAnalyzerWarningsDMDAt("tests/crate/http/get.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module tests.crate.http.get;
-	}c, enabledConfig());
+	}c, enabledConfig(), AnalysisPhase.syntax,
+		TestProject("tests/crate/http/get.d"));
 
-	assertAnalyzerWarningsDMDAt("test.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module foo.bar_test;
 		import std.stdio;
-	}c, enabledConfig());
+	}c, enabledConfig(), AnalysisPhase.syntax, TestProject("test.d"));
 
-	assertAnalyzerWarningsDMDAt("tests/crate/http/router.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module tests.crate.http.router; /+
-		       ^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Test module `tests.crate.http.router` never imports `crate.http.router`. +/
-	}c, enabledConfig(), false, ["source/crate/http/router.d": "module crate.http.router;"]);
+		       ^^^^^^^^^^^^^^^^^^^^^^^ [warn]: %s +/
+	}c.format(
+		TestImportsSubjectCheck!ASTCodegen.MESSAGE.format("tests.crate.http.router", "crate.http.router"),
+	), enabledConfig(), AnalysisPhase.syntax,
+		TestProject("tests/crate/http/router.d", ["source/crate/http/router.d": "module crate.http.router;"]));
 
-	assertAnalyzerWarningsDMDAt("tests/crate/http/package_.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module tests.crate.http.package_;
-	}c, enabledConfig(), false, ["src/crate/http/other.d": "module crate.http.other;"]);
+	}c, enabledConfig(), AnalysisPhase.syntax,
+		TestProject("tests/crate/http/package_.d", ["src/crate/http/other.d": "module crate.http.other;"]));
 
-	assertAnalyzerWarningsDMDAt("tests/auth.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module tests.auth;
 		import app.auth;
-	}c, enabledConfig(), false, ["source/app/auth.d": "module app.auth;"]);
+	}c, enabledConfig(), AnalysisPhase.syntax, TestProject("tests/auth.d", ["source/app/auth.d": "module app.auth;"]));
 
-	assertAnalyzerWarningsDMDAt("tests/crate/http.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module tests.crate.http; /+
 		       ^^^^^^^^^^^^^^^^ [warn]: Test module `tests.crate.http` never imports `crate.http`. +/
-	}c, enabledConfig(), false, ["src/crate/http/package.d": "module crate.http;"]);
+	}c, enabledConfig(), AnalysisPhase.syntax,
+		TestProject("tests/crate/http.d", ["src/crate/http/package.d": "module crate.http;"]));
 }
 
 unittest

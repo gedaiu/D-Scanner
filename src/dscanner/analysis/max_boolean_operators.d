@@ -8,7 +8,7 @@ import dmd.visitor.transitive;
 import std.format : format;
 
 /// Checks for conditions containing more than a configurable number of `&&` and `||` operators
-extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"max_boolean_operators_check";
@@ -17,31 +17,34 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "Condition has %s boolean operators; the maximum is %s.";
 
 	immutable int maxOperators;
-	private SourceToken[] allTokens;
+	SourceToken[] allTokens;
 
-	extern (D) this(string fileName, bool skipTests = false, int maxOperators = 2)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxOperators = 2)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.maxOperators = maxOperators;
 	}
 
-	mixin VisitKeywordCondition!(AST.IfStatement);
-	mixin VisitKeywordCondition!(AST.WhileStatement);
+	mixin visitKeywordCondition!(AST.IfStatement);
+	mixin visitKeywordCondition!(AST.WhileStatement);
 
-	private template VisitKeywordCondition(NodeType)
+	private template visitKeywordCondition(NodeType)
 	{
 		override void visit(NodeType stmt)
 		{
 			const openingParenthesis = tokenAfter(source, stmt.loc.fileOffset).start;
-			reportIfTooMany(operatorsIn(stmt.condition), parenthesizedRange(source, openingParenthesis));
+			ConditionComplexity(this).reportIfTooMany(ConditionComplexity(this).operatorsIn(stmt.condition),
+				ConditionTokens.parenthesizedRange(source, openingParenthesis));
 			super.visit(stmt);
 		}
 	}
 
 	override void visit(AST.DoStatement stmt)
 	{
-		const openingParenthesis = lastParenthesisOpeningBefore(source, stmt.loc.fileOffset, stmt.endloc.fileOffset);
-		reportIfTooMany(operatorsIn(stmt.condition), parenthesizedRange(source, openingParenthesis));
+		const openingParenthesis = ConditionTokens.lastParenthesisOpeningBefore(source,
+			[stmt.loc.fileOffset, stmt.endloc.fileOffset]);
+		ConditionComplexity(this).reportIfTooMany(ConditionComplexity(this).operatorsIn(stmt.condition),
+			ConditionTokens.parenthesizedRange(source, openingParenthesis));
 		super.visit(stmt);
 	}
 
@@ -49,10 +52,11 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 	{
 		if (stmt.condition !is null)
 		{
-			auto tokens = tokensPast(source, tokenAfter(source, stmt.loc.fileOffset).start);
-			conditionRange(tokens, TOK.semicolon);
+			auto tokens = ConditionTokens.tokensPast(source, tokenAfter(source, stmt.loc.fileOffset).start);
+			ConditionTokens.conditionRange(tokens, TOK.semicolon);
 			tokens.popFront();
-			reportIfTooMany(operatorsIn(stmt.condition), conditionRange(tokens, TOK.semicolon));
+			ConditionComplexity(this).reportIfTooMany(ConditionComplexity(this).operatorsIn(stmt.condition),
+				ConditionTokens.conditionRange(tokens, TOK.semicolon));
 		}
 
 		super.visit(stmt);
@@ -60,42 +64,51 @@ extern (C++) class MaxBooleanOperatorsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CondExp exp)
 	{
-		auto operators = operatorsIn(exp.econd);
-		auto tokens = tokensFrom(source, conditionStart(sourceTokens, operators.leftmostOffset, exp.loc.fileOffset, source));
-		reportIfTooMany(operators, conditionRange(tokens, TOK.question));
+		auto operators = ConditionComplexity(this).operatorsIn(exp.econd);
+		auto tokens = tokensFrom(source,
+			ConditionTokens.conditionStart(ConditionComplexity(this).sourceTokens,
+			operators.leftmostOffset, exp.loc.fileOffset, source));
+		ConditionComplexity(this).reportIfTooMany(operators, ConditionTokens.conditionRange(tokens, TOK.question));
 		super.visit(exp);
 	}
 
-	extern (D) private SourceToken[] sourceTokens()
+	private extern (D) static struct ConditionComplexity
 	{
-		import std.array : array;
+		MaxBooleanOperatorsCheck analyzer;
 
-		if (allTokens.length == 0)
+		SourceToken[] sourceTokens()
 		{
-			allTokens = tokensFrom(source, 0).array;
+			import std.array : array;
+
+			if (analyzer.allTokens.length == 0)
+			{
+				analyzer.allTokens = tokensFrom(analyzer.source, 0).array;
+			}
+
+			return analyzer.allTokens;
 		}
 
-		return allTokens;
-	}
-
-	extern (D) private auto operatorsIn(AST.Expression condition)
-	{
-		auto counter = new BooleanOperatorCounter!AST;
-		counter.leftmostOffset = condition.loc.fileOffset;
-		condition.accept(counter);
-		return counter;
-	}
-
-	extern (D) private void reportIfTooMany(BooleanOperatorCounter!AST operators, size_t[2] range)
-	{
-		if (operators.count > maxOperators)
+		auto operatorsIn(AST.Expression condition)
 		{
-			addErrorMessage(range, KEY, format!MESSAGE(operators.count, maxOperators));
+			auto counter = new BooleanOperatorCounter!AST;
+			counter.leftmostOffset = condition.loc.fileOffset;
+			condition.accept(counter);
+			return counter;
+		}
+
+		void reportIfTooMany(BooleanOperatorCounter!AST operators, size_t[2] range)
+		{
+			if (operators.count <= analyzer.maxOperators)
+			{
+				return;
+			}
+
+			analyzer.addErrorMessage(range, KEY, format!MESSAGE(operators.count, analyzer.maxOperators));
 		}
 	}
 }
 
-extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveVisitor
+extern (C++) private final class BooleanOperatorCounter(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 	import std.algorithm.comparison : min;
@@ -133,115 +146,129 @@ extern (C++) private class BooleanOperatorCounter(AST) : SemanticTimeTransitiveV
 	}
 }
 
-/// Outermost offset at or before `leftmostOffset` where the parentheses are balanced up to `questionOffset`
-private size_t conditionStart(const SourceToken[] allTokens, size_t leftmostOffset, size_t questionOffset, const(char)[] source)
+private struct ConditionTokens
 {
-	import std.algorithm.searching : find;
-	import std.range : assumeSorted, retro;
-
-	size_t[] starts = [leftmostOffset];
-	auto index = allTokens.assumeSorted!"a.start < b.start".lowerBound(SourceToken(TOK.init, leftmostOffset)).length;
-
-	for (; index > 0 && allTokens[index - 1].value == TOK.leftParenthesis; index--)
+	/// Outermost offset at or before `leftmostOffset` where the parentheses are balanced up to `questionOffset`
+	static size_t conditionStart(const SourceToken[] allTokens, size_t leftmostOffset,
+		size_t questionOffset, const(char)[] source)
 	{
-		starts ~= allTokens[index - 1].start;
-	}
+		import std.range : assumeSorted;
 
-	auto balanced = starts.retro.find!(start => isBalanced(source, start, questionOffset));
-	return balanced.empty ? leftmostOffset : balanced.front;
-}
+		const end = allTokens.assumeSorted!"a.start < b.start".lowerBound(SourceToken(TOK.init, leftmostOffset)).length;
+		size_t first = end;
 
-private bool isBalanced(const(char)[] source, size_t from, size_t until)
-{
-	auto tokens = tokensFrom(source, from);
-	int depth;
-
-	for (; !tokens.empty && tokens.front.start < until; tokens.popFront())
-	{
-		depth += nestingChange(tokens.front.value);
-
-		if (depth < 0)
+		while (first > 0 && allTokens[first - 1].value == TOK.leftParenthesis)
 		{
-			return false;
-		}
-	}
-
-	return depth == 0;
-}
-
-/// Byte range of the tokens up to, excluding, the first unnested `terminator`
-private size_t[2] conditionRange(Tokens)(ref Tokens tokens, TOK terminator)
-{
-	size_t[2] range = [tokens.front.start, tokens.front.start];
-	int depth;
-
-	for (; !tokens.empty; tokens.popFront())
-	{
-		const token = tokens.front;
-
-		if (depth == 0 && token.value == terminator)
-		{
-			break;
+			first--;
 		}
 
-		depth += nestingChange(token.value);
-		range[1] = token.end;
-	}
-
-	return range;
-}
-
-/// Offset of the `(` matching the last `)` that starts in `[from, until)`
-private size_t lastParenthesisOpeningBefore(const(char)[] source, size_t from, size_t until)
-{
-	auto tokens = tokensFrom(source, from);
-	size_t[] openings;
-	size_t lastClosedOpening;
-
-	for (; !tokens.empty && tokens.front.start < until; tokens.popFront())
-	{
-		const token = tokens.front;
-
-		if (token.value == TOK.leftParenthesis)
+		foreach (token; allTokens[first .. end])
 		{
-			openings ~= token.start;
+			if (isBalanced(source, [token.start, questionOffset]))
+			{
+				return token.start;
+			}
 		}
 
-		if (token.value == TOK.rightParenthesis)
-		{
-			lastClosedOpening = openings[$ - 1];
-			openings.length--;
-		}
+		return leftmostOffset;
 	}
 
-	return lastClosedOpening;
-}
-
-/// Tokens following the one that starts at `offset`
-private auto tokensPast(const(char)[] source, size_t offset)
-{
-	auto tokens = tokensFrom(source, offset);
-	tokens.popFront();
-	return tokens;
-}
-
-/// Byte range of the tokens between the `(` at `openingOffset` and its matching `)`
-private size_t[2] parenthesizedRange(const(char)[] source, size_t openingOffset)
-{
-	auto tokens = tokensPast(source, openingOffset);
-	return conditionRange(tokens, TOK.rightParenthesis);
-}
-
-private int nestingChange(TOK token)
-{
-	switch (token)
+	static bool isBalanced(const(char)[] source, size_t[2] offsets)
 	{
-	case TOK.leftParenthesis, TOK.leftBracket, TOK.leftCurly:
-		return 1;
-	case TOK.rightParenthesis, TOK.rightBracket, TOK.rightCurly:
-		return -1;
-	default:
-		return 0;
+		int depth;
+
+		auto tokens = tokensFrom(source, offsets[0]);
+
+		for (; !tokens.empty && tokens.front.start < offsets[1]; tokens.popFront())
+		{
+			depth += nestingChange(tokens.front.value);
+
+			if (depth < 0)
+			{
+				return false;
+			}
+		}
+
+		return depth == 0;
+	}
+
+	/// Byte range of the tokens up to, excluding, the first unnested `terminator`
+	static size_t[2] conditionRange(Tokens)(ref Tokens tokens, TOK terminator)
+	{
+		size_t[2] range = [tokens.front.start, tokens.front.start];
+		int depth;
+
+		for (; !tokens.empty; tokens.popFront())
+		{
+			const token = tokens.front;
+
+			if (depth == 0 && token.value == terminator)
+			{
+				break;
+			}
+
+			depth += nestingChange(token.value);
+			range[1] = token.end;
+		}
+
+		return range;
+	}
+
+	/// Offset of the `(` matching the last `)` that starts in `[from, until)`
+	static size_t lastParenthesisOpeningBefore(const(char)[] source, size_t[2] offsets)
+	{
+		import std.container.array : Array;
+
+		Array!size_t openings;
+		size_t lastClosedOpening;
+
+		auto tokens = tokensFrom(source, offsets[0]);
+
+		for (; !tokens.empty && tokens.front.start < offsets[1]; tokens.popFront())
+		{
+			const token = tokens.front;
+
+			if (token.value == TOK.leftParenthesis)
+			{
+				openings.insertBack(token.start);
+			}
+
+			if (token.value == TOK.rightParenthesis)
+			{
+				lastClosedOpening = openings.back;
+				openings.removeBack();
+			}
+		}
+
+		return lastClosedOpening;
+	}
+
+	/// Tokens following the one that starts at `offset`
+	static auto tokensPast(const(char)[] source, size_t offset)
+	{
+		auto tokens = tokensFrom(source, offset);
+		tokens.popFront();
+		return tokens;
+	}
+
+	/// Byte range of the tokens between the `(` at `openingOffset` and its matching `)`
+	static size_t[2] parenthesizedRange(const(char)[] source, size_t openingOffset)
+	{
+		auto tokens = tokensPast(source, openingOffset);
+		return conditionRange(tokens, TOK.rightParenthesis);
+	}
+
+	static int nestingChange(TOK token)
+	{
+		switch (token)
+		{
+		case TOK.leftParenthesis, TOK.leftBracket, TOK.leftCurly:
+			return 1;
+		case TOK.rightParenthesis, TOK.rightBracket, TOK.rightCurly:
+			return -1;
+		default:
+			return 0;
+		}
 	}
 }
 
@@ -249,6 +276,7 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.max_boolean_operators_check = Check.enabled;
@@ -538,9 +566,11 @@ unittest
 		void test()
 		{
 			if (items.any!(item => item.a) && b && c && d) {} /+
-			    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+			    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		MaxBooleanOperatorsCheck!ASTCodegen.MESSAGE.format("3", "2"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void test()
@@ -562,9 +592,11 @@ unittest
 		void test()
 		{
 			for (auto f = () { return x && y; }; a && b && c && d; i++) {} /+
-			                                     ^^^^^^^^^^^^^^^^ [warn]: Condition has 3 boolean operators; the maximum is 2. +/
+			                                     ^^^^^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		MaxBooleanOperatorsCheck!ASTCodegen.MESSAGE.format("3", "2"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		void test()

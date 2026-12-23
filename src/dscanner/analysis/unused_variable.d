@@ -4,14 +4,14 @@
 //          http://www.boost.org/LICENSE_1_0.txt)
 module dscanner.analysis.unused_variable;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
-import std.algorithm : all, canFind, each, endsWith, filter, map;
+import std.algorithm : canFind, endsWith;
 
-/**
- * Checks for unused variables.
- */
 // TODO: many similarities to unused_param.d, maybe refactor into a common base class
-extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
+
+/// Flags unused variable declarations.
+extern (C++) final class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"unused_variable_check";
@@ -27,85 +27,85 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	}
 
 	private alias VarSet = VarInfo[string];
-	private VarSet[] usedVars;
-	private bool inMixin;
-	private bool shouldIgnoreDecls;
-	private bool inFunction;
-	private bool inAggregate;
-	private bool shouldPushScope = true;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		pushScope();
+		super(fileName, testCode);
+		scopes.pushScope();
 	}
 
 	override void visit(AST.FuncDeclaration funcDeclaration)
 	{
-		auto oldInFunction = inFunction;
-		inFunction = true;
+		auto oldInFunction = context.inFunction;
+		context.inFunction = true;
 		super.visit(funcDeclaration);
-		inFunction = oldInFunction;
+		context.inFunction = oldInFunction;
 	}
 
-	mixin VisitAggregate!(AST.ClassDeclaration);
-	mixin VisitAggregate!(AST.StructDeclaration);
-	mixin VisitAggregate!(AST.UnionDeclaration);
-
-	private template VisitAggregate(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.ClassDeclaration, AST.StructDeclaration, AST.UnionDeclaration))
 	{
 		override void visit(NodeType node)
 		{
-			auto oldInFunction = inFunction;
-			auto oldInAggregate = inAggregate;
-			inFunction = false;
-			inAggregate = true;
+			auto oldInFunction = context.inFunction;
+			auto oldInAggregate = context.inAggregate;
+			context.inFunction = false;
+			context.inAggregate = true;
 			super.visit(node);
-			inFunction = oldInFunction;
-			inAggregate = oldInAggregate;
+			context.inFunction = oldInFunction;
+			context.inAggregate = oldInAggregate;
 		}
 	}
 
-	mixin VisitConditional!(AST.ConditionalDeclaration);
-	mixin VisitConditional!(AST.ConditionalStatement);
 
-	private template VisitConditional(NodeType)
+
+	static foreach (NodeType; AliasSeq!(
+		AST.ConditionalDeclaration, AST.ConditionalStatement))
 	{
 		override void visit(NodeType node)
 		{
-			auto previousScopePolicy = shouldPushScope;
-			shouldPushScope = false;
+			auto previousScopePolicy = context.shouldPushScope;
+			context.shouldPushScope = false;
 			super.visit(node);
-			shouldPushScope = previousScopePolicy;
+			context.shouldPushScope = previousScopePolicy;
 		}
 	}
+
+
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
-		if (shouldPushScope)
+		if (context.shouldPushScope)
 		{
-			pushScope();
+			scopes.pushScope();
 		}
 
 		super.visit(compoundStatement);
 
-		if (shouldPushScope)
+		if (context.shouldPushScope)
 		{
-			popScope();
+			reportUnused(scopes.currentScope, KEY, MSG);
+			scopes.popScope();
 		}
 	}
 
 	override void visit(AST.VarDeclaration varDeclaration)
 	{
 		super.visit(varDeclaration);
+		recordDeclaration(varDeclaration);
+	}
 
-		if (varDeclaration.ident)
+	private void recordDeclaration(AST.Dsymbol declaration)
+	{
+		if (!declaration.ident)
 		{
-			string varName = cast(string) varDeclaration.ident.toString();
-			bool isAggregateField = inAggregate && !inFunction;
-			bool ignore = isAggregateField || shouldIgnoreDecls || varName.all!(c => c == '_');
-			currentScope[varName] = VarInfo(varName, identifierRange(varDeclaration.loc.fileOffset, varName), ignore);
+			return;
 		}
+
+		string varName = cast(string) declaration.ident.toString();
+		bool isAggregateField = context.inAggregate && !context.inFunction;
+		bool ignore = isAggregateField || context.shouldIgnoreDecls || isPlaceholderName(varName);
+		scopes.currentScope[varName] = VarInfo(varName, identifierRange(declaration.loc.fileOffset, varName), ignore);
 	}
 
 	override void visit(AST.TypeAArray typeAArray)
@@ -115,23 +115,20 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 		super.visit(typeAArray);
 
 		string assocArrayStr = cast(string) typeAArray.toString();
-		assocArrayStr.split('[')
-			.filter!(key => key.endsWith(']'))
-			.map!(key => key.split(']')[0])
-			.each!(key => markAsUsed(key));
+
+		foreach (key; assocArrayStr.split('['))
+		{
+			if (key.endsWith(']'))
+			{
+				scopes.markAsUsed(key.split(']')[0]);
+			}
+		}
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
 		super.visit(templateDecl);
-
-		if (templateDecl.ident)
-		{
-			string varName = cast(string) templateDecl.ident.toString();
-			bool isAggregateField = inAggregate && !inFunction;
-			bool ignore = isAggregateField || shouldIgnoreDecls || varName.all!(c => c == '_');
-			currentScope[varName] = VarInfo(varName, identifierRange(templateDecl.loc.fileOffset, varName), ignore);
-		}
+		recordDeclaration(templateDecl);
 	}
 
 	override void visit(AST.TypeSArray staticArray)
@@ -143,84 +140,80 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 	{
 		if (identifierExp.ident)
 		{
-			markAsUsed(cast(string) identifierExp.ident.toString());
+			scopes.markAsUsed(cast(string) identifierExp.ident.toString());
 		}
 
 		super.visit(identifierExp);
 	}
 
-	mixin VisitMixin!(AST.MixinExp);
-	mixin VisitMixin!(AST.MixinStatement);
-
-	private template VisitMixin(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.MixinExp, AST.MixinStatement))
 	{
 		override void visit(NodeType node)
 		{
-			inMixin = true;
+			context.inMixin = true;
 			super.visit(node);
-			inMixin = false;
+			context.inMixin = false;
 		}
 	}
 
+
+
 	override void visit(AST.StringExp stringExp)
 	{
-		if (!inMixin)
+		void markNamesInText(VarSet variables, string text)
+		{
+			foreach (name; variables.byKey)
+			{
+				if (text.canFind(name))
+				{
+					scopes.markAsUsed(name);
+				}
+			}
+		}
+
+		if (!context.inMixin)
 		{
 			return;
 		}
 
-		import std.algorithm.iteration : joiner;
-
 		string str = cast(string) stringExp.toStringz();
-		usedVars.map!(scope_ => scope_.byKey)
-			.joiner
-			.filter!(name => canFind(str, name))
-			.each!(name => markAsUsed(name));
+
+		foreach (variables; scopes.usedVars)
+		{
+			markNamesInText(variables, str);
+		}
 	}
 
 	override void visit(AST.TraitsExp traitsExp)
 	{
-		import dmd.dtemplate : isType;
+		auto oldShouldIgnoreDecls = context.shouldIgnoreDecls;
 
-		auto oldShouldIgnoreDecls = shouldIgnoreDecls;
-
-		if (cast(string) traitsExp.ident.toString() == "compiles")
-		{
-			shouldIgnoreDecls = true;
-		}
+		context.shouldIgnoreDecls = context.shouldIgnoreDecls || cast(string) traitsExp.ident.toString() == "compiles";
 
 		super.visit(traitsExp);
-		shouldIgnoreDecls = oldShouldIgnoreDecls;
+		context.shouldIgnoreDecls = oldShouldIgnoreDecls;
 
-		if (traitsExp.args is null)
-		{
-			return;
-		}
-
-		(*traitsExp.args).opSlice().map!(arg => isType(arg))
-			.filter!(type => type !is null)
-			.map!(type => type.isTypeIdentifier())
-			.filter!(typeIdentifier => typeIdentifier !is null)
-			.each!(typeIdentifier => markAsUsed(cast(string) typeIdentifier.toString()));
+		visitTypeArguments!(type => scopes.markAsUsed(cast(string) type.toString()))(traitsExp.args);
 	}
 
 	override void visit(AST.TypeTypeof typeOf)
 	{
-		auto oldShouldIgnoreDecls = shouldIgnoreDecls;
-		shouldIgnoreDecls = true;
+		auto oldShouldIgnoreDecls = context.shouldIgnoreDecls;
+		context.shouldIgnoreDecls = true;
 		super.visit(typeOf);
-		shouldIgnoreDecls = oldShouldIgnoreDecls;
+		context.shouldIgnoreDecls = oldShouldIgnoreDecls;
 	}
 
 	override void visit(AST.TemplateInstance templateInstance)
 	{
-		import dmd.dtemplate : isExpression, isType;
+		import dmd.dtemplate : isExpression;
 
 		super.visit(templateInstance);
 
 		if (templateInstance.name)
 		{
-			markAsUsed(cast(string) templateInstance.name.toString());
+			scopes.markAsUsed(cast(string) templateInstance.name.toString());
 		}
 
 		if (templateInstance.tiargs is null)
@@ -230,60 +223,70 @@ extern (C++) class UnusedVariableCheck(AST) : BaseAnalyzerDmd
 
 		auto argSlice = (*templateInstance.tiargs).opSlice();
 
-		argSlice.map!(arg => arg.isExpression())
-			.filter!(arg => arg !is null)
-			.map!(arg => arg.isIdentifierExp())
-			.filter!(identifierExp => identifierExp !is null)
-			.each!(identifierExp => markAsUsed(cast(string) identifierExp.ident.toString()));
+		foreach (argument; argSlice)
+		{
+			auto expression = argument.isExpression();
+			auto identifier = expression is null ? null : expression.isIdentifierExp();
 
-		argSlice.map!(arg => arg.isType())
-			.filter!(arg => arg !is null)
-			.map!(arg => arg.isTypeIdentifier())
-			.filter!(identifierType => identifierType !is null)
-			.each!(identifierType => markAsUsed(cast(string) identifierType.ident.toString()));
+			if (identifier !is null)
+			{
+				scopes.markAsUsed(cast(string) identifier.ident.toString());
+			}
+		}
+
+		visitTypeArguments!(type => scopes.markAsUsed(cast(string) type.ident.toString()))(templateInstance.tiargs);
 	}
 
-	private extern (D) void markAsUsed(string varName)
+	private static struct DeclarationContext
 	{
-		import std.range : retro;
+		bool inMixin;
+		bool shouldIgnoreDecls;
+		bool inFunction;
+		bool inAggregate;
+		bool shouldPushScope = true;
+	}
 
-		foreach (funcScope; usedVars.retro())
+	DeclarationContext context;
+
+	private extern (D) static struct VariableScopes
+	{
+		VarSet[] usedVars;
+
+		void markAsUsed(string varName)
 		{
-			if (varName in funcScope)
+			import std.range : retro;
+
+			foreach (funcScope; usedVars.retro())
 			{
-				funcScope[varName].isUsed = true;
-				break;
+				if (varName in funcScope)
+				{
+					funcScope[varName].isUsed = true;
+					break;
+				}
 			}
+		}
+
+		@property ref VarSet currentScope()
+		{
+			return usedVars[$ - 1];
+		}
+
+		void pushScope()
+		{
+			// GDC 12 needs an initialized associative array before appending the scope.
+			VarSet newScope;
+			newScope["test"] = VarInfo("test", [0, 0]);
+			usedVars ~= newScope;
+			currentScope.remove("test");
+		}
+
+		void popScope()
+		{
+			usedVars.length--;
 		}
 	}
 
-	@property private extern (D) ref VarSet currentScope()
-	{
-		return usedVars[$ - 1];
-	}
-
-	private void pushScope()
-	{
-		// Error with gdc-12
-		//usedVars ~= new VarSet;
-
-		// Workaround for gdc-12
-		VarSet newScope;
-		newScope["test"] = VarInfo("test", [0, 0]);
-		usedVars ~= newScope;
-		currentScope.remove("test");
-	}
-
-	private void popScope()
-	{
-		import std.format : format;
-
-		currentScope.byValue
-			.filter!(var => !var.isUsed)
-			.each!(var => addErrorMessage(var.range, KEY, MSG.format(var.name)));
-
-		usedVars.length--;
-	}
+	VariableScopes scopes;
 }
 
 @system unittest

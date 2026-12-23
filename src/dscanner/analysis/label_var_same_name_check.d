@@ -4,43 +4,54 @@
 
 module dscanner.analysis.label_var_same_name_check;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dmd.cond : Include;
 import std.conv : to;
 
-/**
- * Checks for labels and variables that have the same name.
- */
-extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
+/// Flags labels that share a name with a variable.
+extern (C++) final class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"label_var_same_name_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	mixin ScopedVisit!(AST.Module);
-	mixin ScopedVisit!(AST.IfStatement);
-	mixin ScopedVisit!(AST.WithStatement);
-	mixin ScopedVisit!(AST.WhileStatement);
-	mixin ScopedVisit!(AST.DoStatement);
-	mixin ScopedVisit!(AST.ForStatement);
-	mixin ScopedVisit!(AST.CaseStatement);
-	mixin ScopedVisit!(AST.ForeachStatement);
-	mixin ScopedVisit!(AST.ForeachRangeStatement);
-	mixin ScopedVisit!(AST.ScopeStatement);
-	mixin ScopedVisit!(AST.FuncAliasDeclaration);
-	mixin ScopedVisit!(AST.CtorDeclaration);
-	mixin ScopedVisit!(AST.DtorDeclaration);
-	mixin ScopedVisit!(AST.InvariantDeclaration);
+	static foreach (NodeType; AliasSeq!(
+		AST.Module, AST.IfStatement, AST.WithStatement, AST.WhileStatement, AST.DoStatement,
+		AST.ForStatement, AST.CaseStatement, AST.ForeachStatement, AST.ForeachRangeStatement,
+		AST.ScopeStatement, AST.FuncAliasDeclaration, AST.CtorDeclaration, AST.DtorDeclaration,
+		AST.InvariantDeclaration))
+	{
+		override void visit(NodeType n)
+		{
+			scopes.pushScope();
+			super.visit(n);
+			scopes.popScope();
+		}
+	}
 
-	mixin FunctionVisit!(AST.FuncDeclaration);
-	mixin FunctionVisit!(AST.TemplateDeclaration);
-	mixin FunctionVisit!(AST.FuncLiteralDeclaration);
+	static foreach (NodeType; AliasSeq!(
+		AST.FuncDeclaration, AST.TemplateDeclaration, AST.FuncLiteralDeclaration))
+	{
+		override void visit(NodeType n)
+		{
+			visitFunctionScope(n);
+		}
+	}
 
-	mixin AggregateVisit!(AST.ClassDeclaration);
-	mixin AggregateVisit!(AST.StructDeclaration);
-	mixin AggregateVisit!(AST.InterfaceDeclaration);
-	mixin AggregateVisit!(AST.UnionDeclaration);
+	static foreach (NodeType; AliasSeq!(
+		AST.ClassDeclaration, AST.StructDeclaration, AST.InterfaceDeclaration, AST.UnionDeclaration))
+	{
+		override void visit(NodeType n)
+		{
+			scopes.pushScope();
+			aggregatePath.pushAggregateName(to!string(n.ident.toString()), n.loc.linnum, n.loc.charnum);
+			super.visit(n);
+			scopes.popScope();
+			aggregatePath.popAggregateName();
+		}
+	}
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
 		super(fileName);
 	}
@@ -52,10 +63,11 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 		// libdparse never saw manifest constants (`enum x = 1;`) as variables
 		const isManifest = (vd.storage_class & STC.manifest) != 0;
 
-		if (!(vd.storage_class & STC.scope_) && !isManifest && !isInLocalFunction)
+		if (!(vd.storage_class & STC.scope_) && !isManifest && !nesting.isInLocalFunction)
 		{
-			auto declarationSite = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum, false, vd.loc.fileOffset);
-			duplicateCheck(declarationSite, false, conditionalDepth > 0);
+			auto declarationSite = Thing(to!string(vd.ident.toChars()), vd.loc.linnum, vd.loc.charnum,
+				isVar: true, offset: vd.loc.fileOffset);
+			DuplicateDeclaration(this).duplicateCheck(declarationSite);
 		}
 
 		super.visit(vd);
@@ -63,8 +75,9 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.LabelStatement ls)
 	{
-		auto declarationSite = Thing(to!string(ls.ident.toChars()), ls.loc.linnum, ls.loc.charnum, false, ls.loc.fileOffset);
-		duplicateCheck(declarationSite, true, conditionalDepth > 0);
+		auto declarationSite = Thing(to!string(ls.ident.toChars()), ls.loc.linnum, ls.loc.charnum,
+			offset: ls.loc.fileOffset);
+		DuplicateDeclaration(this).duplicateCheck(declarationSite);
 		super.visit(ls);
 	}
 
@@ -107,35 +120,31 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 			++conditionalDepth;
 		}
 
-		if (conditionalStatement.ifbody)
+		void visitBranch(AST.Statement branch, scope void delegate(AST.Statement) visitBody)
 		{
-			if (conditionalStatement.elsebody)
+			if (!branch)
 			{
-				pushScope();
+				return;
 			}
 
-			conditionalStatement.ifbody.accept(this);
-
-			if (conditionalStatement.elsebody)
-			{
-				popScope();
-			}
+			visitBody(branch);
 		}
 
-		if (conditionalStatement.elsebody)
+		void scopedBranch(AST.Statement branch)
 		{
-			if (conditionalStatement.condition.inc == Include.no)
-			{
-				pushScope();
-			}
-
-			conditionalStatement.elsebody.accept(this);
-
-			if (conditionalStatement.condition.inc == Include.no)
-			{
-				popScope();
-			}
+			scopes.pushScope();
+			branch.accept(this);
+			scopes.popScope();
 		}
+
+		void sharedBranch(AST.Statement branch)
+		{
+			branch.accept(this);
+		}
+
+		visitBranch(conditionalStatement.ifbody, conditionalStatement.elsebody ? &scopedBranch : &sharedBranch);
+		visitBranch(conditionalStatement.elsebody,
+			conditionalStatement.condition.inc == Include.no ? &scopedBranch : &sharedBranch);
 
 		if (conditionalStatement.condition.isVersionCondition)
 		{
@@ -145,120 +154,40 @@ extern (C++) class LabelVarNameCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.AnonDeclaration ad)
 	{
-		pushScope();
-		pushAggregateName("", ad.loc.linnum, ad.loc.charnum);
+		scopes.pushScope();
+		aggregatePath.pushAggregateName("", ad.loc.linnum, ad.loc.charnum);
 		super.visit(ad);
-		popScope();
-		popAggregateName();
+		scopes.popScope();
+		aggregatePath.popAggregateName();
 	}
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (testCode == TestCode.skip)
 		{
 			return;
 		}
 
-		auto oldIsInFunction = isInFunction;
-		auto oldIsInLocalFunction = isInLocalFunction;
-
-		pushScope();
-
-		if (isInFunction)
-		{
-			isInLocalFunction = true;
-		}
-		else
-			isInFunction = true;
-
-		super.visit(unitTestDecl);
-		popScope();
-
-		isInFunction = oldIsInFunction;
-		isInLocalFunction = oldIsInLocalFunction;
+		visitFunctionScope(unitTestDecl);
 	}
 
 private:
-	extern (D) Thing[string][] stack;
-	int conditionalDepth;
-	extern (D) Thing[] parentAggregates;
-	extern (D) string parentAggregateText;
-	bool isInFunction;
-	bool isInLocalFunction;
+	public int conditionalDepth;
 	enum string KEY = "dscanner.suspicious.label_var_same_name";
 
-	template FunctionVisit(NodeType)
+	extern (D) void visitFunctionScope(Node)(Node node)
 	{
-		override void visit(NodeType n)
-		{
-			auto oldIsInFunction = isInFunction;
-			auto oldIsInLocalFunction = isInLocalFunction;
+		auto oldIsInFunction = nesting.isInFunction;
+		scope (success) nesting.isInFunction = oldIsInFunction;
+		auto oldIsInLocalFunction = nesting.isInLocalFunction;
+		scope (success) nesting.isInLocalFunction = oldIsInLocalFunction;
 
-			pushScope();
+		scopes.pushScope();
 
-			if (isInFunction)
-			{
-				isInLocalFunction = true;
-			}
-			else
-				isInFunction = true;
-
-			super.visit(n);
-			popScope();
-
-			isInFunction = oldIsInFunction;
-			isInLocalFunction = oldIsInLocalFunction;
-		}
-	}
-
-	template AggregateVisit(NodeType)
-	{
-		override void visit(NodeType n)
-		{
-			pushScope();
-			pushAggregateName(to!string(n.ident.toString()), n.loc.linnum, n.loc.charnum);
-			super.visit(n);
-			popScope();
-			popAggregateName();
-		}
-	}
-
-	template ScopedVisit(NodeType)
-	{
-		override void visit(NodeType n)
-		{
-			pushScope();
-			super.visit(n);
-			popScope();
-		}
-	}
-
-	extern (D) void duplicateCheck(const Thing id, bool fromLabel, bool isConditional)
-	{
-		import std.range : retro;
-
-		size_t i;
-
-		foreach (s; retro(stack))
-		{
-			string fqn = parentAggregateText ~ id.name;
-			const(Thing)* declarationSite = fqn in s;
-
-			if (declarationSite is null)
-			{
-				currentScope[fqn] = Thing(fqn, id.line, id.column, !fromLabel);
-			}
-			else if (i != 0 || !isConditional)
-			{
-				immutable thisKind = fromLabel ? "Label" : "Variable";
-				immutable otherKind = declarationSite.isVar ? "variable" : "label";
-				auto msg = thisKind ~ " \"" ~ fqn ~ "\" has the same name as a "
-					~ otherKind ~ " defined on line " ~ to!string(declarationSite.line) ~ ".";
-				addErrorMessage([id.offset, id.offset + id.name.length], KEY, msg);
-			}
-
-			++i;
-		}
+		nesting.isInLocalFunction |= nesting.isInFunction;
+		nesting.isInFunction = true;
+		super.visit(node);
+		scopes.popScope();
 	}
 
 	extern (D) static struct Thing
@@ -270,44 +199,106 @@ private:
 		size_t offset;
 	}
 
-	extern (D) ref currentScope() @property
+	extern (D) static struct AggregatePath
 	{
-		return stack[$ - 1];
-	}
+		Thing[] parentAggregates;
+		string parentAggregateText;
 
-	extern (D) void pushScope()
-	{
-		stack.length++;
-	}
-
-	extern (D) void popScope()
-	{
-		stack.length--;
-	}
-
-	extern (D) void pushAggregateName(string name, size_t line, size_t column)
-	{
-		parentAggregates ~= Thing(name, line, column);
-		updateAggregateText();
-	}
-
-	extern (D) void popAggregateName()
-	{
-		parentAggregates.length -= 1;
-		updateAggregateText();
-	}
-
-	extern (D) void updateAggregateText()
-	{
-		import std.algorithm : map;
-		import std.array : join;
-
-		if (parentAggregates.length)
+		void pushAggregateName(string name, size_t line, size_t column)
 		{
-			parentAggregateText = parentAggregates.map!(a => a.name).join(".") ~ ".";
+			parentAggregates ~= Thing(name, line, column);
+			updateAggregateText();
 		}
-		else
-			parentAggregateText = "";
+
+		void popAggregateName()
+		{
+			parentAggregates.length -= 1;
+			updateAggregateText();
+		}
+
+		void updateAggregateText()
+		{
+			import std.array : join;
+
+			if (parentAggregates.length)
+			{
+				auto names = new string[parentAggregates.length];
+
+				foreach (index, aggregate; parentAggregates)
+				{
+					names[index] = aggregate.name;
+				}
+
+				parentAggregateText = names.join(".") ~ ".";
+			}
+			else
+				parentAggregateText = "";
+		}
+	}
+
+	public AggregatePath aggregatePath;
+
+	extern (D) static struct DeclarationScopes
+	{
+		Thing[string][] stack;
+
+		ref currentScope() @property
+		{
+			return stack[$ - 1];
+		}
+
+		void pushScope()
+		{
+			stack.length++;
+		}
+
+		void popScope()
+		{
+			stack.length--;
+		}
+	}
+
+	public DeclarationScopes scopes;
+
+	static struct FunctionNesting
+	{
+		bool isInFunction;
+		bool isInLocalFunction;
+	}
+
+	public FunctionNesting nesting;
+
+	extern (D) static struct DuplicateDeclaration
+	{
+		LabelVarNameCheck analyzer;
+
+		void duplicateCheck(const Thing id)
+		{
+			import std.range : retro;
+
+			size_t i;
+
+			foreach (s; retro(analyzer.scopes.stack))
+			{
+				string fqn = analyzer.aggregatePath.parentAggregateText ~ id.name;
+				const(Thing)* declarationSite = fqn in s;
+
+				if (declarationSite is null)
+				{
+					analyzer.scopes.currentScope[fqn] = Thing(fqn, id.line, id.column, id.isVar);
+				}
+				else if (i != 0 || analyzer.conditionalDepth == 0)
+				{
+					immutable thisKind = id.isVar ? "Variable" : "Label";
+					immutable otherKind = declarationSite.isVar ? "variable" : "label";
+					auto msg = thisKind ~ " \"" ~ fqn ~ "\" has the same name as a "
+						~ otherKind ~ " defined on line " ~ to!string(declarationSite.line) ~ ".";
+					analyzer.addErrorMessage([id.offset, id.offset + id.name.length], KEY, msg);
+				}
+
+				++i;
+			}
+		}
 	}
 }
 

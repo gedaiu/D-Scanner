@@ -11,10 +11,8 @@ import dscanner.analysis.helpers;
 import dmd.dsymbol;
 import std.string : format;
 
-/**
- * Checks for redundant attributes. At the moment only visibility attributes.
- */
-extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
+/// Flags repeated visibility attributes.
+extern(C++) final class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"redundant_attributes_check";
 	alias visit = BaseAnalyzerDmd.visit;
@@ -27,7 +25,7 @@ extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	template ScopedVisit(NodeType)
+	template scopedVisit(NodeType)
 	{
 		override void visit(NodeType n)
 		{
@@ -38,14 +36,14 @@ extern(C++) class RedundantAttributesCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	mixin ScopedVisit!(AST.StructDeclaration);
-	mixin ScopedVisit!(AST.ClassDeclaration);
-	mixin ScopedVisit!(AST.InterfaceDeclaration);
-	mixin ScopedVisit!(AST.UnionDeclaration);
-	mixin ScopedVisit!(AST.StaticIfCondition);
-	mixin ScopedVisit!(AST.StaticIfDeclaration);
-	mixin ScopedVisit!(AST.TemplateDeclaration);
-	mixin ScopedVisit!(AST.ConditionalDeclaration);
+	mixin scopedVisit!(AST.StructDeclaration);
+	mixin scopedVisit!(AST.ClassDeclaration);
+	mixin scopedVisit!(AST.InterfaceDeclaration);
+	mixin scopedVisit!(AST.UnionDeclaration);
+	mixin scopedVisit!(AST.StaticIfCondition);
+	mixin scopedVisit!(AST.StaticIfDeclaration);
+	mixin scopedVisit!(AST.TemplateDeclaration);
+	mixin scopedVisit!(AST.ConditionalDeclaration);
 
 	override void visit(AST.VisibilityDeclaration vd)
 	{

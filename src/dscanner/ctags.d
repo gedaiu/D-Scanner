@@ -6,6 +6,7 @@
 module dscanner.ctags;
 
 import dparse.parser;
+import dscanner.utils : TagParser, readSizedFile;
 import dparse.lexer;
 import dparse.ast;
 import dparse.rollback_allocator;
@@ -17,61 +18,24 @@ import std.conv;
 import std.typecons;
 import containers.ttree;
 import std.string;
-import std.functional : toDelegate;
 
-/**
- * Prints CTAGS information to the given file.
- * Includes metadata according to exuberant format used by Vim.
- * Params:
- *     output = the file that Exuberant TAGS info is written to
- *     fileNames = tags will be generated from these files
- */
+/// Writes Exuberant Ctags entries for `fileNames` to `output`.
 void printCtags(File output, string[] fileNames)
 {
 	TTree!string tags;
-	LexerConfig config;
-	StringCache cache = StringCache(StringCache.defaultBucketCount);
+	auto parser = TagParser(StringCache(StringCache.defaultBucketCount));
 
 	foreach (fileName; fileNames)
 	{
+		auto bytes = fileName == "stdin" ? readTagInput() : readSizedFile(File(fileName));
+
+		if (!bytes.length && fileName != "stdin")
+		{
+			continue;
+		}
+
 		RollbackAllocator rba;
-
-		ubyte[] bytes;
-
-		if (fileName == "stdin")
-		{
-			File f = std.stdio.stdin;
-			immutable stepSize = 4096;
-			ubyte[] buffer = uninitializedArray!(ubyte[])(stepSize);
-
-			while (true)
-			{
-				auto dataRead = f.rawRead(buffer[$ - stepSize .. $]);
-
-				if (dataRead.length < stepSize)
-				{
-					bytes = buffer[0 .. $ - (stepSize - dataRead.length)];
-					break;
-				}
-
-				buffer.length += stepSize;
-			}
-		}
-		else
-		{
-			File f = File(fileName);
-
-			if (f.size == 0)
-			{
-				continue;
-			}
-
-			bytes = uninitializedArray!(ubyte[])(to!size_t(f.size));
-			f.rawRead(bytes);
-		}
-
-		auto tokens = getTokensForParser(bytes, config, &cache);
-		Module m = parseModule(tokens.array, fileName, &rba, toDelegate(&doNothing));
+		auto m = parser.parse(bytes, fileName, rba);
 
 		auto printer = new CTagsPrinter(&tags);
 		printer.fileName = fileName;
@@ -83,13 +47,28 @@ void printCtags(File output, string[] fileNames)
 	tags[].copy(output.lockingTextWriter);
 }
 
+private ubyte[] readTagInput()
+{
+	File f = std.stdio.stdin;
+	immutable stepSize = 4096;
+	ubyte[] buffer = uninitializedArray!(ubyte[])(stepSize);
+
+	while (true)
+	{
+		auto dataRead = f.rawRead(buffer[$ - stepSize .. $]);
+
+		if (dataRead.length < stepSize)
+		{
+			return buffer[0 .. $ - (stepSize - dataRead.length)];
+		}
+
+		buffer.length += stepSize;
+	}
+}
+
 private:
 
-/// States determining how an access modifier affects tags when traversing the
-/// AST.
-/// The assumption is that there are fewer AST nodes and patterns that affects
-/// the whole scope.
-/// Therefor the default was chosen to be Reset.
+/// Controls whether an access modifier survives the return from an AST node.
 enum AccessState
 {
 	Reset, /// when ascending the AST reset back to the previous access.
@@ -97,29 +76,6 @@ enum AccessState
 }
 
 alias ContextType = Tuple!(string, "c", string, "access");
-
-void doNothing(string, size_t, size_t, string, bool)
-{
-}
-
-string paramsToString(Dec)(const Dec dec)
-{
-	import dparse.formatter : Formatter;
-
-	auto app = appender!string();
-	auto formatter = new Formatter!(typeof(app))(app);
-
-	static if (is(Dec == FunctionDeclaration) || is(Dec == Constructor))
-	{
-		formatter.format(dec.parameters);
-	}
-	else static if (is(Dec == TemplateDeclaration))
-	{
-		formatter.format(dec.templateParameters);
-	}
-
-	return app.data;
-}
 
 final class CTagsPrinter : ASTVisitor
 {
@@ -166,7 +122,7 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const TemplateDeclaration dec)
 	{
-		auto params = paramsToString(dec);
+		auto params = CTagsPrinter.paramsToString(dec);
 
 		tagLines.insert("%s\t%s\t%d;\"\tT\tline:%d%s%s\tsignature:%s\n".format(dec.name.text,
 				fileName, dec.name.line, dec.name.line, context.c, context.access, params));
@@ -178,7 +134,7 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const FunctionDeclaration dec)
 	{
-		auto params = paramsToString(dec);
+		auto params = CTagsPrinter.paramsToString(dec);
 
 		tagLines.insert("%s\t%s\t%d;\"\tf\tline:%d%s%s\tsignature:%s\n".format(dec.name.text,
 				fileName, dec.name.line, dec.name.line, context.c, context.access, params));
@@ -186,7 +142,7 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const Constructor dec)
 	{
-		auto params = paramsToString(dec);
+		auto params = CTagsPrinter.paramsToString(dec);
 
 		tagLines.insert("this\t%s\t%d;\"\tf\tline:%d%s\tsignature:%s%s\n".format(fileName,
 				dec.line, dec.line, context.c, params, context.access));
@@ -249,8 +205,9 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const AutoDeclaration dec)
 	{
-		foreach (i; dec.parts.map!(a => a.identifier))
+		foreach (part; dec.parts)
 		{
+			const i = part.identifier;
 			tagLines.insert("%s\t%s\t%d;\"\tv\tline:%d%s%s\n".format(i.text,
 					fileName, i.line, i.line, context.c, context.access));
 		}
@@ -308,11 +265,7 @@ final class CTagsPrinter : ASTVisitor
 
 	override void visit(const Unittest dec)
 	{
-		// skipping symbols inside a unit test to not clutter the ctags file
-		// with "temporary" symbols.
-		// TODO when phobos have a unittest library investigate how that could
-		// be used to describe the tests.
-		// Maybe with UDA's to give the unittest a "name".
+		// Omit declarations local to a unittest from the tags file.
 	}
 
 	override void visit(const AliasDeclaration dec)
@@ -352,4 +305,23 @@ final class CTagsPrinter : ASTVisitor
 	TTree!string* tagLines;
 	ContextType context;
 	AccessState accessSt;
+
+	static string paramsToString(Dec)(const Dec dec)
+	{
+		import dparse.formatter : Formatter;
+
+		auto app = appender!string();
+		auto formatter = new Formatter!(typeof(app))(app);
+
+		static if (is(Dec == FunctionDeclaration) || is(Dec == Constructor))
+		{
+			formatter.format(dec.parameters);
+		}
+		else static if (is(Dec == TemplateDeclaration))
+		{
+			formatter.format(dec.templateParameters);
+		}
+
+		return app.data;
+	}
 }

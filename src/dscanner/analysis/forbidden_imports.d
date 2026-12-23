@@ -3,7 +3,7 @@ module dscanner.analysis.forbidden_imports;
 import dscanner.analysis.base;
 
 /// Checks for imports of modules or packages listed in a configurable list
-extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"forbidden_imports_check";
@@ -11,21 +11,20 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.forbidden_imports";
 	enum string MESSAGE = "Import of `%s` is forbidden.";
 
-	private string[][] forbiddenImports;
+	string[][] forbiddenImports;
 
-	extern (D) this(string fileName, bool skipTests = false, string forbiddenImports = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string forbiddenImports = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array, split;
-		import std.string : strip;
+		import std.array : split;
 
-		super(fileName, skipTests);
-		this.forbiddenImports = forbiddenImports
-			.splitter(',')
-			.map!strip
-			.filter!"a.length"
-			.map!(entry => entry.split('.'))
-			.array;
+		super(fileName, testCode);
+		const paths = configuredNames(forbiddenImports);
+		this.forbiddenImports.length = paths.length;
+
+		foreach (index, path; paths)
+		{
+			this.forbiddenImports[index] = path.split('.');
+		}
 	}
 
 	override void visit(AST.StaticForeachDeclaration declaration)
@@ -36,12 +35,14 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.Import imported)
 	{
-		import std.algorithm.searching : any, startsWith;
+		import std.algorithm.searching : startsWith;
 		import std.array : join;
 		import std.format : format;
 		import dscanner.analysis.source_range : qualifiedNameEnd;
 
 		string[] path;
+
+		path.reserve(imported.packages.length + 1);
 
 		foreach (package_; imported.packages)
 		{
@@ -51,10 +52,16 @@ extern (C++) class ForbiddenImportsCheck(AST) : BaseAnalyzerDmd
 		path ~= imported.id.toString().idup;
 		const modulePath = path.join(".");
 
-		if (forbiddenImports.any!(forbidden => path.startsWith(forbidden)))
+		foreach (forbidden; forbiddenImports)
 		{
+			if (!path.startsWith(forbidden))
+			{
+				continue;
+			}
+
 			const start = imported.loc.fileOffset;
 			addErrorMessage([start, qualifiedNameEnd(source, start)], KEY, MESSAGE.format(modulePath));
+			break;
 		}
 	}
 }

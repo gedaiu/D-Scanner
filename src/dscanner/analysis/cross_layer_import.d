@@ -1,30 +1,31 @@
 module dscanner.analysis.cross_layer_import;
 
 import dscanner.analysis.base;
-import std.algorithm : all, any, filter, map, sort, startsWith;
-import std.array : array, join, split;
+import std.algorithm : canFind, count, sort, startsWith;
+import std.array : appender, join, split;
 import std.format : format;
 import std.json : JSONType, JSONValue, parseJSON;
 
 /// Enforces the module layering declared in a layers.json: a layer imports only what its entry lists
-extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"cross_layer_import_check";
 
 	enum string KEY = "dscanner.style.cross_layer_import";
 	enum string FORBIDDEN_IMPORT_MESSAGE = "`%s` may not import `%s`. Its layers.json entry allows: %s.";
-	enum string UNLISTED_MESSAGE = "`%s` has no entry in layers.json, so it may import nothing. Give it one, or move the code into a module that has one.";
+	enum string UNLISTED_MESSAGE = "`%s` has no entry in layers.json, so it may import nothing. Give it "
+		~ "one, or move the code into a module that has one.";
 
-	private Layers layers;
-	private LayerScope moduleScope;
-	private bool isGoverned;
-	private uint testDepth;
+	Layers layers;
+	LayerScope moduleScope;
+	bool isGoverned;
+	uint testDepth;
 
-	extern (D) this(string fileName, bool skipTests = false, string layersFile = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string layersFile = "")
 	{
-		super(fileName, skipTests);
-		layers = loadLayers(layersFile.length ? layersFile : findLayersFile(fileName));
+		super(fileName, testCode);
+		layers = LayerConfiguration.loadLayers(layersFile.length ? layersFile : findLayersFile(fileName));
 	}
 
 	override void visit(AST.Module moduleDeclaration)
@@ -48,8 +49,7 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ConditionalDeclaration conditional)
 	{
-		auto versionCondition = conditional.condition ? conditional.condition.isVersionCondition() : null;
-		const isTestOnly = versionCondition && versionCondition.ident && versionCondition.ident.toString() == "unittest";
+		const isTestOnly = isUnittestCondition(conditional);
 		testDepth += isTestOnly;
 		visitDeclarations(conditional.decl);
 		testDepth -= isTestOnly;
@@ -58,12 +58,14 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 
 	extern (D) private void visitDeclarations(AST.Dsymbols* declarations)
 	{
-		if (declarations)
+		if (!declarations)
 		{
-			foreach (declaration; (*declarations)[])
-			{
-				declaration.accept(this);
+			return;
 		}
+
+		foreach (declaration; (*declarations)[])
+		{
+			declaration.accept(this);
 			}
 	}
 
@@ -78,13 +80,15 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 
 		string[] path;
 
+		path.reserve(imported.packages.length + 1);
+
 		foreach (package_; imported.packages)
 		{
 			path ~= package_.toString().idup;
 		}
 
 		const target = (path ~ imported.id.toString().idup).join(".");
-		const message = violationMessage(target);
+		const message = LayerViolation(this).violationMessage(target);
 
 		if (message.length)
 		{
@@ -92,52 +96,68 @@ extern (C++) class CrossLayerImportCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	extern (D) private string violationMessage(string target)
+	private extern (D) static struct LayerViolation
 	{
-		if (!layers.isFirstParty(target))
+		CrossLayerImportCheck analyzer;
+
+		string violationMessage(string target)
 		{
-			return null;
+			if (!analyzer.layers.isFirstParty(target))
+			{
+				return null;
+			}
+
+			if (analyzer.moduleScope.layer is null)
+			{
+				return UNLISTED_MESSAGE.format(analyzer.moduleScope.moduleName);
+			}
+
+			auto allowed = analyzer.moduleScope.allowed(analyzer.testDepth);
+
+			if (isWithin(target, analyzer.moduleScope.layer) || LayerPattern.isAllowedLayer(target, allowed))
+			{
+				return null;
+			}
+
+			return FORBIDDEN_IMPORT_MESSAGE.format(analyzer.moduleScope.layer, target,
+				allowed.length ? allowed.join(", ") : "nothing");
 		}
-
-		if (moduleScope.layer is null)
-		{
-			return UNLISTED_MESSAGE.format(moduleScope.moduleName);
-		}
-
-		auto allowed = moduleScope.allowed(testDepth > 0);
-
-		if (isWithin(target, moduleScope.layer) || allowed.any!(entry => isWithin(target, entry)))
-		{
-			return null;
-		}
-
-		return FORBIDDEN_IMPORT_MESSAGE.format(moduleScope.layer, target, allowed.length ? allowed.join(", ") : "nothing");
 	}
 }
 
 /// One layer's permissions: what it may import, and what its tests may also import
 struct LayerEntry
 {
+	/// Layers available to production code.
 	string[] imports;
+
+	/// Additional layers available in tests.
 	string[] tests;
 }
 
 /// The layer a module belongs to, with each `*` bound to the module's own segment
 struct LayerScope
 {
+	/// Qualified name of the importing module.
 	string moduleName;
+
+	/// Layer selected for the importing module.
 	string layer;
+
+	/// Import permissions associated with that layer.
 	LayerEntry entry;
 
-	string[] allowed(bool inTest) const
+	/// Returns the imports permitted in the current test scope.
+	string[] allowed(size_t testDepth) const
 	{
-		return (entry.imports ~ (inTest ? entry.tests : [])).dup;
+		return (entry.imports ~ (testDepth > 0 ? entry.tests : [])).dup;
 	}
 }
 
 /// The parsed layers.json: package roots, each mapping layer patterns to their entries
 struct Layers
 {
+	/// Layer definitions keyed by package and layer pattern.
 	LayerEntry[string][string] packages;
 
 	/// The governed package root containing `moduleName`, or null
@@ -154,6 +174,7 @@ struct Layers
 		return null;
 	}
 
+	/// Tests whether the target belongs to a configured package.
 	bool isFirstParty(string target) const
 	{
 		return packageOf(target).length > 0;
@@ -164,55 +185,80 @@ struct Layers
 	{
 		const entries = packages[packageOf(moduleName)];
 		auto moduleSegments = moduleName.split(".");
-		auto matching = entries.keys.filter!(pattern => segmentsMatch(pattern.split("."), moduleSegments)).array;
+		auto matching = appender!(string[])();
 
-		if (matching.length == 0)
+		foreach (pattern; entries.keys)
+		{
+			if (LayerPattern.segmentsMatch(pattern.split("."), moduleSegments))
+			{
+				matching.put(pattern);
+			}
+		}
+
+		if (matching.data.length == 0)
 		{
 			return LayerScope(moduleName);
 		}
 
-		auto best = matching.sort!((a, b) => specificity(a) > specificity(b)).front;
-		return LayerScope(moduleName, boundLayer(best, moduleSegments), LayerEntry(entries[best].imports.dup, entries[best].tests.dup));
+		auto best = matching.data.sort!((a, b) => LayerPattern.specificity(a) > LayerPattern.specificity(b)).front;
+		return LayerScope(moduleName, LayerPattern.boundLayer(best, moduleSegments),
+			LayerEntry(entries[best].imports.dup, entries[best].tests.dup));
 	}
 }
 
-private bool segmentsMatch(string[] patternSegments, string[] moduleSegments)
+private struct LayerPattern
 {
-	if (patternSegments.length > moduleSegments.length)
+	static bool isAllowedLayer(string target, const string[] allowed)
 	{
+		foreach (entry; allowed)
+		{
+			if (isWithin(target, entry))
+			{
+				return true;
+			}
+		}
+
 		return false;
 	}
 
-	foreach (index, segment; patternSegments)
+	static bool segmentsMatch(string[] patternSegments, string[] moduleSegments)
 	{
-		if (segment != "*" && segment != moduleSegments[index])
+		if (patternSegments.length > moduleSegments.length)
 		{
 			return false;
-	}
 		}
 
-	return true;
-}
-
-private long specificity(string pattern)
-{
-	auto segments = pattern.split(".");
-	return segments.length * 1000 - segments.filter!(segment => segment == "*").array.length;
-}
-
-private string boundLayer(string pattern, string[] moduleSegments)
-{
-	auto segments = pattern.split(".");
-
-	foreach (index, ref segment; segments)
-	{
-		if (segment == "*")
+		foreach (index, segment; patternSegments)
 		{
-			segment = moduleSegments[index];
-	}
+			if (segment != "*" && segment != moduleSegments[index])
+			{
+				return false;
 		}
+			}
 
-	return segments.join(".");
+		return true;
+	}
+
+	static long specificity(string pattern)
+	{
+		auto segments = pattern.split(".");
+		return segments.length * 1000 - segments.count("*");
+	}
+
+	static string boundLayer(string pattern, string[] moduleSegments)
+	{
+		auto segments = pattern.split(".");
+
+		foreach (index, ref segment; segments)
+		{
+			if (segment == "*")
+			{
+				segment = moduleSegments[index];
+		}
+			}
+
+		return segments.join(".");
+	}
 }
 
 /// True when `name` is the module or package `base`, or sits underneath it
@@ -249,23 +295,78 @@ string findLayersFile(string fileName)
 	}
 }
 
-private Layers loadLayers(string file)
+private struct LayerConfiguration
 {
-	import std.file : readText;
-
-	__gshared Layers[string] cache;
-
-	if (file is null)
+	static Layers loadLayers(string file)
 	{
-		return Layers.init;
+		import std.file : readText;
+
+		if (file is null)
+		{
+			return Layers.init;
+		}
+
+		__gshared Layers[string] cache;
+
+		if (auto cached = file in cache)
+		{
+			return *cached;
+		}
+
+		return cache[file] = parseLayers(readText(file), file);
 	}
 
-	if (auto cached = file in cache)
+	static string[] unknownLayerKeys(JSONValue object, string[] allowed)
 	{
-		return *cached;
+		auto unknown = appender!(string[])();
+
+		foreach (key; object.object.keys)
+		{
+			if (!allowed.canFind(key))
+			{
+				unknown.put(key);
+			}
+		}
+
+		return unknown.data;
 	}
 
-	return cache[file] = parseLayers(readText(file), file);
+	static LayerEntry parseEntry(JSONValue entry, string where)
+	{
+		import std.exception : enforce;
+
+		if (entry.type == JSONType.array)
+		{
+			return LayerEntry(stringList(entry, where));
+		}
+
+		enforce(entry.type == JSONType.object, where ~ " must be a list, or an object with `imports`/`tests`");
+		auto unknownKeys = unknownLayerKeys(entry, ["imports", "tests"]);
+		enforce(unknownKeys.length == 0, format!"%s has unknown key(s) %-(%s, %)"(where, unknownKeys));
+
+		auto imports = "imports" in entry.object;
+		auto tests = "tests" in entry.object;
+		return LayerEntry(imports ? stringList(*imports, where ~ ".imports") : null,
+			tests ? stringList(*tests, where ~ ".tests") : null);
+	}
+
+	static string[] stringList(JSONValue list, string where)
+	{
+		import std.exception : enforce;
+
+		const message = where ~ " must be a list of module names";
+		enforce(list.type == JSONType.array, message);
+		const items = list.array;
+		auto names = new string[items.length];
+
+		foreach (index, item; items)
+		{
+			enforce(item.type == JSONType.string, message);
+			names[index] = item.str;
+		}
+
+		return names;
+	}
 }
 
 /// Parses layers.json, throwing on any shape that would silently check less than it says
@@ -275,8 +376,9 @@ Layers parseLayers(string json, string file = "layers.json")
 
 	auto document = parseJSON(json);
 	enforce(document.type == JSONType.object, file ~ ": expected an object at the top level");
-	auto unknownKeys = document.object.keys.filter!(key => key != "layers").array;
-	enforce(unknownKeys.length == 0, format!"%s: unknown top-level key(s) %-(%s, %); only `layers` is read"(file, unknownKeys));
+	auto unknownKeys = LayerConfiguration.unknownLayerKeys(document, ["layers"]);
+	enforce(unknownKeys.length == 0,
+		format!"%s: unknown top-level key(s) %-(%s, %); only `layers` is read"(file, unknownKeys));
 
 	Layers layers;
 	auto packages = "layers" in document.object;
@@ -288,48 +390,26 @@ Layers parseLayers(string json, string file = "layers.json")
 
 	enforce(packages.type == JSONType.object, file ~ ": `layers` must map package roots to their layers");
 
-	foreach (root, entries; packages.object)
+	void readLayer(string root, JSONValue entries)
 	{
-		enforce(entries.type == JSONType.object, format!"%s: `layers.%s` must map module patterns to entries"(file, root));
+		enforce(entries.type == JSONType.object,
+			format!"%s: `layers.%s` must map module patterns to entries"(file, root));
 		LayerEntry[string] parsed;
 
 		foreach (pattern, entry; entries.object)
 		{
-			parsed[pattern] = parseEntry(entry, format!"%s: `layers.%s.%s`"(file, root, pattern));
+			parsed[pattern] = LayerConfiguration.parseEntry(entry, format!"%s: `layers.%s.%s`"(file, root, pattern));
 		}
 
 		layers.packages[root] = parsed;
 	}
 
-	return layers;
-}
-
-private LayerEntry parseEntry(JSONValue entry, string where)
-{
-	import std.exception : enforce;
-
-	if (entry.type == JSONType.array)
+	foreach (root, entries; packages.object)
 	{
-		return LayerEntry(stringList(entry, where));
+		readLayer(root, entries);
 	}
 
-	enforce(entry.type == JSONType.object, where ~ " must be a list, or an object with `imports`/`tests`");
-	auto unknownKeys = entry.object.keys.filter!(key => key != "imports" && key != "tests").array;
-	enforce(unknownKeys.length == 0, format!"%s has unknown key(s) %-(%s, %)"(where, unknownKeys));
-
-	auto imports = "imports" in entry.object;
-	auto tests = "tests" in entry.object;
-	return LayerEntry(imports ? stringList(*imports, where ~ ".imports") : null,
-		tests ? stringList(*tests, where ~ ".tests") : null);
-}
-
-private string[] stringList(JSONValue list, string where)
-{
-	import std.exception : enforce;
-
-	enforce(list.type == JSONType.array && list.array.all!(item => item.type == JSONType.string),
-		where ~ " must be a list of module names");
-	return list.array.map!(item => item.str).array;
+	return layers;
 }
 
 unittest
@@ -353,11 +433,12 @@ unittest
 
 	assert(layers.packageOf("app.web.routes") == "app");
 	assert(layers.packageOf("application.web") is null);
-	assert(layers.scopeFor("app.jobs.lib.queue") == LayerScope("app.jobs.lib.queue", "app.jobs.lib", LayerEntry(["app.core", "app.shared"])));
+	assert(layers.scopeFor("app.jobs.lib.queue") == LayerScope("app.jobs.lib.queue",
+		"app.jobs.lib", LayerEntry(["app.core", "app.shared"])));
 	assert(layers.scopeFor("app.jobs.review.score").layer == "app.jobs.review");
 	assert(layers.scopeFor("app.cli").layer is null);
-	assert(layers.scopeFor("app.web.routes").allowed(true) == ["app.core", "app.mock"]);
-	assert(layers.scopeFor("app.web.routes").allowed(false) == ["app.core"]);
+	assert(layers.scopeFor("app.web.routes").allowed(1) == ["app.core", "app.mock"]);
+	assert(layers.scopeFor("app.web.routes").allowed(0) == ["app.core"]);
 }
 
 unittest
@@ -366,6 +447,7 @@ unittest
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
 	import std.file : deleteme, remove, write;
 	import std.stdio : stderr;
+	import dmd.astcodegen : ASTCodegen;
 
 	const layersFile = deleteme ~ "-layers.json";
 	write(layersFile, `{"layers": {"app": {
@@ -393,7 +475,7 @@ unittest
 		import std.stdio;
 		import vibe.http.server;
 		import app.jobs.review; /+
-		       ^^^^^^^^^^^^^^^ [warn]: `app.web` may not import `app.jobs.review`. Its layers.json entry allows: app.core. +/
+		       ^^^^^^^^^^^^^^^ [warn]: %s +/
 		unittest
 		{
 			import app.mock.store;
@@ -402,17 +484,23 @@ unittest
 		void handler()
 		{
 			import app.mock.store; /+
-			       ^^^^^^^^^^^^^^ [warn]: `app.web` may not import `app.mock.store`. Its layers.json entry allows: app.core. +/
+			       ^^^^^^^^^^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		CrossLayerImportCheck!ASTCodegen.FORBIDDEN_IMPORT_MESSAGE.format("app.web", "app.jobs.review", "app.core"),
+		CrossLayerImportCheck!ASTCodegen.FORBIDDEN_IMPORT_MESSAGE.format("app.web", "app.mock.store", "app.core"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		module app.jobs.review.score;
 		import app.jobs.review.rules;
 		import app.core;
 		import app.jobs.merge; /+
-		       ^^^^^^^^^^^^^^ [warn]: `app.jobs.review` may not import `app.jobs.merge`. Its layers.json entry allows: app.core. +/
-	}c, sac);
+		       ^^^^^^^^^^^^^^ [warn]: %s +/
+	}c.format(
+		CrossLayerImportCheck!ASTCodegen.FORBIDDEN_IMPORT_MESSAGE.format("app.jobs.review",
+			"app.jobs.merge", "app.core"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		module app.core.model;
@@ -424,8 +512,10 @@ unittest
 		module app.cli;
 		import std.stdio;
 		import app.core; /+
-		       ^^^^^^^^ [warn]: `app.cli` has no entry in layers.json, so it may import nothing. Give it one, or move the code into a module that has one. +/
-	}c, sac);
+		       ^^^^^^^^ [warn]: %s +/
+	}c.format(
+		CrossLayerImportCheck!ASTCodegen.UNLISTED_MESSAGE.format("app.cli"),
+	), sac);
 
 	stderr.writeln("Unittest for CrossLayerImportCheck passed.");
 }

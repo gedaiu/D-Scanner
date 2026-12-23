@@ -3,10 +3,11 @@ module dscanner.analysis.mismatched_args;
 import dscanner.analysis.base;
 import dscanner.analysis.source_range : extentOf;
 import std.format : format;
+import std.algorithm : countUntil;
 import dmd.arraytypes : ArgumentLabels;
 
 /// Checks for mismatched argument and parameter names
-extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"mismatched_args_check";
@@ -14,19 +15,19 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 	private enum string KEY = "dscanner.confusing.argument_parameter_mismatch";
 	private enum string MSG = "Argument %d is named '%s', but this is the name of parameter %d";
 
-	private string[][string] funcsWithParams;
-	private bool inFunction;
+	string[][string] funcsWithParams;
+	bool inFunction;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module moduleNode)
 	{
 		import dmd.astcodegen : ASTCodegen;
 
-		auto argVisitor = new ParameterVisitor!(ASTCodegen)(fileName, skipTests);
+		auto argVisitor = new ParameterVisitor!(ASTCodegen)(fileName, testCode);
 		argVisitor.visit(moduleNode);
 		funcsWithParams = argVisitor.funcsWithParams;
 
@@ -52,55 +53,47 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 		}
 
 		auto namedArgsPositions = getNamedArgsPositions(callExpr.names, funcName);
-		string[] args;
+		auto args = new string[callExpr.arguments.length];
 
-		foreach (int idx, arg; *callExpr.arguments)
+		foreach (index, arg; *callExpr.arguments)
 		{
-			if (auto identifier = arg.isIdentifierExp())
+			auto identifier = arg.isIdentifierExp();
+
+			if (identifier is null)
 			{
-				if (identifier.ident)
-				{
-					if ((idx in namedArgsPositions) is null)
-					{
-						args ~= cast(string) identifier.ident.toString();
-					}
-					else
-						args ~= "";
-				}
-				else
-				{
-					return;
-				}
+				continue;
 			}
-			else
+
+			if (identifier.ident is null)
 			{
-				args ~= "";
+				return;
+			}
+
+			if (index !in namedArgsPositions)
+			{
+				args[index] = cast(string) identifier.ident.toString();
 			}
 		}
 
 		foreach_reverse (argIdx, arg; args)
 		{
-			foreach_reverse (paramIdx, param; funcsWithParams[funcName])
+			const parameters = funcsWithParams[funcName];
+			const paramIdx = lastParameterIndex(parameters, arg);
+
+			if (paramIdx == parameters.length || argIdx == paramIdx)
 			{
-				if (arg == param)
-				{
-					if (argIdx == paramIdx)
-					{
-						break;
-					}
-
-					addErrorMessage(extentOf(source, (*callExpr.arguments)[argIdx]), KEY,
-						MSG.format(argIdx + 1, arg, paramIdx + 1));
-
-					return;
-				}
+				continue;
 			}
+
+			addErrorMessage(extentOf(source, (*callExpr.arguments)[argIdx]), KEY,
+				MSG.format(argIdx + 1, arg, paramIdx + 1));
+			return;
 		}
 	}
 
-	private extern (D) bool[int] getNamedArgsPositions(ArgumentLabels* labels, string funcName)
+	private extern (D) bool[size_t] getNamedArgsPositions(ArgumentLabels* labels, string funcName)
 	{
-		bool[int] namedArgsPositions;
+		bool[size_t] namedArgsPositions;
 
 		if (labels is null || (funcName in funcsWithParams) is null)
 		{
@@ -119,84 +112,95 @@ extern (C++) class MismatchedArgumentCheck(AST) : BaseAnalyzerDmd
 			}
 
 			string argName = cast(string) name.toString();
-			int idx;
-
-			for (idx = 0; idx < funcParams.length; idx++)
-			{
-				if (funcParams[idx] == argName)
-				{
-					break;
-			}
-				}
-
-			namedArgsPositions[idx] = true;
+			const index = funcParams.countUntil(argName);
+			namedArgsPositions[index < 0 ? funcParams.length : index] = true;
 		}
 
 		return namedArgsPositions;
 	}
 }
 
-extern (C++) class ParameterVisitor(AST) : BaseAnalyzerDmd
+private size_t lastParameterIndex(const string[] parameters, string name)
+{
+	foreach_reverse (index, parameter; parameters)
+	{
+		if (parameter == name)
+		{
+			return index;
+		}
+	}
+
+	return parameters.length;
+}
+
+/// Collects parameter names by function for comparison with call arguments.
+extern (C++) final class ParameterVisitor(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 
 	public string[][string] funcsWithParams;
-	private string currentFunc;
-	private bool ignoreCurrentFunc;
-	private bool inFunction;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		if (inFunction)
+		if (functionScope.inFunction)
 		{
 			return;
 		}
 
-		inFunction = true;
+		functionScope.inFunction = true;
 		super.visit(templateDecl);
 	}
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		if (inFunction)
+		if (functionScope.inFunction)
 		{
 			return;
 		}
 
-		inFunction = true;
-		string lastFunc = currentFunc;
-		currentFunc = cast(string) funcDecl.ident.toString();
-		funcsWithParams[currentFunc] = [];
+		functionScope.inFunction = true;
+		string lastFunc = functionScope.currentFunc;
+		scope (success) functionScope.currentFunc = lastFunc;
+		functionScope.currentFunc = cast(string) funcDecl.ident.toString();
+		funcsWithParams[functionScope.currentFunc] = [];
 
-		bool ignoreLast = ignoreCurrentFunc;
-		ignoreCurrentFunc = false;
+		bool ignoreLast = functionScope.ignoreCurrentFunc;
+		scope (success) functionScope.ignoreCurrentFunc = ignoreLast;
+		functionScope.ignoreCurrentFunc = false;
 
 		super.visit(funcDecl);
 
-		if (ignoreCurrentFunc)
+		if (functionScope.ignoreCurrentFunc)
 		{
-			funcsWithParams.remove(currentFunc);
+			funcsWithParams.remove(functionScope.currentFunc);
 		}
 
-		ignoreCurrentFunc = ignoreLast;
-		currentFunc = lastFunc;
 	}
 
 	override void visit(AST.Parameter parameter)
 	{
 		if (parameter.ident is null)
 		{
-			ignoreCurrentFunc = true;
+			functionScope.ignoreCurrentFunc = true;
 			return;
 		}
 
-		funcsWithParams[currentFunc] ~= cast(string) parameter.ident.toString();
+		funcsWithParams[functionScope.currentFunc] ~= cast(string) parameter.ident.toString();
 	}
+
+	private static struct FunctionScope
+	{
+		string currentFunc;
+		bool ignoreCurrentFunc;
+		bool inFunction;
+	}
+
+	FunctionScope functionScope;
 }
 
 unittest

@@ -13,17 +13,8 @@ import std.conv : to;
 import std.string : format;
 import std.typecons : Tuple, tuple;
 
-/**
- * Checks for duplicated code in conditional and logical expressions.
- * $(UL
- * $(LI If statements whose "then" block is the same as the "else" block)
- * $(LI || and && expressions where the left and right are the same)
- * $(LI == and != expressions where the left and right are the same)
- * $(LI >, <, >=, and <= expressions where the left and right are the same)
- * $(LI Assignments where the left and right are the same)
- * )
- */
-extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
+/// Flags identical branches, repeated operands in logical or comparison expressions, and self-assignment.
+extern (C++) final class IfElseSameCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"if_else_same_check";
@@ -37,15 +28,26 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 	private enum ASSIGN_KEY = "dscanner.bugs.self_assignment";
 	private enum ASSIGN_MESSAGE = "Left side of assignment operation is identical to the right side.";
 
-	private bool inAssignment = false;
+	bool inAssignment = false;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.IfStatement ifStatement)
 	{
+		/// End offset of a statement: its closing brace, or its `;`.
+		size_t statementEnd(AST.Statement statement)
+		{
+			if (auto scopeStatement = statement.isScopeStatement())
+			{
+				return scopeStatement.endloc.fileOffset + 1;
+			}
+
+			return findToken(source, statement.loc.fileOffset, TOK.semicolon).end;
+		}
+
 		super.visit(ifStatement);
 
 		if (ifStatement.ifbody is null || ifStatement.elsebody is null)
@@ -86,19 +88,24 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 		handleBinaryExpression(logicalExpr);
 	}
 
-	/// End offset of a statement: its closing brace, or its `;`.
-	extern (D) private size_t statementEnd(AST.Statement statement)
-	{
-		if (auto scopeStatement = statement.isScopeStatement())
-		{
-			return scopeStatement.endloc.fileOffset + 1;
-		}
-
-		return findToken(source, statement.loc.fileOffset, TOK.semicolon).end;
-	}
-
 	private void handleBinaryExpression(AST.BinExp expr)
 	{
+		Tuple!(string, string) getErrorInfo(EXP op)
+		{
+			switch (op)
+			{
+			case EXP.orOr:
+				return tuple(LOGICAL_EXP_KEY, LOGICAL_EXP_MESSAGE.format("or"));
+			case EXP.andAnd:
+				return tuple(LOGICAL_EXP_KEY, LOGICAL_EXP_MESSAGE.format("and"));
+			case EXP.question:
+				return tuple(ASSIGN_KEY, ASSIGN_MESSAGE);
+			default:
+				assert(0);
+			}
+
+		}
+
 		auto expr1 = to!string(toChars(expr.e1));
 		auto expr2 = to!string(toChars(expr.e2));
 
@@ -109,21 +116,6 @@ extern (C++) class IfElseSameCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	private extern (D) Tuple!(string, string) getErrorInfo(EXP op)
-	{
-		switch (op)
-		{
-		case EXP.orOr:
-			return tuple(LOGICAL_EXP_KEY, LOGICAL_EXP_MESSAGE.format("or"));
-		case EXP.andAnd:
-			return tuple(LOGICAL_EXP_KEY, LOGICAL_EXP_MESSAGE.format("and"));
-		case EXP.question:
-			return tuple(ASSIGN_KEY, ASSIGN_MESSAGE);
-		default:
-			assert(0);
-		}
-
-	}
 }
 
 unittest
@@ -144,7 +136,7 @@ unittest
 			else
 				person = "bobrick"; /* same */ /+
 ^^^^^^^^^^^^^^^^^^^^^^^ [warn]: 'Else' branch is identical to 'Then' branch. +/
-			// note: above ^^^ line spans over multiple lines, so it starts at start of line, since we don't have any way to test this here
+			// The marker starts at column one because its range spans lines.
 			// look at the tests using 1-wide tab width for accurate visuals.
 
 			if (person == "unknown") // ok

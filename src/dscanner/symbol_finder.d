@@ -8,12 +8,13 @@ module dscanner.symbol_finder;
 import std.stdio : File;
 import dparse.lexer;
 import dparse.parser;
+import dscanner.utils : TagParser;
 import dparse.ast;
 import dparse.rollback_allocator;
 import std.stdio;
 import std.file : isFile;
-import std.functional : toDelegate;
 
+/// Prints declarations matching a symbol in the selected files.
 void findDeclarationOf(File output, string symbolName, string[] fileNames)
 {
 	findDeclarationOf((string fileName, size_t line, size_t column)
@@ -25,18 +26,10 @@ void findDeclarationOf(File output, string symbolName, string[] fileNames)
 /// Delegate that gets called every time a declaration gets found
 alias OutputHandler = void delegate(string fileName, size_t line, size_t column);
 
-/// Finds all declarations of a symbol in the given fileNames and calls a handler on every occurence.
-/// Params:
-///   output = Callback which gets called when a declaration is found
-///   symbolName = Symbol name to search for
-///   fileNames = An array of file names which might contain stdin to read from stdin
+/// Calls `output` for each matching declaration in `fileNames`, where `stdin` designates standard input.
 void findDeclarationOf(scope OutputHandler output, string symbolName, string[] fileNames)
 {
-	import std.array : uninitializedArray, array;
-	import std.conv : to;
-
-	LexerConfig config;
-	StringCache cache = StringCache(StringCache.defaultBucketCount);
+	auto parser = TagParser(StringCache(StringCache.defaultBucketCount));
 	auto visitor = new FinderVisitor(output, symbolName);
 
 	foreach (fileName; fileNames)
@@ -44,28 +37,17 @@ void findDeclarationOf(scope OutputHandler output, string symbolName, string[] f
 		File f = fileName == "stdin" ? std.stdio.stdin : File(fileName);
 		assert(fileName == "stdin" || isFile(fileName));
 
-		if (f.size == 0)
+		parser.visitFile(fileName, f, (Module m, ubyte[])
 		{
-			continue;
-		}
-
-		auto bytes = uninitializedArray!(ubyte[])(to!size_t(f.size));
-		f.rawRead(bytes);
-		auto tokens = getTokensForParser(bytes, config, &cache);
-		RollbackAllocator rba;
-		Module m = parseModule(tokens.array, fileName, &rba, toDelegate(&doNothing));
-		visitor.fileName = fileName;
-		visitor.visit(m);
+			visitor.fileName = fileName;
+			visitor.visit(m);
+		});
 	}
 }
 
 private:
 
-void doNothing(string, size_t, size_t, string, bool)
-{
-}
-
-class FinderVisitor : ASTVisitor
+final class FinderVisitor : ASTVisitor
 {
 	this(OutputHandler output, string symbolName)
 	{
@@ -82,38 +64,43 @@ class FinderVisitor : ASTVisitor
 
 	override void visit(const EnumDeclaration dec)
 	{
-		if (dec.name.text == symbolName)
+		if (dec.name.text != symbolName)
 		{
-			output(fileName, dec.name.line, dec.name.column);
+			return;
 		}
+
+		output(fileName, dec.name.line, dec.name.column);
 	}
 
 	override void visit(const AnonymousEnumMember member)
 	{
-		if (member.name.text == symbolName)
+		if (member.name.text != symbolName)
 		{
-			output(fileName, member.name.line, member.name.column);
+			return;
 		}
+
+		output(fileName, member.name.line, member.name.column);
 	}
 
 	override void visit(const EnumMember member)
 	{
-		if (member.name.text == symbolName)
+		if (member.name.text != symbolName)
 		{
-			output(fileName, member.name.line, member.name.column);
+			return;
 		}
+
+		output(fileName, member.name.line, member.name.column);
 	}
 
 	override void visit(const AliasDeclaration dec)
 	{
-		if (dec.declaratorIdentifierList !is null)
+		auto names = dec.declaratorIdentifierList;
+
+		foreach (ident; names is null ? null : names.identifiers)
 		{
-			foreach (ident; dec.declaratorIdentifierList.identifiers)
+			if (ident.text == symbolName)
 			{
-				if (ident.text == symbolName)
-				{
-					output(fileName, ident.line, ident.column);
-				}
+				output(fileName, ident.line, ident.column);
 			}
 		}
 
@@ -129,10 +116,12 @@ class FinderVisitor : ASTVisitor
 
 	override void visit(const Declarator dec)
 	{
-		if (dec.name.text == symbolName)
+		if (dec.name.text != symbolName)
 		{
-			output(fileName, dec.name.line, dec.name.column);
+			return;
 		}
+
+		output(fileName, dec.name.line, dec.name.column);
 	}
 
 	override void visit(const AutoDeclaration ad)

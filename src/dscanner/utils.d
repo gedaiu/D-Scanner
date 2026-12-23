@@ -10,7 +10,19 @@ import std.path: isValidPath;
 
 import dmd.astbase : ASTBase;
 import dmd.parse : Parser;
+import dparse.ast : Module;
+import dparse.lexer : LexerConfig, StringCache;
+import dparse.rollback_allocator : RollbackAllocator;
 import dmd.astcodegen;
+
+/// Selects where to read source text.
+enum InputSource
+{
+	/// Read from the supplied path.
+	file,
+	/// Read from standard input.
+	standardInput
+}
 
 unittest
 {
@@ -19,9 +31,9 @@ unittest
 	assert(encoded[] == cast(ubyte[]) "hi!");
 }
 
-unittest
+version (unittest)
+private BOM[] acceptedEncodings()
 {
-	import std.algorithm : all, filter;
 	import std.encoding : bomTable;
 	import std.exception : collectException;
 	import std.traits : EnumMembers;
@@ -32,12 +44,25 @@ unittest
 		return collectException!EncodingException(processBOM(bytes, "")) is null;
 	}
 
-	assert(accepted(BOM.none));
-	assert(accepted(BOM.utf8));
-	assert([EnumMembers!BOM].filter!(bom => bom != BOM.none && bom != BOM.utf8)
-		.all!(bom => !accepted(bom)));
+	auto encodings = appender!(BOM[]);
+
+	foreach (bom; [EnumMembers!BOM])
+	{
+		if (accepted(bom))
+		{
+			encodings.put(bom);
+		}
+	}
+
+	return encodings.data;
 }
 
+unittest
+{
+	assert(acceptedEncodings() == [BOM.none, BOM.utf8]);
+}
+
+/// Reads source bytes and handles a leading byte order mark.
 ubyte[] readFile(string fileName)
 {
 	if (fileName == "stdin")
@@ -73,6 +98,7 @@ private void processBOM(ref ubyte[] sourceCode, string fname)
 	sourceCode = sourceCode[bs.sequence.length .. $];
 }
 
+/// Reads source bytes from standard input.
 ubyte[] readStdin()
 {
 	auto sourceCode = appender!(ubyte[])();
@@ -95,6 +121,7 @@ ubyte[] readStdin()
 	return bytes;
 }
 
+/// Writes complete file contents using a temporary file.
 void writeFileSafe(string filename, scope const(ubyte)[] content)
 {
 	import std.file : copy, PreserveAttributes, remove, write;
@@ -108,10 +135,12 @@ void writeFileSafe(string filename, scope const(ubyte)[] content)
 	remove(tempName);
 }
 
+/// Expands source arguments into paths to D files.
 string[] expandArgs(string[] args)
 {
 	import std.file : isFile, FileException, dirEntries, SpanMode;
-	import std.algorithm.iteration : map;
+	import std.algorithm.iteration : filter, map;
+	import std.array : array;
 	import std.algorithm.searching : endsWith, canFind;
 	import std.path : dirSeparator;
 
@@ -123,32 +152,43 @@ string[] expandArgs(string[] args)
 		return isFile(path).ifThrown!FileException(errorHandler: false);
 	}
 
-	string[] rVal;
-
-	if (args.length == 1)
+	bool isSourceFile(string path)
 	{
-		args ~= ".";
+		const hasSourceExtension = path.endsWith(".d", ".di");
+		return isFileSafe(path) && hasSourceExtension && !path.canFind(dirSeparator ~ '.');
 	}
 
-	foreach (arg; args[1 .. $])
+	import std.array : appender;
+
+	auto pathsFound = appender!(string[]);
+
+	void collectDirectory(string directory)
+	{
+		foreach (entry; dirEntries(directory, SpanMode.breadth))
+		{
+			if (isSourceFile(entry.name))
+			{
+				pathsFound.put(entry.name);
+			}
+		}
+	}
+
+	const paths = args.length == 1 ? ["."] : args[1 .. $];
+
+	pathsFound.reserve(paths.length);
+
+	foreach (arg; paths)
 	{
 		if (arg == "stdin" || isFileSafe(arg))
 		{
-			rVal ~= arg;
+			pathsFound.put(arg);
+			continue;
 		}
-		else
-			foreach (item; dirEntries(arg, SpanMode.breadth).map!(a => a.name))
-			{
-				if (isFileSafe(item) && (item.endsWith(`.d`) || item.endsWith(`.di`)) && !item.canFind(dirSeparator ~ '.'))
-				{
-					rVal ~= item;
-				}
-				else
-					continue;
-			}
+
+		collectDirectory(arg);
 	}
 
-	return rVal;
+	return pathsFound.data;
 }
 
 package bool isSubpathOf(in string potentialSubPath, in string base)
@@ -167,8 +207,6 @@ in(base.isValidPath && potentialSubPath.isValidPath)
 		base.absoluteNormalizedPath()
 	);
 
-	// No '..' in the relative paths means that potentialSubPath
-	// is actually a descendant of base
 	return !relative.canFind("..");
 }
 
@@ -182,7 +220,8 @@ unittest
 	assert(!"/abc/efg/../kel".isSubpathOf(base));
 }
 
-private bool areSamePath(in string path1, in string path2)
+/// Compares absolute paths after resolving relative components.
+bool areSamePath(in string path1, in string path2)
 in(path1.isValidPath && path2.isValidPath)
 {
 	return path1.absoluteNormalizedPath() == path2.absoluteNormalizedPath();
@@ -202,23 +241,9 @@ package string absoluteNormalizedPath(in string path)
 	return path.absolutePath().buildNormalizedPath();
 }
 
-/**
- * Allows to build access chains of class members as done with the $(D ?.) operator
- * in other languages. In the chain, any $(D null) member that is a class instance
- * or that returns one, has for effect to shortcut the complete evaluation.
- *
- * This function is copied from
- * https://gitlab.com/basile.b/iz/-/blob/18f5c1e78a89edae9f7bd9c2d8e7e0c152f56696/import/iz/sugar.d#L1543
- * to avoid adding additional dependencies.
- * Any change made to this copy should also be applied to the origin.
- *
- * Params:
- *      M = The class type of the chain entry point.
- *
- * Bugs:
- *      Assigning a member only works with $(D unwrap).
- *
- */
+// Upstream: https://gitlab.com/basile.b/iz/-/blob/18f5c1e78a89edae9f7bd9c2d8e7e0c152f56696/import/iz/sugar.d#L1543
+
+/// Short-circuits class member access on null. Use `unwrap` for assignment.
 struct SafeAccess(M)
 if (is(M == class))
 {
@@ -226,14 +251,7 @@ if (is(M == class))
 
 	@disable this();
 
-	/**
-	 * Instantiate.
-	 *
-	 * Params:
-	 *      m = An instance of the entry point type. It is usually only
-	 *      $(D null) when the constructor is used internally, to build
-	 *      the chain.
-	 */
+	/// Starts a member access chain at `m`.
 	this(M m)
 	{
 		this.m = m;
@@ -305,58 +323,127 @@ if (is(M == class))
 /// General usage
 @safe unittest
 {
-	class LongLineOfIdent3{int value; void setValue(int v) @safe{value = v;}}
-	class LongLineOfIdent2{LongLineOfIdent3 longLineOfIdent3;}
-	class LongLineOfIdent1{LongLineOfIdent2 longLineOfIdent2;}
-	class Root {LongLineOfIdent1 longLineOfIdent1;}
+	final class Leaf
+	{
+		int value;
 
-	SafeAccess!Root sar = SafeAccess!Root(new Root);
-	// without the SafeAccess we would receive a SIGSEGV here
-	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setValue(0xDEADBEEF);
+		void incrementBy(int amount) @safe
+		{
+			value += amount;
+		}
+	}
 
-	const LongLineOfIdent3 leaf = sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3;
+	final class Branch
+	{
+		Leaf leaf;
+
+		this(Leaf child) @safe
+		{
+			leaf = child;
+		}
+	}
+
+	final class Trunk
+	{
+		Branch branch;
+
+		this(Branch child) @safe
+		{
+			branch = child;
+		}
+	}
+
+	final class Root
+	{
+		Trunk trunk;
+
+		this(Trunk child) @safe
+		{
+			trunk = child;
+		}
+	}
+
+	auto tree = safeAccess(new Root(null));
+	auto missingBranch = tree.trunk.branch;
+	auto missingLeaf = missingBranch.leaf;
+	missingLeaf.incrementBy(0xDEADBEEF);
+	const Leaf leaf = missingLeaf;
 	assert(leaf is null);
 
-	// checks that forwarding actually works
-	sar.m.longLineOfIdent1 = new LongLineOfIdent1;
-	sar.m.longLineOfIdent1.longLineOfIdent2 = new LongLineOfIdent2;
-	sar.m.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3 = new LongLineOfIdent3;
-
-	sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.setValue(42);
-	assert(sar.longLineOfIdent1.longLineOfIdent2.longLineOfIdent3.unwrap.value == 42);
+	tree.unwrap.trunk = new Trunk(new Branch(new Leaf));
+	auto branch = tree.trunk.branch;
+	auto presentLeaf = branch.leaf;
+	presentLeaf.incrementBy(42);
+	assert(presentLeaf.unwrap.value == 42);
 }
 
-/**
- * IFTI helper for $(D SafeAccess).
- *
- * Returns:
- *      $(D m) with the ability to safely access its members that are class
- *      instances.
- */
+/// Returns: A null-safe member access chain rooted at `m`.
 auto ref safeAccess(M)(M m)
 {
 	return SafeAccess!M(m);
 }
 
-/**
- * Return the module name from a ModuleDeclaration instance with the following format: `foo.bar.module`
- */
+/// Returns: The dotted module name, or an empty string for a missing declaration.
 const(char[]) getModuleName(ASTCodegen.ModuleDeclaration *mdptr)
 {
 	import std.array : array, join;
 
-	if (mdptr !is null)
+	if (mdptr is null)
 	{
-		import std.algorithm : map;
-		ASTCodegen.ModuleDeclaration md = *mdptr;
-		
-		if (md.packages.length != 0)
-		{
-			return join(md.packages.map!(e => e.toString()).array ~ md.id.toString().dup, ".");
-		}
-		else
-			return md.id.toString(); 
+		return "";
 	}
 
-	return "";
+	import std.algorithm : map;
+	ASTCodegen.ModuleDeclaration md = *mdptr;
+
+	if (md.packages.length != 0)
+	{
+		auto segments = new const(char)[][md.packages.length + 1];
+
+		foreach (index, identifier; md.packages)
+		{
+			segments[index] = identifier.toString();
+		}
+
+		segments[$ - 1] = md.id.toString();
+		return join(segments, ".").idup;
+	}
+
+	return md.id.toString();
+}
+
+package struct TagParser
+{
+	StringCache cache;
+
+	void visitFile(string fileName, File file, scope void delegate(Module, ubyte[]) visit)
+	{
+		auto bytes = readSizedFile(file);
+
+		if (!bytes.length)
+		{
+			return;
+		}
+
+		RollbackAllocator allocator;
+		visit(parse(bytes, fileName, allocator), bytes);
+	}
+
+	Module parse(ubyte[] bytes, string fileName, ref RollbackAllocator allocator)
+	{
+		import dparse.lexer : getTokensForParser;
+		import dparse.parser : parseModule;
+
+		static void ignoreMessage(string, size_t, size_t, string, bool) {}
+
+		auto tokens = getTokensForParser(bytes, LexerConfig.init, &cache);
+		return parseModule(tokens, fileName, &allocator, &ignoreMessage);
+	}
+}
+
+package ubyte[] readSizedFile(File file)
+{
+	auto bytes = uninitializedArray!(ubyte[])(to!size_t(file.size));
+	file.rawRead(bytes);
+	return bytes;
 }

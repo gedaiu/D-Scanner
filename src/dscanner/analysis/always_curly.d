@@ -5,8 +5,10 @@
 module dscanner.analysis.always_curly;
 
 import dscanner.analysis.base;
+import dscanner.analysis.source_range : statementEnd;
 
-extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
+/// Reports control statement bodies that lack braces.
+extern (C++) final class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"always_curly_check";
@@ -14,34 +16,26 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 	private enum string KEY = "dscanner.style.always_curly";
 	private enum string MESSAGE_POSTFIX = " must be follow by a BlockStatement aka. { }";
 
-	private bool hasCurlyBraces;
-	private bool inCurlyStatement;
-	private bool isBraceOnOwnLine;
-
 	///
-	extern (D) this(string fileName, bool skipTests = false, bool isBraceOnOwnLine = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string braceStyle = "")
 	{
-		super(fileName, skipTests);
-		this.isBraceOnOwnLine = isBraceOnOwnLine;
+		super(fileName, testCode);
+		braces.isBraceOnOwnLine = braceStyle == "allman";
 	}
 
-	mixin VisitBraceStatement!(AST.IfStatement, "if");
-	mixin VisitBraceStatement!(AST.ForStatement, "for");
-	mixin VisitBraceStatement!(AST.ForeachStatement, "foreach");
-	mixin VisitBraceStatement!(AST.ForeachRangeStatement, "foreach");
-	mixin VisitBraceStatement!(AST.WhileStatement, "while");
-	mixin VisitBraceStatement!(AST.DoStatement, "do");
-	mixin VisitBraceStatement!(AST.Catch, "catch");
+	mixin visitBraceStatement!(AST.IfStatement, "if");
+	mixin visitBraceStatement!(AST.ForStatement, "for");
+	mixin visitBraceStatement!(AST.ForeachStatement, "foreach");
+	mixin visitBraceStatement!(AST.ForeachRangeStatement, "foreach");
+	mixin visitBraceStatement!(AST.WhileStatement, "while");
+	mixin visitBraceStatement!(AST.DoStatement, "do");
+	mixin visitBraceStatement!(AST.Catch, "catch") catchVisitor;
 
-	private template VisitBraceStatement(NodeType, string nodeName)
+	private template visitBraceStatement(NodeType, string nodeName)
 	{
 		override void visit(NodeType node)
 		{
-			auto oldHasCurlyBraces = hasCurlyBraces;
-			auto oldInCurlyStatement = inCurlyStatement;
-			hasCurlyBraces = false;
-			inCurlyStatement = true;
-			super.visit(node);
+			braces.withBraceContext(() => super.visit(node));
 
 			static if (is(NodeType == AST.IfStatement))
 				auto stmtBody = node.ifbody;
@@ -50,23 +44,21 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 			else
 				auto stmtBody = node._body;
 
-			if (!isBlock(stmtBody))
+			if (!BraceReplacement.isBlock(stmtBody))
 			{
 				auto msg = nodeName ~ MESSAGE_POSTFIX;
 
-				addErrorMessage(bodyRange(stmtBody), KEY, msg, [braceFix(stmtBody)]);
+				addErrorMessage(BraceReplacement(this).bodyRange(stmtBody), KEY, msg,
+					[BraceReplacement(this).braceFix(stmtBody)]);
 			}
-
-			hasCurlyBraces = oldHasCurlyBraces;
-			inCurlyStatement = oldInCurlyStatement;
 		}
 	}
 
 	override void visit(AST.CompoundStatement cs)
 	{
-		if (inCurlyStatement)
+		if (braces.inCurlyStatement)
 		{
-			hasCurlyBraces = true;
+			braces.hasCurlyBraces = true;
 		}
 
 		super.visit(cs);
@@ -74,26 +66,20 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TryCatchStatement tryCatchStatement)
 	{
-		auto oldHasCurlyBraces = hasCurlyBraces;
-		auto oldInCurlyStatement = inCurlyStatement;
-		hasCurlyBraces = false;
-		inCurlyStatement = true;
-
-		checkStatement(tryCatchStatement._body, "try");
-
-		hasCurlyBraces = oldHasCurlyBraces;
-		inCurlyStatement = oldInCurlyStatement;
+		BraceDiagnostic(this).visitTryBody(tryCatchStatement._body);
 
 		foreach (catchStatement; *tryCatchStatement.catches)
 		{
-			visit(catchStatement);
+			catchVisitor.visit(catchStatement);
 		}
 	}
 
 	override void visit(AST.TryFinallyStatement tryFinallyStatement)
 	{
-		auto oldHasCurlyBraces = hasCurlyBraces;
-		auto oldInCurlyStatement = inCurlyStatement;
+		auto oldHasCurlyBraces = braces.hasCurlyBraces;
+		scope (success) braces.hasCurlyBraces = oldHasCurlyBraces;
+		auto oldInCurlyStatement = braces.inCurlyStatement;
+		scope (success) braces.inCurlyStatement = oldInCurlyStatement;
 
 		if (tryFinallyStatement._body.isTryCatchStatement())
 		{
@@ -101,176 +87,116 @@ extern (C++) class AlwaysCurlyCheck(AST) : BaseAnalyzerDmd
 		}
 		else
 		{
+			BraceDiagnostic(this).visitTryBody(tryFinallyStatement._body);
+		}
+
+		braces.hasCurlyBraces = false;
+		braces.inCurlyStatement = true;
+		BraceDiagnostic(this).checkStatement(tryFinallyStatement.finalbody, "finally");
+	}
+
+	private extern (D) static struct BraceContext
+	{
+		bool hasCurlyBraces;
+		bool inCurlyStatement;
+		bool isBraceOnOwnLine;
+
+		void withBraceContext(scope void delegate() visitBody)
+		{
+			auto oldHasCurlyBraces = hasCurlyBraces;
+			scope (success) hasCurlyBraces = oldHasCurlyBraces;
+			auto oldInCurlyStatement = inCurlyStatement;
+			scope (success) inCurlyStatement = oldInCurlyStatement;
+
 			hasCurlyBraces = false;
 			inCurlyStatement = true;
-			checkStatement(tryFinallyStatement._body, "try");
+			visitBody();
 		}
-
-		hasCurlyBraces = false;
-		inCurlyStatement = true;
-		checkStatement(tryFinallyStatement.finalbody, "finally");
-
-		hasCurlyBraces = oldHasCurlyBraces;
-		inCurlyStatement = oldInCurlyStatement;
 	}
 
-	/// True when the statement is a `{ }` block, ignoring braces nested inside it such as lambda bodies
-	extern (D) private static bool isBlock(AST.Statement statement)
+	BraceContext braces;
+
+	private extern (D) static struct BraceReplacement
 	{
-		return statement.isScopeStatement() !is null || statement.isCompoundStatement() !is null;
+		AlwaysCurlyCheck analyzer;
+
+		/// True when the statement is a `{ }` block, ignoring braces nested inside it such as lambda bodies
+		static bool isBlock(AST.Statement statement)
+		{
+			return statement.isScopeStatement() !is null || statement.isCompoundStatement() !is null;
+		}
+
+		/// Wraps the statement in braces on their own lines, one indent level deeper than its owner
+		AutoFix braceFix(AST.Statement statement)
+		{
+			import dscanner.analysis.source_range : indentAt, indentUnit, lineEndingOf;
+			import std.ascii : isWhite;
+
+			const start = statement.loc.fileOffset;
+			size_t gapStart = start;
+
+			while (gapStart > 0 && isWhite(analyzer.source[gapStart - 1]))
+			{
+				gapStart--;
+			}
+
+			const indent = indentAt(analyzer.source, gapStart);
+			const lineEnding = lineEndingOf(analyzer.source);
+			const braceLead = analyzer.braces.isBraceOnOwnLine ? lineEnding ~ indent : " ";
+			const opening = (braceLead ~ "{" ~ lineEnding ~ indent ~ indentUnit(analyzer.source, indent)).idup;
+			const closing = (lineEnding ~ indent ~ "}").idup;
+			return AutoFix.replacement(gapStart, start, opening, "Wrap in braces")
+				.concat(AutoFix.insertionAt(afterTrailingComment(statementEnd(analyzer.source, statement)), closing));
+		}
+
+		/// Offset past a `//` comment that follows on the same line, so the comment stays with its statement
+		size_t afterTrailingComment(size_t offset)
+		{
+			import std.algorithm : startsWith;
+			import std.string : indexOfAny;
+
+			import dscanner.analysis.source_range : skipIndentation;
+
+			const commentStart = skipIndentation(analyzer.source, offset);
+
+			if (!analyzer.source[commentStart .. $].startsWith("//"))
+			{
+				return offset;
+			}
+
+			const lineLength = analyzer.source[commentStart .. $].indexOfAny("\r\n");
+			return lineLength < 0 ? analyzer.source.length : commentStart + lineLength;
+		}
+
+		/// Range of a statement written without braces, up to its `;`.
+		size_t[2] bodyRange(AST.Statement statement)
+		{
+			import dscanner.analysis.source_range : findToken;
+			import dmd.tokens : TOK;
+
+			return [statement.loc.fileOffset, findToken(analyzer.source, statement.loc.fileOffset, TOK.semicolon).end];
+		}
 	}
 
-	/// Wraps the statement in braces on their own lines, one indent level deeper than its owner
-	extern (D) private AutoFix braceFix(AST.Statement statement)
+	private extern (D) static struct BraceDiagnostic
 	{
-		import dscanner.analysis.source_range : indentAt, indentUnit, lineEndingOf;
-		import std.ascii : isWhite;
+		AlwaysCurlyCheck analyzer;
 
-		const start = statement.loc.fileOffset;
-		size_t gapStart = start;
-
-		while (gapStart > 0 && isWhite(source[gapStart - 1]))
+		void checkStatement(AST.Statement statement, string statementName)
 		{
-			gapStart--;
+			statement.accept(analyzer);
+
+			if (!analyzer.braces.hasCurlyBraces)
+			{
+				auto msg = statementName ~ MESSAGE_POSTFIX;
+				analyzer.addErrorMessage(BraceReplacement(analyzer).bodyRange(statement),
+					KEY, msg, [BraceReplacement(analyzer).braceFix(statement)]);
+			}
 		}
 
-		const indent = indentAt(source, gapStart);
-		const lineEnding = lineEndingOf(source);
-		const braceLead = isBraceOnOwnLine ? lineEnding ~ indent : " ";
-		const opening = (braceLead ~ "{" ~ lineEnding ~ indent ~ indentUnit(source, indent)).idup;
-		const closing = (lineEnding ~ indent ~ "}").idup;
-		return AutoFix.replacement(gapStart, start, opening, "Wrap in braces")
-			.concat(AutoFix.insertionAt(afterTrailingComment(endOf(statement)), closing));
-	}
-
-	/// Offset past a `//` comment that follows on the same line, so the comment stays with its statement
-	extern (D) private size_t afterTrailingComment(size_t offset)
-	{
-		import std.algorithm : startsWith;
-		import std.string : indexOfAny;
-
-		size_t commentStart = offset;
-
-		while (commentStart < source.length && (source[commentStart] == ' ' || source[commentStart] == '\t'))
+		void visitTryBody(AST.Statement body_)
 		{
-			commentStart++;
-		}
-
-		if (!source[commentStart .. $].startsWith("//"))
-		{
-			return offset;
-		}
-
-		const lineLength = source[commentStart .. $].indexOfAny("\r\n");
-		return lineLength < 0 ? source.length : commentStart + lineLength;
-	}
-
-	/// Offset just past the statement, following nested bodies and `else` branches through the AST
-	extern (D) private size_t endOf(AST.Statement statement)
-	{
-		import dscanner.analysis.source_range : balancedEnd, statementEnd;
-
-		if (auto ifStatement = statement.isIfStatement())
-		{
-			return endOf(ifStatement.elsebody is null ? ifStatement.ifbody : ifStatement.elsebody);
-		}
-
-		if (auto loop = statement.isForStatement())
-		{
-			return endOf(loop._body);
-		}
-
-		if (auto loop = statement.isForeachStatement())
-		{
-			return endOf(loop._body);
-		}
-
-		if (auto loop = statement.isForeachRangeStatement())
-		{
-			return endOf(loop._body);
-		}
-
-		if (auto loop = statement.isWhileStatement())
-		{
-			return endOf(loop._body);
-		}
-
-		if (auto switchStatement = statement.isSwitchStatement())
-		{
-			return endOf(switchStatement._body);
-		}
-
-		if (auto tryFinally = statement.isTryFinallyStatement())
-		{
-			return endOf(tryFinally.finalbody);
-		}
-
-		if (auto tryCatch = statement.isTryCatchStatement())
-		{
-			return endOf((*tryCatch.catches)[$ - 1].handler);
-		}
-
-		if (auto conditional = statement.isConditionalStatement())
-		{
-			return endOf(conditional.elsebody is null ? conditional.ifbody : conditional.elsebody);
-		}
-
-		if (auto staticLoop = statement.isStaticForeachStatement())
-		{
-			return endOf(staticLoop.sfe.aggrfe is null ? staticLoop.sfe.rangefe : staticLoop.sfe.aggrfe);
-		}
-
-		if (auto doLoop = statement.isDoStatement())
-		{
-			return statementEnd(source, endOf(doLoop._body));
-		}
-
-		if (auto withStatement = statement.isWithStatement())
-		{
-			return endOf(withStatement._body);
-		}
-
-		if (auto synchronizedStatement = statement.isSynchronizedStatement())
-		{
-			return endOf(synchronizedStatement._body);
-		}
-
-		if (auto scopeGuard = statement.isScopeGuardStatement())
-		{
-			return endOf(scopeGuard.statement);
-		}
-
-		if (auto debugStatement = statement.isDebugStatement())
-		{
-			return endOf(debugStatement.statement);
-		}
-
-		if (auto label = statement.isLabelStatement())
-		{
-			return endOf(label.statement);
-		}
-
-		const start = statement.loc.fileOffset;
-		return isBlock(statement) ? balancedEnd(source, start, start) : statementEnd(source, start);
-	}
-
-	/// Range of a statement written without braces, up to its `;`.
-	extern (D) private size_t[2] bodyRange(AST.Statement statement)
-	{
-		import dscanner.analysis.source_range : findToken;
-		import dmd.tokens : TOK;
-
-		return [statement.loc.fileOffset, findToken(source, statement.loc.fileOffset, TOK.semicolon).end];
-	}
-
-	extern (D) private void checkStatement(AST.Statement statement, string statementName)
-	{
-		statement.accept(this);
-
-		if (!hasCurlyBraces)
-		{
-			auto msg = statementName ~ MESSAGE_POSTFIX;
-			addErrorMessage(bodyRange(statement), KEY, msg, [braceFix(statement)]);
+			analyzer.braces.withBraceContext(() => checkStatement(body_, "try"));
 		}
 	}
 }

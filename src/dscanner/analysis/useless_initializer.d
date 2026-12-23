@@ -9,18 +9,10 @@ import dscanner.analysis.source_range : balancedEnd, extentOf;
 import dmd.astenums : STC, TY;
 import std.format : format;
 
-/*
-Limitations:
-	- Stuff s = Stuff.init does not work with type with postfixes`*` `[]`.
-	- Stuff s = Stuff.init is only detected for struct within the module.
-	- BasicType b = BasicType(v), default init used in BasicType ctor, e.g int(8).
-*/
+// Struct.init is recognized only for same-module structs without pointer or array suffixes.
 
-/**
- * Check that detects the initializers that are
- * not different from the implcit initializer.
- */
-extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
+/// Detects explicit initializers that match the default value.
+extern (C++) final class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"useless_initializer";
@@ -35,13 +27,13 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 		bool isBeingVisited;
 	}
 
-	private StructInfo[string] visitedStructs;
-	private string[] structStack;
-	private bool inTest;
+	StructInfo[string] visitedStructs;
+	string[] structStack;
+	bool inTest;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
@@ -66,7 +58,7 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.UnitTestDeclaration unitTestDecl)
 	{
-		if (skipTests)
+		if (testCode == TestCode.skip)
 		{
 			return;
 		}
@@ -91,7 +83,7 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 		}
 
 		bool isDisabled = (structDecl.storage_class & STC.disable) != 0;
-		visitedStructs[structName] = StructInfo(structName, !isDisabled, true);
+		visitedStructs[structName] = StructInfo(structName, !isDisabled, isBeingVisited: true);
 		structStack ~= structName;
 		super.visit(structDecl);
 
@@ -137,8 +129,7 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 		super.visit(varDecl);
 
-		// issue 474, manifest constants HAVE to be initialized initializer has to appear clearly in generated ddoc
-		// https://github.com/dlang-community/d-Scanner/issues/474
+		// Manifest constants need an initializer, and documented declarations may need it in generated Ddoc (issue 474).
 		if (varDecl._init is null || varDecl.storage_class & STC.manifest || varDecl.comment())
 		{
 			return;
@@ -146,128 +137,116 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 		string msg = MSG.format(varDecl.ident.toString());
 
-		if (auto expInit = varDecl._init.isExpInitializer())
+		auto expInit = varDecl._init.isExpInitializer();
+
+		if (expInit && DefaultInitializer.isRedundantExpInit(expInit.exp, varDecl.type, visitedStructs))
 		{
-			bool isBasicType;
-
-			if (varDecl.type)
-			{
-				isBasicType = isBasicTypeConstant(varDecl.type.ty);
-			}
-
-			if (isRedundantExpInit(expInit.exp, isBasicType))
-			{
-				addErrorMessage(extentOf(source, expInit.exp), KEY, msg);
-			}
+			addErrorMessage(extentOf(source, expInit.exp), KEY, msg);
 		}
-		else if (auto arrInit = varDecl._init.isArrayInitializer())
+
+		auto arrInit = varDecl._init.isArrayInitializer();
+
+		if (!arrInit)
 		{
-			if (arrInit.dim == 0 && arrInit.index.length == 0 && arrInit.value.length == 0)
-			{
-				addErrorMessage([arrInit.loc.fileOffset, balancedEnd(source, arrInit.loc.fileOffset, arrInit.loc.fileOffset)], KEY, msg);
-			}
+			return;
+		}
+
+		if (arrInit.dim == 0 && arrInit.index.length == 0 && arrInit.value.length == 0)
+		{
+			const start = arrInit.loc.fileOffset;
+			addErrorMessage([start, balancedEnd(source, start, start)], KEY, msg);
 		}
 	}
 
-	private bool isBasicTypeConstant(TY type)
-	{
-		return (type >= TY.Tint8 && type <= TY.Tdchar) || type == TY.Tint128 || type == TY.Tuns128;
-	}
-
-	private bool isRedundantExpInit(AST.Expression exp, bool isBasicType)
-	{
-		if (auto intExp = exp.isIntegerExp())
-		{
-			return intExp.getInteger() == 0;
-		}
-
-		if (auto dotIdExp = exp.isDotIdExp())
-		{
-			if (dotIdExp.ident is null)
-			{
-				return false;
-			}
-
-			bool shouldLookForInit;
-
-			if (isBasicType)
-			{
-				shouldLookForInit = true;
-			}
-			else
-			{
-				string structName = computeStructNameFromDotChain(dotIdExp);
-
-				if (structName in visitedStructs)
-				{
-					shouldLookForInit = visitedStructs[structName].shouldErrorOnInit;
-				}
-			}
-
-			if (shouldLookForInit)
-			{
-				return cast(string) dotIdExp.ident.toString() == "init";
-			}
-
-			return false;
-		}
-
-		return exp.isNullExp() !is null;
-	}
-
-	private extern (D) string computeStructNameFromDotChain(AST.DotIdExp dotIdExp)
-	{
-		if (dotIdExp.ident is null)
-		{
-			return "";
-		}
-
-		string name;
-		auto parent = dotIdExp.e1;
-
-		while (parent && parent.isDotIdExp())
-		{
-			auto dotIdParent = parent.isDotIdExp();
-
-			if (dotIdParent.ident is null)
-			{
-				return "";
-			}
-
-			name = cast(string) dotIdParent.ident.toString() ~ "." ~ name;
-			parent = dotIdParent.e1;
-		}
-
-		auto idExp = parent.isIdentifierExp();
-
-		if (idExp && idExp.ident)
-		{
-			string structName = cast(string) idExp.ident.toString();
-
-			if (name.length > 0)
-			{
-				return structName = structName ~ "." ~ name[0 .. $ - 1];
-			}
-
-			return structName;
-		}
-
-		return "";
-	}
-
-	// issue 473, prevent to visit delegates that contain duck type checkers.
-	// https://github.com/dlang-community/d-Scanner/issues/473
+	// Delegates inside `typeof` can be compile-time type probes (issue 473).
 	override void visit(AST.TypeTypeof _)
 	{
 	}
 
-	// issue 473, prevent to check expressions in __traits(compiles, ...)
-	// https://github.com/dlang-community/d-Scanner/issues/473
+	// Expressions in `__traits(compiles)` probe validity (issue 473).
 	override void visit(AST.TraitsExp traitsExp)
 	{
-		if (traitsExp.ident.toString() != "compiles")
+		if (traitsExp.ident.toString() == "compiles")
 		{
-			super.visit(traitsExp);
+			return;
+		}
+
+		super.visit(traitsExp);
+	}
+
+	private extern (D) static struct DefaultInitializer
+	{
+		static bool isBasicTypeConstant(TY type)
+		{
+			return (type >= TY.Tint8 && type <= TY.Tdchar) || type == TY.Tint128 || type == TY.Tuns128;
+		}
+
+		static bool isRedundantExpInit(AST.Expression exp, AST.Type declaredType, StructInfo[string] visitedStructs)
+		{
+			if (auto intExp = exp.isIntegerExp())
+			{
+				return intExp.getInteger() == 0;
+			}
+
+			auto member = exp.isDotIdExp();
+
+			if (!member)
+			{
+				return exp.isNullExp() !is null;
+			}
+
+			if (!member.ident || member.ident.toString() != "init")
+			{
+				return false;
+			}
+
+			if (declaredType && isBasicTypeConstant(declaredType.ty))
+			{
+				return true;
+			}
+
+			auto declaration = computeStructNameFromDotChain(member) in visitedStructs;
+			return declaration && declaration.shouldErrorOnInit;
+		}
+
+		static string computeStructNameFromDotChain(AST.DotIdExp dotIdExp)
+		{
+			if (dotIdExp.ident is null)
+			{
+				return "";
+			}
+
+			string name;
+			auto parent = dotIdExp.e1;
+
+			while (parent && parent.isDotIdExp())
+			{
+				auto dotIdParent = parent.isDotIdExp();
+
+				if (dotIdParent.ident is null)
+				{
+					return "";
+				}
+
+				name = cast(string) dotIdParent.ident.toString() ~ "." ~ name;
+				parent = dotIdParent.e1;
+			}
+
+			auto idExp = parent.isIdentifierExp();
+
+			if (!idExp || !idExp.ident)
+			{
+				return "";
+			}
+
+			string structName = cast(string) idExp.ident.toString();
+
+			if (name.length > 0)
+			{
+				return structName ~ "." ~ name[0 .. $ - 1];
+			}
+
+			return structName;
 		}
 	}
 }
@@ -280,7 +259,6 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 
 	StaticAnalysisConfig sac = disabledConfig;
 	sac.useless_initializer = Check.enabled;
-	enum msgA = "Variable 'a' initializer is useless because it does not differ from the default value";
 	enum msgS = "Variable 's' initializer is useless because it does not differ from the default value";
 
 	assertAnalyzerWarningsDMD(q{
@@ -292,6 +270,7 @@ extern (C++) class UselessInitializerChecker(AST) : BaseAnalyzerDmd
 	}c.format(msgS), sac);
 
 	// fails
+	enum msgA = "Variable 'a' initializer is useless because it does not differ from the default value";
 	assertAnalyzerWarningsDMD(q{
 		struct S {}
 		ubyte a = 0x0; /+

@@ -24,11 +24,13 @@ import dscanner.utils : getModuleName;
 import dmd.astcodegen;
 import dmd.frontend;
 
+/// Extracts the text between two delimiters.
 S between(S)(S value, S before, S after) if (isSomeString!S)
 {
 	return value.after(before).before(after);
 }
 
+/// Returns the prefix before the first separator.
 S before(S)(S value, S separator) if (isSomeString!S)
 {
 	immutable i = indexOf(value, separator);
@@ -41,6 +43,7 @@ S before(S)(S value, S separator) if (isSomeString!S)
 	return value[0 .. i];
 }
 
+/// Returns the suffix after the first separator.
 S after(S)(S value, S separator) if (isSomeString!S)
 {
 	immutable i = indexOf(value, separator);
@@ -57,56 +60,66 @@ S after(S)(S value, S separator) if (isSomeString!S)
 private static immutable fileEol = q{
 };
 
-/**
- * This assert function will analyze the passed in code, get the warnings, and
- * apply all specified autofixes all at once.
- *
- * Indicate which autofix to apply by adding a line comment at the end of the
- * line with the following content: `// fix:0`, where 0 is the index which
- * autofix to apply. There may only be one diagnostic on a line with this fix
- * comment. Alternatively you can also just write `// fix` to apply the only
- * available suggestion.
- */
-void assertAutoFix(string before, string after, const StaticAnalysisConfig config,
-	string file = __FILE__, size_t line = __LINE__)
+/// Identifies the assertion site for a failing analyzer fixture.
+struct TestLocation
 {
-	import std.algorithm : canFind, findSplit, map, sort;
+	/// Source file containing the assertion.
+	string file;
+
+	/// Source line containing the assertion.
+	size_t line;
+}
+
+/// Checks the combined edits selected by `// fix:N` (zero-based) or `// fix` (the sole suggestion on that line).
+void assertAutoFix(string before, string after, const StaticAnalysisConfig config,
+	TestLocation origin = TestLocation(__FILE__, __LINE__))
+{
+	import std.algorithm : canFind, findSplit, sort;
 	import std.conv : to;
 	import std.typecons : tuple, Tuple;
 	import dscanner.analysis.autofix : improveAutoFixWhitespace;
 
-	MessageSet rawWarnings;
-	auto testFileName = "test.d";
-	File f = File(testFileName, "w");
-	scope(exit)
-	{
-		assert(exists(testFileName));
-		remove(testFileName);
-	}
+	const testFileName = writeTestSource(before);
+	scope (exit) removeTestFile(testFileName);
 
-	f.rawWrite(before);
-	f.close();
+	auto dmdModule = parseDmdModule(origin.file, before);
+	auto rawWarnings = analyzeDmd(testFileName, dmdModule, getModuleName(dmdModule.md), config);
 
-	auto dmdModule = parseDmdModule(file, before);
-	rawWarnings = analyzeDmd(testFileName, dmdModule, getModuleName(dmdModule.md), config);
-
-	string[] codeLines = before.splitLines();
 	Tuple!(Message, int)[] toApply;
-	int[] applyLines;
 
 	scope (failure)
 	{
 		if (toApply.length)
 		{
-			stderr.writefln("Would have applied these fixes:%(\n- %s%)",
-				toApply.map!"a[0].autofixes[a[1]].name");
+			auto names = new string[toApply.length];
+
+			foreach (index, pair; toApply)
+			{
+				names[index] = pair[0].autofixes[pair[1]].name;
+			}
+
+			stderr.writefln("Would have applied these fixes:%(\n- %s%)", names);
 		}
 		else
 			stderr.writeln("Did not find any fixes at all up to this point.");
 
-		stderr.writeln("Found warnings on lines: ", rawWarnings[].map!(a
-			=> a.endLine == 0 ? 0 : a.endLine - 1 + line));
+		import std.array : appender;
+
+		auto lines = appender!(size_t[])();
+
+		foreach (warning; rawWarnings[])
+		{
+			lines.put(warning.endLine == 0 ? 0 : warning.endLine - 1 + origin.line);
+		}
+
+		stderr.writeln("Found warnings on lines: ", lines.data);
 	}
+
+	int[] applyLines;
+	applyLines.reserve(rawWarnings.length);
+	toApply.reserve(rawWarnings.length);
+
+	string[] codeLines = before.splitLines();
 
 	foreach (rawWarning; rawWarnings[])
 	{
@@ -121,39 +134,43 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 
 		auto fixComment = codeLines[rawLine - 1].findSplit("// fix");
 
-		if (fixComment[1].length)
+		if (!fixComment[1].length)
 		{
-			applyLines ~= cast(int)rawLine - 1;
-
-			if (fixComment[2].startsWith(":"))
-			{
-				auto i = fixComment[2][1 .. $].to!int;
-				assert(i >= 0, "can't use negative autofix indices");
-
-				enforce(i < rawWarning.autofixes.length,
-					new AssertError("autofix index out of range, diagnostic only has %s autofixes (%s)."
-						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line));
-
-				toApply ~= tuple(rawWarning, i);
-			}
-			else
-			{
-				enforce(rawWarning.autofixes.length == 1,
-					new AssertError("diagnostic has %s autofixes (%s), but expected exactly one."
-						.format(rawWarning.autofixes.length, rawWarning.autofixes.map!"a.name"), file, rawLine + line));
-
-				toApply ~= tuple(rawWarning, 0);
-			}
+			continue;
 		}
+
+		applyLines ~= cast(int)rawLine - 1;
+
+		if (fixComment[2].startsWith(":"))
+		{
+			auto i = fixComment[2][1 .. $].to!int;
+			assert(i >= 0, "can't use negative autofix indices");
+
+			enforce(i < rawWarning.autofixes.length,
+				new AssertError("autofix index out of range, diagnostic only has %s autofixes (%s)."
+					.format(rawWarning.autofixes.length, fixNames(rawWarning)), origin.file, rawLine + origin.line));
+
+			toApply ~= tuple(rawWarning, i);
+			continue;
+		}
+
+		enforce(rawWarning.autofixes.length == 1,
+			new AssertError("diagnostic has %s autofixes (%s), but expected exactly one."
+				.format(rawWarning.autofixes.length, fixNames(rawWarning)), origin.file, rawLine + origin.line));
+
+		toApply ~= tuple(rawWarning, 0);
 	}
 
 	foreach (i, codeLine; codeLines)
 	{
 		enforce(applyLines.canFind(i) || !codeLine.canFind("// fix"),
-			new AssertError("Missing expected warning for autofix on line %s".format(i + line), file, i + line));
+			new AssertError("Missing expected warning for autofix on line %s".format(i + origin.line),
+				origin.file, i + origin.line));
 	}
 
 	AutoFix.CodeReplacement[] replacements;
+
+	replacements.reserve(toApply.length);
 
 	foreach_reverse (pair; toApply)
 	{
@@ -166,21 +183,28 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 
 	improveAutoFixWhitespace(before, replacements);
 
-	string newCode = before;
+	import dscanner.analysis.autofix : applySortedReplacements;
 
-	foreach_reverse (replacement; replacements)
-	{
-		newCode = newCode[0 .. replacement.range[0]] ~ replacement.newText ~ newCode[replacement.range[1] .. $];
-	}
+	const newCode = applySortedReplacements(before, replacements);
 
 	if (newCode != after)
 	{
-		bool onlyWhitespaceDiffers = newCode.replace("\t", "").replace(" ", "")
+		const onlyWhitespaceDiffers = newCode.replace("\t", "").replace(" ", "")
 			== after.replace("\t", "").replace(" ", "").replace("\r", "");
 
 		string formatDisplay(string code)
 		{
-			string ret = code.lineSplitter!(KeepTerminator.yes).map!(a => "\t" ~ a).join;
+			import std.array : appender;
+
+			auto indented = appender!string();
+
+			foreach (line; code.lineSplitter!(KeepTerminator.yes))
+			{
+				indented.put('\t');
+				indented.put(line);
+			}
+
+			string ret = indented.data;
 
 			if (onlyWhitespaceDiffers)
 			{
@@ -197,15 +221,21 @@ void assertAutoFix(string before, string after, const StaticAnalysisConfig confi
 			~ formatDisplay(after)
 			~ "\n\nActual:\n"
 			~ formatDisplay(newCode),
-			file, line);
+			origin.file, origin.line);
 	}
+}
+
+/// Removes a test fixture after verifying that it still exists.
+package(dscanner) void removeTestFile(string fileName)
+{
+	assert(exists(fileName));
+	remove(fileName);
 }
 
 /// Applies every warning's only fix at once, like `dscanner fix --applySingle`, and returns the result
 string withSingleFixesApplied(string code, const StaticAnalysisConfig config)
 {
 	import dscanner.analysis.autofix : applyReplacements;
-	import std.algorithm : filter, map;
 	import std.array : join;
 	import std.file : write;
 	import std.uuid : randomUUID;
@@ -216,25 +246,38 @@ string withSingleFixesApplied(string code, const StaticAnalysisConfig config)
 		remove(fileName);
 
 	auto parsed = parseDmdModule(fileName, code);
-	auto changes = analyzeDmd(fileName, parsed, "test", config)[]
-		.filter!(message => message.autofixes.length == 1)
-		.map!(message => message.autofixes[0].expectReplacements)
-		.join;
-	return cast(string) applyReplacements(cast(const(ubyte)[]) code, changes);
+	import std.array : appender;
+
+	auto changes = appender!(AutoFix.CodeReplacement[])();
+
+	foreach (message; analyzeDmd(fileName, parsed, "test", config)[])
+	{
+		if (message.autofixes.length == 1)
+		{
+			changes.put(message.autofixes[0].expectReplacements);
+		}
+	}
+
+	return cast(string) applyReplacements(cast(const(ubyte)[]) code, changes.data);
 }
 
-void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config, bool semantic = false,
-		string file = __FILE__, size_t line = __LINE__)
+/// Files used to exercise a check in a project layout.
+struct TestProject
 {
-	assertAnalyzerWarningsDMDAt("test.d", code, config, semantic, null, file, line);
+	/// Relative path of the source under analysis.
+	string fileName = "test.d";
+
+	/// Contents of other files required by the fixture.
+	const string[string] companions;
 }
 
-/// `companionFiles` maps relative paths to contents written beside the analysed file, for checks that look at other modules
-void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const StaticAnalysisConfig config,
-		bool semantic = false, const string[string] companionFiles = null, string file = __FILE__, size_t line = __LINE__)
+/// Checks reported messages and ranges against markers in the supplied source.
+void assertAnalyzerWarningsDMD(string code, const StaticAnalysisConfig config,
+	AnalysisPhase phase = AnalysisPhase.syntax, TestProject project = TestProject.init,
+	TestLocation origin = TestLocation(__FILE__, __LINE__))
 {
 	import dmd.globals : global;
-	import std.algorithm : find, sort;
+	import std.algorithm : sort;
 	import std.file : chdir, getcwd, mkdirRecurse, rmdirRecurse, tempDir, write;
 	import std.path : buildNormalizedPath, buildPath, dirName, isAbsolute, stripDrive;
 	import std.uuid : randomUUID;
@@ -250,9 +293,12 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 	}
 	chdir(scratchDir);
 
-	immutable analysedFileName = requestedFileName.isAbsolute
-		? requestedFileName.stripDrive.chompPrefix("/")
-		: requestedFileName;
+	immutable analysedFileName = project.fileName.isAbsolute
+		? project.fileName.stripDrive.chompPrefix("/")
+		: project.fileName;
+
+	const file = origin.file;
+	const line = origin.line;
 
 	if (analysedFileName.length)
 	{
@@ -263,7 +309,7 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 		write(analysedFileName, code);
 	}
 
-	foreach (companionName, companionCode; companionFiles)
+	foreach (companionName, companionCode; project.companions)
 	{
 		enforce(!buildNormalizedPath(companionName).startsWith("..") && !companionName.isAbsolute,
 			new AssertError("Companion path must stay inside the scratch directory: " ~ companionName, file, line));
@@ -277,14 +323,10 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 	enforce(global.errors == 0,
 		new AssertError("Failed to parse DMD module", file));
 
-	if (semantic)
+	if (phase == AnalysisPhase.semantic)
 	{
 		dmdModule.fullSemantic();
 	}
-
-	MessageSet rawWarnings = analyzeDmd(analysedFileName, dmdModule, getModuleName(dmdModule.md), config);
-
-	string[] codeLines = code.splitLines();
 
 	struct FoundWarning
 	{
@@ -292,8 +334,27 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 		size_t startColumn, endColumn;
 	}
 
+	FoundWarning[] matchingWarning(FoundWarning[] candidates, FoundWarning expected)
+	{
+		foreach (index, candidate; candidates)
+		{
+			const matchTextOnly = !expected.startColumn && !expected.endColumn;
+
+			if (candidate.msg == expected.msg && (matchTextOnly || candidate == expected))
+			{
+				return candidates[index .. $];
+			}
+		}
+
+		return null;
+	}
+
 	// Get the warnings grouped by line
-	FoundWarning[][size_t] warnings;
+	import std.array : Appender, appender;
+
+	Appender!(FoundWarning[])[size_t] warnings;
+
+	const rawWarnings = analyzeDmd(analysedFileName, dmdModule, getModuleName(dmdModule.md), config);
 
 	foreach (rawWarning; rawWarnings[])
 	{
@@ -307,24 +368,23 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			continue;
 		}
 
-		size_t warnLine = line - 1 + rawLine;
-		warnings[warnLine] ~= FoundWarning(
+		const warnLine = line - 1 + rawLine;
+		warnings.require(warnLine).put(FoundWarning(
 			format("[warn]: %s", rawWarning.message),
 			rawWarning.startLine != rawWarning.endLine ? 1 : rawWarning.startColumn,
 			rawWarning.endColumn,
-		);
+		));
 	}
 
 	// Get all the messages from the comments in the code
-	FoundWarning[][size_t] messages;
-	bool lastLineStartedComment = false;
-	bool lastLineWasMarker = false;
+	string[] codeLines = code.splitLines();
 	size_t markedLine;
+	Appender!(FoundWarning[])[size_t] messages;
+	bool lastLineStartedComment, lastLineWasMarker;
 
 	foreach (i, codeLine; codeLines)
 	{
 		// Get the line of this code line
-		size_t lineNo = i + line;
 		immutable isMarker = codeLine.stripLeft.startsWith("^") && (lastLineStartedComment || lastLineWasMarker);
 
 		scope (exit)
@@ -332,6 +392,8 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			lastLineStartedComment = codeLine.stripRight.endsWith("/+", "/*") > 0;
 			lastLineWasMarker = isMarker;
 		}
+
+		const lineNo = i + line;
 
 		if (isMarker)
 		{
@@ -343,39 +405,35 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			assert(warn != -1, "malformed line, expected `[warn]: text` after `^^^^^` part");
 			auto message = codeLine[warn .. $].stripRight;
 
-			if (message.endsWith("+/", "*/"))
-			{
-				message = message[0 .. $ - 2].stripRight;
-			}
+			message = message.endsWith("+/", "*/") ? message[0 .. $ - 2].stripRight : message;
+			markedLine = lastLineStartedComment ? lineNo - 1 : markedLine;
 
-			if (lastLineStartedComment)
-			{
-				markedLine = lineNo - 1;
-			}
-
-			messages[markedLine] ~= FoundWarning(message, start, end);
+			messages.require(markedLine).put(FoundWarning(message, start, end));
+			continue;
 		}
-		// Skip if no [warn] comment
-		else if (codeLine.indexOf("// [warn]:") != -1)
+
+		if (codeLine.indexOf("// [warn]:") == -1)
 		{
-			// Skip if there is no comment or code
-			immutable string codePart = codeLine.before("// ");
-			immutable string commentPart = codeLine.after("// ");
-
-			if (!codePart.length || !commentPart.length)
-			{
-				continue;
-			}
-
-			// Get the message
-			messages[lineNo] ~= FoundWarning(commentPart);
+			continue;
 		}
+
+		// Skip if there is no comment or code
+		immutable string codePart = codeLine.before("// ");
+		immutable string commentPart = codeLine.after("// ");
+
+		if (!codePart.length || !commentPart.length)
+		{
+			continue;
+		}
+
+		// Get the message
+		messages.require(lineNo).put(FoundWarning(commentPart));
 	}
 
 	// Throw an assert error if any messages are not listed in the warnings
-	foreach (lineNo, lineMessages; messages)
+	void matchMessages(size_t lineNo, FoundWarning[] lineMessages)
 	{
-		auto unmatched = warnings.get(lineNo, null).dup;
+		auto unmatched = warnings.get(lineNo, Appender!(FoundWarning[]).init).data.dup;
 
 		foreach (message; lineMessages)
 		{
@@ -387,7 +445,7 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 				throw new AssertError(errors, file, lineNo);
 			}
 
-			auto sameMessage = unmatched.find!(a => a.msg == message.msg);
+			auto sameMessage = matchingWarning(unmatched, FoundWarning(message.msg));
 
 			// Different warning
 			if (!sameMessage.length)
@@ -398,8 +456,7 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			}
 
 			// specified column range
-			immutable hasRange = message.startColumn || message.endColumn;
-			auto exact = sameMessage.find!(a => !hasRange || a == message);
+			auto exact = matchingWarning(sameMessage, message);
 
 			if (!exact.length)
 			{
@@ -409,20 +466,16 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 				import std.string : replace;
 
 				auto actual = sameMessage[0];
-				const(char)[] expectedRange = ' '.repeat(max(0, cast(int)message.startColumn - 1)).array
-					~ '^'.repeat(max(0, cast(int)(message.endColumn - message.startColumn))).array;
-				const(char)[] actualRange;
-
-				if (!actual.startColumn || actual.startColumn == actual.endColumn)
-				{
-					actualRange = "no column range defined!";
-				}
-				else
-					actualRange = ' '.repeat(max(0, cast(int)actual.startColumn - 1)).array
+				const missingRange = !actual.startColumn || actual.startColumn == actual.endColumn;
+				const(char)[] actualRange = missingRange ? "no column range defined!"
+					: ' '.repeat(max(0, cast(int)actual.startColumn - 1)).array
 						~ '^'.repeat(max(0, cast(int)(actual.endColumn - actual.startColumn))).array;
 
+				const(char)[] expectedRange = ' '.repeat(max(0, cast(int)message.startColumn - 1)).array
+					~ '^'.repeat(max(0, cast(int)(message.endColumn - message.startColumn))).array;
 				size_t paddingWidth = max(expectedRange.length, actualRange.length);
-				immutable string errors = "Wrong warning range: expected %s, but was %s\nFrom source code at (%s:?):\n%s\n%-*s <-- expected\n%-*s <-- actual".format(
+				immutable string errors = ("Wrong warning range: expected %s, but was %s\nFrom source "
+					~ "code at (%s:?):\n%s\n%-*s <-- expected\n%-*s <-- actual").format(
 						[message.startColumn, message.endColumn],
 						[actual.startColumn, actual.endColumn],
 						lineNo, codeLines[lineNo - line].replace("\t", " "),
@@ -434,24 +487,34 @@ void assertAnalyzerWarningsDMDAt(string requestedFileName, string code, const St
 			unmatched = removeFirstEqual(unmatched, exact[0]);
 		}
 
-		warnings[lineNo] = unmatched;
+		warnings[lineNo] = appender(unmatched);
+	}
+
+	foreach (lineNo, lineMessages; messages)
+	{
+		matchMessages(lineNo, lineMessages.data);
 	}
 
 	// Throw an assert error if there were any warnings that were not expected
-	string[] unexpectedWarnings;
+	auto unexpectedWarnings = appender!(string[])();
+
+	void recordUnexpected(size_t lineNo, FoundWarning[] found)
+	{
+		foreach (warning; found)
+		{
+			unexpectedWarnings.put("%s\nFrom source code at (%s:?):\n%s".format(warning,
+				lineNo, codeLines[lineNo - line]));
+		}
+	}
 
 	foreach (lineNo, lineWarnings; warnings)
 	{
-		foreach (warning; lineWarnings)
-		{
-			unexpectedWarnings ~= "%s\nFrom source code at (%s:?):\n%s".format(warning,
-					lineNo, codeLines[lineNo - line]);
+		recordUnexpected(lineNo, lineWarnings.data);
 	}
-		}
 
-	if (unexpectedWarnings.length)
+	if (unexpectedWarnings.data.length)
 	{
-		immutable string message = "Unexpected warnings:\n" ~ unexpectedWarnings.join("\n");
+		immutable string message = "Unexpected warnings:\n" ~ unexpectedWarnings.data.join("\n");
 		throw new AssertError(message, file, line);
 	}
 }
@@ -503,11 +566,11 @@ unittest
 	sac.vague_names_check = Check.enabled;
 	sac.vague_names = "data";
 
-	assertAnalyzerWarningsDMDAt("pkg/example.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module pkg.example;
 		int data; /+
 		    ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
-	}c, sac);
+	}c, sac, AnalysisPhase.syntax, TestProject("pkg/example.d"));
 }
 
 unittest
@@ -536,8 +599,8 @@ unittest
 		rmdirRecurse(root);
 
 	const escapedPath = buildPath(root, "escape.d");
-	assertThrown!AssertError(assertAnalyzerWarningsDMDAt(buildPath("..", directory, "escape.d"),
-		"module escape; int count;", sac));
+	assertThrown!AssertError(assertAnalyzerWarningsDMD("module escape; int count;", sac, AnalysisPhase.syntax,
+		TestProject(buildPath("..", directory, "escape.d"))));
 	assert(!exists(escapedPath));
 }
 
@@ -549,9 +612,75 @@ unittest
 	sac.vague_names_check = Check.enabled;
 	sac.vague_names = "data";
 
-	assertAnalyzerWarningsDMDAt("/virtual/pkg/example.d", q{
+	assertAnalyzerWarningsDMD(q{
 		module pkg.example;
 		int data; /+
 		    ^^^^ [warn]: Name `data` is vague; use a name that says what it holds. +/
-	}c, sac);
+	}c, sac, AnalysisPhase.syntax, TestProject("/virtual/pkg/example.d"));
+}
+
+version (unittest)
+{
+	/// Asserts the check warns exactly on `expectedLines`, for code whose first lines cannot carry `[warn]` markers.
+	package void assertWarnedLines(string code, const StaticAnalysisConfig config, size_t[] expectedLines,
+		string file = __FILE__, size_t line = __LINE__)
+	{
+		import dscanner.analysis.rundmd : analyzeDmd, parseDmdModule;
+		import core.exception : AssertError;
+		import std.array : array;
+		import std.file : remove, write;
+		import std.format : format;
+
+		const fileName = writeTestSource(code);
+		scope (exit)
+			remove(fileName);
+
+		auto parsed = parseDmdModule(fileName, code);
+		import std.array : appender;
+
+		auto warned = appender!(size_t[])();
+
+		foreach (message; analyzeDmd(fileName, parsed, "test", config)[])
+		{
+			warned.put(message.startLine);
+		}
+
+		auto warnedLines = warned.data;
+
+		enforce(warnedLines == expectedLines,
+			new AssertError(format!"expected warnings on lines %s but got %s"(expectedLines, warnedLines),
+				file, line));
+	}
+
+	package string makeScratchDir(string testName)
+	{
+		import std.file : mkdirRecurse, tempDir;
+		import std.path : buildPath;
+		import std.uuid : randomUUID;
+
+		auto dir = buildPath(tempDir, "dscanner_run_test_" ~ testName ~ "_" ~ randomUUID().toString());
+		mkdirRecurse(dir);
+		return dir;
+	}
+
+	package size_t analyzerWarningCount(alias Analyzer)(string fileName, string code, TestCode testCode)
+	{
+		import std.file : write;
+
+		write(fileName, code);
+		scope (exit) remove(fileName);
+
+		auto check = new Analyzer!ASTCodegen(fileName, testCode);
+		parseDmdModule(fileName, code).accept(check);
+		return check.messages.length;
+	}
+}
+
+package string writeTestSource(string code)
+{
+	import std.file : write;
+
+	enum path = "test.d";
+	write(path, code);
+	return path;
 }

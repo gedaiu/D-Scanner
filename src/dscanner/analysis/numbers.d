@@ -11,9 +11,6 @@ import dscanner.analysis.source_range : tokenAt;
 import std.conv;
 import std.regex;
 
-/**
- * Checks for long and hard-to-read number literals
- */
 /// Separates a decimal digit run into groups of 3 and a `0b` binary run into groups of 4, counted from the right
 string withDigitGroups(string digits) pure @safe
 {
@@ -34,7 +31,8 @@ private string groupedFromRight(string digits, size_t groupSize) pure @safe
 	return groupedFromRight(digits[0 .. $ - groupSize], groupSize) ~ "_" ~ digits[$ - groupSize .. $];
 }
 
-extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
+/// Flags long numeric literals that need digit separators.
+extern (C++) final class NumberStyleCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"number_style_check";
@@ -42,13 +40,13 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 	private enum KEY = "dscanner.style.number_literals";
 	private enum string MSG = "Use underscores to improve number constant readability.";
 
-	private auto badBinaryRegex = ctRegex!(`^0b[01]{9,}`);
-	private auto badDecimalRegex = ctRegex!(`^\d{5,}`);
-	private bool[size_t] reportedLiteralStarts;
+	auto badBinaryRegex = ctRegex!(`^0b[01]{9,}`);
+	auto badDecimalRegex = ctRegex!(`^\d{5,}`);
+	bool[size_t] reportedLiteralStarts;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.IntegerExp intExpr)
@@ -74,7 +72,7 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 
 		while (tokenValue != TOK.semicolon && tokenValue != TOK.endOfFile)
 		{
-			if (isIntegerLiteral(tokenValue))
+			if (NumericLiteral.isIntegerLiteral(tokenValue))
 			{
 				isInt = true;
 				break;
@@ -103,23 +101,27 @@ extern (C++) class NumberStyleCheck(AST) : BaseAnalyzerDmd
 		}
 
 		reportedLiteralStarts[literalStart] = true;
-		const digits = leadingDigits(tokenText);
+		const digits = NumericLiteral.leadingDigits(tokenText);
 		const isFixable = digits.length < tokenText.length ? tokenText[digits.length] != '_' : true;
 		auto fixes = isFixable
-			? [AutoFix.replacement([literalStart, literalStart + digits.length], withDigitGroups(digits), "Group the digits")]
+			? [AutoFix.replacement([literalStart, literalStart + digits.length],
+				withDigitGroups(digits), "Group the digits")]
 			: null;
 		addErrorMessage([intExpr.loc.fileOffset, tokenAt(source, intExpr.loc.fileOffset).end], KEY, MSG, fixes);
 	}
 
-	/// The `0b` binary or decimal digit run that starts a literal, without its suffix
-	extern (D) private static string leadingDigits(string literal)
+	private extern (D) static struct NumericLiteral
 	{
-		return matchFirst(literal, ctRegex!`^(0b[01]+|\d+)`)[0];
-	}
+		/// The `0b` binary or decimal digit run that starts a literal, without its suffix
+		static string leadingDigits(string literal)
+		{
+			return matchFirst(literal, ctRegex!`^(0b[01]+|\d+)`)[0];
+		}
 
-	private bool isIntegerLiteral(TOK token)
-	{
-		return token >= TOK.int32Literal && token <= TOK.uns128Literal;
+		static bool isIntegerLiteral(TOK token)
+		{
+			return token >= TOK.int32Literal && token <= TOK.uns128Literal;
+		}
 	}
 }
 

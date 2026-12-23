@@ -3,7 +3,7 @@ module dscanner.analysis.early_return;
 import dscanner.analysis.base;
 
 /// Checks for functions whose whole body is a single `if` without `else`
-extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"early_return_check";
@@ -11,9 +11,9 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.early_return";
 	enum string MESSAGE = "Function body is a single if; invert the condition and return early.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visitFuncBody(AST.FuncDeclaration func)
@@ -28,7 +28,12 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 
 		auto soleIf = body_.statements.opIndex(0).isIfStatement();
 
-		if (soleIf is null || soleIf.elsebody !is null || isEmptyBlock(soleIf.ifbody) || isGuardClause(soleIf.ifbody))
+		if (soleIf is null || soleIf.elsebody !is null)
+		{
+			return;
+		}
+
+		if (GuardClause.isEmptyBlock(soleIf.ifbody) || GuardClause.isGuardClause(soleIf.ifbody))
 		{
 			return;
 		}
@@ -41,26 +46,29 @@ extern (C++) class EarlyReturnCheck(AST) : BaseAnalyzerDmd
 		visit(cast(AST.FuncDeclaration) literal);
 	}
 
-	extern (D) private static bool isEmptyBlock(AST.Statement stmt)
+	private extern (D) static struct GuardClause
 	{
-		auto scoped = stmt.isScopeStatement();
-		auto block = scoped ? scoped.statement.isCompoundStatement() : stmt.isCompoundStatement();
-		return block !is null && block.statements.length == 0;
-	}
-
-	extern (D) private static bool isGuardClause(AST.Statement stmt)
-	{
-		if (auto scoped = stmt.isScopeStatement())
+		static bool isEmptyBlock(AST.Statement stmt)
 		{
-			return isGuardClause(scoped.statement);
+			auto scoped = stmt.isScopeStatement();
+			auto block = scoped ? scoped.statement.isCompoundStatement() : stmt.isCompoundStatement();
+			return block !is null && block.statements.length == 0;
 		}
 
-		if (auto block = stmt.isCompoundStatement())
+		static bool isGuardClause(AST.Statement stmt)
 		{
-			return block.statements.length == 1 && isGuardClause(block.statements.opIndex(0));
-		}
+			if (auto scoped = stmt.isScopeStatement())
+			{
+				return isGuardClause(scoped.statement);
+			}
 
-		return stmt.isReturnStatement() !is null || stmt.isThrowStatement() !is null;
+			if (auto block = stmt.isCompoundStatement())
+			{
+				return block.statements.length == 1 && isGuardClause(block.statements.opIndex(0));
+			}
+
+			return stmt.isReturnStatement() !is null || stmt.isThrowStatement() !is null;
+		}
 	}
 }
 

@@ -4,13 +4,14 @@ import dscanner.analysis.base;
 import dmd.astenums : STC;
 
 /// Checks for classes that are neither `final` nor `abstract` and are not extended in their module
-extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"non_final_class_check";
 
 	enum string KEY = "dscanner.performance.non_final_class";
-	enum string MESSAGE = "Class `%s` is not final, so its methods are virtual and cannot be inlined; mark it `final`, or `abstract` if it is meant to be extended.";
+	enum string MESSAGE = "Class `%s` is not final, so its methods are virtual and cannot be inlined; "
+		~ "mark it `final`, or `abstract` if it is meant to be extended.";
 
 	private struct Candidate
 	{
@@ -18,19 +19,15 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 		size_t offset;
 	}
 
-	private int sealedDepth;
-	private Candidate[] candidates;
-	private string[] extendedClasses;
+	int sealedDepth;
+	Candidate[] candidates;
+	string[] extendedClasses;
 
-	extern (D) this(string fileName, bool skipTests = false, string extensibleClasses = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string extensibleClasses = "")
 	{
-		import std.algorithm.iteration : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
 
-		super(fileName, skipTests);
-		extendedClasses = extensibleClasses.splitter(',').map!(name => name.strip.idup)
-			.filter!(name => name.length > 0).array;
+		super(fileName, testCode);
+		extendedClasses = configuredNames(extensibleClasses);
 	}
 
 	override void visit(AST.Module module_)
@@ -62,6 +59,8 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.ClassDeclaration class_)
 	{
+		extendedClasses.reserve(extendedClasses.length + (class_.baseclasses ? class_.baseclasses.length : 0));
+
 		foreach (base; class_.baseclasses ? (*class_.baseclasses)[] : null)
 		{
 			extendedClasses ~= baseName(base.type.toString().idup);
@@ -86,10 +85,10 @@ extern (C++) class NonFinalClassCheck(AST) : BaseAnalyzerDmd
 	/// A class template's eponymous class is otherwise walked without passing through `visit(ClassDeclaration)`
 	override void visit(AST.TemplateDeclaration template_)
 	{
-		const isEponymous = template_.members !is null && template_.members.length == 1;
-		auto class_ = isEponymous ? (*template_.members)[0].isClassDeclaration() : null;
+		auto member = eponymousMember(template_);
+		auto class_ = member ? member.isClassDeclaration() : null;
 
-		if (class_ is null || class_.ident != template_.ident)
+		if (!class_)
 		{
 			return super.visit(template_);
 		}
@@ -112,6 +111,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.non_final_class_check = Check.enabled;
@@ -119,7 +120,7 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		class Open {} /+
-		      ^^^^ [warn]: Class `Open` is not final, so its methods are virtual and cannot be inlined; mark it `final`, or `abstract` if it is meant to be extended. +/
+		      ^^^^ [warn]: %s +/
 
 		final class Sealed {}
 
@@ -130,14 +131,18 @@ unittest
 		final class Derived : Base {}
 
 		class Generic(T) {} /+
-		      ^^^^^^^ [warn]: Class `Generic` is not final, so its methods are virtual and cannot be inlined; mark it `final`, or `abstract` if it is meant to be extended. +/
+		      ^^^^^^^ [warn]: %s +/
 
 		class Extensible {}
 
 		final class Outer
 		{
 			class Inner {} /+
-			      ^^^^^ [warn]: Class `Inner` is not final, so its methods are virtual and cannot be inlined; mark it `final`, or `abstract` if it is meant to be extended. +/
+			      ^^^^^ [warn]: %s +/
 		}
-	}c, sac);
+	}c.format(
+		NonFinalClassCheck!ASTCodegen.MESSAGE.format("Open"),
+		NonFinalClassCheck!ASTCodegen.MESSAGE.format("Generic"),
+		NonFinalClassCheck!ASTCodegen.MESSAGE.format("Inner"),
+	), sac);
 }

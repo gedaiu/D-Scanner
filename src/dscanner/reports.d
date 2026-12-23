@@ -6,25 +6,101 @@
 module dscanner.reports;
 
 import std.json;
-import std.algorithm : map;
-import std.array : split, array, Appender, appender;
+import dscanner.analysis.base : AutoFix;
+import std.array : split, Appender, appender;
 
-import dscanner.analysis.base : Message, MessageSet;
+import dscanner.analysis.base : Message, MessageSet, DiagnosticKind;
 import dscanner.analysis.stats_collector;
 
-class DScannerJsonReporter
+private struct JsonIssueDetails
 {
+	Message message;
+
+	JSONValue diagnosticsJson()
+	{
+		auto values = new JSONValue[message.supplemental.length];
+
+		foreach (index, diagnostic; message.supplemental)
+		{
+			values[index] = JSONValue([
+				"fileName": JSONValue(diagnostic.fileName),
+				"line": JSONValue(diagnostic.startLine),
+				"column": JSONValue(diagnostic.startColumn),
+				"index": JSONValue(diagnostic.startIndex),
+				"endLine": JSONValue(diagnostic.endLine),
+				"endColumn": JSONValue(diagnostic.endColumn),
+				"endIndex": JSONValue(diagnostic.endIndex),
+				"message": JSONValue(diagnostic.message)
+			]);
+		}
+
+		return JSONValue(values);
+	}
+
+	private static JSONValue replacementsJson(const AutoFix.CodeReplacement[] replacements)
+	{
+		auto values = new JSONValue[replacements.length];
+
+		foreach (index, replacement; replacements)
+		{
+			values[index] = JSONValue([
+				"range": JSONValue([JSONValue(replacement.range[0]), JSONValue(replacement.range[1])]),
+				"newText": JSONValue(replacement.newText)
+			]);
+		}
+
+		return JSONValue(values);
+	}
+
+	JSONValue fixesJson()
+	{
+		import std.sumtype : match;
+
+		auto values = new JSONValue[message.autofixes.length];
+
+		foreach (index, fix; message.autofixes)
+		{
+			values[index] = JSONValue([
+				"name": JSONValue(fix.name),
+				"replacements": fix.replacements.match!(replacementsJson,
+					(const AutoFix.ResolveContext _) => JSONValue("resolvable"))
+			]);
+		}
+
+		return JSONValue(values);
+	}
+}
+
+private JSONValue reportEntriesJson(Entry)(Entry[] entries)
+{
+	auto values = new JSONValue[entries.length];
+
+	foreach (index, entry; entries)
+	{
+		values[index] = entry.toJson();
+	}
+
+	return JSONValue(values);
+}
+
+/// Collects diagnostics and source metrics for the D-Scanner JSON report.
+final class DScannerJsonReporter
+{
+	/// Diagnostic and classification serialized as one issue.
 	struct Issue
 	{
+		/// Diagnostic emitted by the analyzer.
 		Message message;
+
+		/// Classification written to the report.
 		string type;
 
-		private static Issue fromMessage(Message message, bool isError = false)
+		private static Issue fromMessage(Message message, DiagnosticKind kind = DiagnosticKind.warning)
 		{
 			// dfmt off
 			Issue issue = {
 				message: message,
-				type : isError ? "error" : "warn"
+				type : kind == DiagnosticKind.error ? "error" : "warn"
 			};
 			// dfmt on
 			return issue;
@@ -33,8 +109,7 @@ class DScannerJsonReporter
 		/// Serializes this issue for the report.
 		JSONValue toJson()
 		{
-			import std.sumtype : match;
-			import dscanner.analysis.base : AutoFix;
+			auto details = JsonIssueDetails(message);
 
 			// dfmt off
 			JSONValue js = JSONValue([
@@ -48,41 +123,8 @@ class DScannerJsonReporter
 				"endIndex": JSONValue(message.endIndex),
 				"message": JSONValue(message.message),
 				"type": JSONValue(type),
-				"supplemental": JSONValue(
-					message.supplemental.map!(a =>
-						JSONValue([
-							"fileName": JSONValue(a.fileName),
-							"line": JSONValue(a.startLine),
-							"column": JSONValue(a.startColumn),
-							"index": JSONValue(a.startIndex),
-							"endLine": JSONValue(a.endLine),
-							"endColumn": JSONValue(a.endColumn),
-							"endIndex": JSONValue(a.endIndex),
-							"message": JSONValue(a.message),
-						])
-					).array
-				),
-				"autofixes": JSONValue(
-					message.autofixes.map!(a =>
-						JSONValue([
-							"name": JSONValue(a.name),
-							"replacements": a.replacements.match!(
-								(const AutoFix.CodeReplacement[] replacements) => JSONValue(
-									replacements.map!(r => JSONValue([
-										"range": JSONValue([
-											JSONValue(r.range[0]),
-											JSONValue(r.range[1])
-										]),
-										"newText": JSONValue(r.newText)
-									])).array
-								),
-								(const AutoFix.ResolveContext _) => JSONValue(
-									"resolvable"
-								)
-							)
-						])
-					).array
-				)
+				"supplemental": details.diagnosticsJson(),
+				"autofixes": details.fixesJson()
 			]);
 			// dfmt on
 
@@ -95,13 +137,16 @@ class DScannerJsonReporter
 		}
 	}
 
-	private Appender!(Issue[]) _issues;
+	/// Issues accumulated in output order.
+	Appender!(Issue[]) _issues;
 
+	/// Starts an empty issue report.
 	this()
 	{
 		_issues = appender!(Issue[]);
 	}
 
+	/// Adds all diagnostics from one analysis result.
 	void addMessageSet(MessageSet messageSet)
 	{
 		_issues.reserve(_issues.data.length + messageSet.length);
@@ -112,70 +157,104 @@ class DScannerJsonReporter
 		}
 	}
 
-	void addMessage(Message message, bool isError = false)
+	/// Appends a diagnostic with its classification.
+	void addMessage(Message message, DiagnosticKind kind = DiagnosticKind.warning)
 	{
-		_issues ~= Issue.fromMessage(message, isError);
+		_issues ~= Issue.fromMessage(message, kind);
 	}
 
+	/// Renders the issues and file statistics as JSON.
 	string getContent(AST)(StatsCollector!AST stats, ulong lineOfCodeCount)
 	{
 		JSONValue result = [
-			"issues" : JSONValue(_issues.data.map!(issue => issue.toJson()).array),
-			"interfaceCount": JSONValue(stats.interfaceCount),
-			"classCount": JSONValue(stats.classCount),
-			"functionCount": JSONValue(stats.functionCount),
-			"templateCount": JSONValue(stats.templateCount),
-			"structCount": JSONValue(stats.structCount),
-			"statementCount": JSONValue(stats.statementCount),
+			"issues" : reportEntriesJson(_issues.data),
+			"interfaceCount": JSONValue(stats.counts.interfaceCount),
+			"classCount": JSONValue(stats.counts.classCount),
+			"functionCount": JSONValue(stats.counts.functionCount),
+			"templateCount": JSONValue(stats.counts.templateCount),
+			"structCount": JSONValue(stats.counts.structCount),
+			"statementCount": JSONValue(stats.counts.statementCount),
 			"lineOfCodeCount": JSONValue(lineOfCodeCount),
-			"undocumentedPublicSymbols": JSONValue(stats.undocumentedPublicSymbols)
+			"undocumentedPublicSymbols": JSONValue(stats.counts.undocumentedPublicSymbols)
 		];
 		return result.toPrettyString();
 	}
 }
 
-class SonarQubeGenericIssueDataReporter
+/// Collects diagnostics in SonarQube's generic issue format.
+final class SonarQubeGenericIssueDataReporter
 {
+	/// SonarQube issue category.
 	enum Type
 	{
+		/// A defect affecting correctness.
 		bug = "BUG",
+		/// A security issue.
 		vulnerability = "VULNERABILITY",
+		/// A maintainability issue.
 		codeSmell = "CODE_SMELL"
 	}
 
+	/// Impact level used by the SonarQube report.
 	enum Severity
 	{
+		/// Issue with blocking impact.
 		blocker = "BLOCKER",
+		/// Issue with critical impact.
 		critical = "CRITICAL",
+		/// Issue with major impact.
 		major = "MAJOR",
+		/// Issue with minor impact.
 		minor = "MINOR",
+		/// Informational finding.
 		info = "INFO"
 	}
 
+	/// Fields serialized for one SonarQube issue.
 	struct Issue
 	{
+		/// Identifier of the analyzer that produced the issue.
 		string engineId;
+
+		/// Identifier of the check that raised the issue.
 		string ruleId;
+
+		/// Main diagnostic location.
 		Location primaryLocation;
+
+		/// SonarQube classification of this finding.
 		string type;
+
+		/// Reported impact level.
 		string severity;
+
+		/// Estimated remediation time in minutes.
 		int effortMinutes;
+
+		/// Related locations supporting the primary finding.
 		Location[] secondaryLocations;
 
-		private static Issue fromMessage(Message message, bool isError = false)
+		private static Issue fromMessage(Message message, DiagnosticKind kind = DiagnosticKind.warning)
 		{
 			// dfmt off
+			auto locations = new Location[message.supplemental.length];
+
+			foreach (index, diagnostic; message.supplemental)
+			{
+				locations[index] = Location.fromDiagnostic(diagnostic);
+			}
+
 			const key = message.key;
 			const parts = key.split(".");
 			const isStyle = parts.length > 1 && parts[1] == "style";
-			const severity = isStyle ? Severity.minor : Severity.major;
+			const defaultSeverity = isStyle ? Severity.minor : Severity.major;
 			Issue issue = {
 				engineId: "dscanner",
 				ruleId: key,
-				severity: isError ? Severity.blocker : severity,
+				severity: kind == DiagnosticKind.error ? Severity.blocker : defaultSeverity,
 				type: isStyle ? Type.codeSmell : Type.bug,
 				primaryLocation: Location.fromDiagnostic(message.diagnostic),
-				secondaryLocations: message.supplemental.map!(Location.fromDiagnostic).array
+				secondaryLocations: locations
 			};
 			// dfmt on
 			return issue;
@@ -191,16 +270,22 @@ class SonarQubeGenericIssueDataReporter
 				"severity": JSONValue(severity),
 				"type": JSONValue(type),
 				"primaryLocation": primaryLocation.toJson(),
-				"secondaryLocations": JSONValue(secondaryLocations.map!(location => location.toJson()).array),
+				"secondaryLocations": reportEntriesJson(secondaryLocations),
 			]);
 			// dfmt on
 		}
 	}
 
+	/// Source location and its explanatory text.
 	struct Location
 	{
+		/// Explanation displayed at this location.
 		string message;
+
+		/// Path to the affected source file.
 		string filePath;
+
+		/// Coordinates delimiting the affected text.
 		TextRange textRange;
 
 		/// Serializes the file path, message, and text range.
@@ -225,11 +310,19 @@ class SonarQubeGenericIssueDataReporter
 		}
 	}
 
+	/// Coordinates of a diagnostic span in SonarQube format.
 	struct TextRange
 	{
+		/// First affected source line.
 		long startLine;
+
+		/// Last affected source line.
 		long endLine;
+
+		/// Column where the span begins.
 		long startColumn;
+
+		/// Column where the span ends.
 		long endColumn;
 
 		private static TextRange fromDiagnostic(Message.Diagnostic diagnostic)
@@ -244,13 +337,16 @@ class SonarQubeGenericIssueDataReporter
 		}
 	}
 
-	private Appender!(Issue[]) _issues;
+	/// Issues queued for serialization.
+	Appender!(Issue[]) _issues;
 
+	/// Starts an empty issue report.
 	this()
 	{
 		_issues = appender!(Issue[]);
 	}
 
+	/// Adds the diagnostics from one analysis result.
 	void addMessageSet(MessageSet messageSet)
 	{
 		_issues.reserve(_issues.data.length + messageSet.length);
@@ -261,15 +357,16 @@ class SonarQubeGenericIssueDataReporter
 		}
 	}
 	
-	void addMessage(Message message, bool isError = false)
+	/// Appends a diagnostic after converting it to a SonarQube issue.
+	void addMessage(Message message, DiagnosticKind kind = DiagnosticKind.warning)
 	{
-		_issues ~= Issue.fromMessage(message, isError);
+		_issues ~= Issue.fromMessage(message, kind);
 	}
 
 	string getContent()
 	{
 		JSONValue result = [
-			"issues" : JSONValue(_issues.data.map!(issue => issue.toJson()).array)
+			"issues" : reportEntriesJson(_issues.data)
 		];
 		return result.toPrettyString();
 	}
@@ -290,23 +387,27 @@ unittest
 	auto message = Message(Message.Diagnostic.from("a.d", [13, 28], 2, [14, 29], "primary"), "dscanner.style.x");
 	message.supplemental = [Message.Diagnostic.from("b.d", [0, 5], 3, [1, 6], "twin")];
 
-	auto issue = sonarIssueFor(message);
+	const issue = sonarIssueFor(message);
 
-	assert(issue["primaryLocation"]["textRange"] == parseJSON(`{"startLine": 2, "endLine": 2, "startColumn": 13, "endColumn": 28}`));
-	assert(issue["secondaryLocations"][0]["textRange"] == parseJSON(`{"startLine": 3, "endLine": 3, "startColumn": 0, "endColumn": 5}`));
+	assert(issue["primaryLocation"]["textRange"]
+		== parseJSON(`{"startLine": 2, "endLine": 2, "startColumn": 13, "endColumn": 28}`));
+	assert(issue["secondaryLocations"][0]["textRange"]
+		== parseJSON(`{"startLine": 3, "endLine": 3, "startColumn": 0, "endColumn": 5}`));
 }
 
 unittest
 {
 	auto message = Message(Message.Diagnostic.from("a.d", [0, 0], 1, [0, 0], "syntax"), "dscanner.syntax");
 
-	assert(sonarIssueFor(message)["primaryLocation"]["textRange"] == parseJSON(`{"startLine": 1, "endLine": 1, "startColumn": 0, "endColumn": 0}`));
+	assert(sonarIssueFor(message)["primaryLocation"]["textRange"]
+		== parseJSON(`{"startLine": 1, "endLine": 1, "startColumn": 0, "endColumn": 0}`));
 }
 
 unittest
 {
 	auto style = sonarIssueFor(Message(Message.Diagnostic.from("a.d", [0, 0], 1, [1, 1], "m"), "dscanner.style.x"));
-	auto other = sonarIssueFor(Message(Message.Diagnostic.from("a.d", [0, 0], 1, [1, 1], "m"), "dscanner.suspicious.x"));
+	auto other = sonarIssueFor(Message(Message.Diagnostic.from("a.d", [0, 0], 1, [1, 1], "m"),
+		"dscanner.suspicious.x"));
 
 	assert(style["type"].str == "CODE_SMELL" && style["severity"].str == "MINOR");
 	assert(other["type"].str == "BUG" && other["severity"].str == "MAJOR");

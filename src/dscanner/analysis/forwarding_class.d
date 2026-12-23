@@ -6,7 +6,7 @@ import dmd.visitor : SemanticTimeTransitiveVisitor;
 import std.algorithm.searching : canFind;
 
 /// Checks for classes whose methods all forward to a single field
-extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"forwarding_class_check";
@@ -14,9 +14,9 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 	enum string KEY = "dscanner.style.forwarding_class";
 	enum string MESSAGE = "Class `%s` only forwards calls to `%s`; use the field directly or alias this.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.ClassDeclaration classDeclaration)
@@ -26,7 +26,9 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 
 		const collected = visitMembers(classDeclaration);
 
-		if (!classDeclaration.isAnonymous() && collected.methodCount >= 2 && collected.allForward && collected.fieldNames.canFind(collected.target))
+		const isCandidate = !classDeclaration.isAnonymous() && collected.methodCount >= 2;
+
+		if (isCandidate && collected.allForward && collected.fieldNames.canFind(collected.target))
 		{
 			addErrorMessage(nameRange(classDeclaration), KEY,
 				MESSAGE.format(classDeclaration.ident.toString(), collected.target));
@@ -68,14 +70,6 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		member.accept(this);
 	}
 
-	extern (D) private static AST.Dsymbol eponymousClassOrFunction(AST.TemplateDeclaration templateDeclaration)
-	{
-		const hasSingleMember = templateDeclaration.members && templateDeclaration.members.length == 1;
-		auto member = hasSingleMember ? (*templateDeclaration.members)[0] : null;
-		const isClassOrFunction = member && (member.isClassDeclaration() || member.isFuncDeclaration());
-		return isClassOrFunction ? member : null;
-	}
-
 	override void visit(AST.VarDeclaration variable)
 	{
 		enum nonFieldStorage = STC.static_ | STC.gshared | STC.manifest;
@@ -102,7 +96,7 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 
 		if (!isStatic)
 		{
-			members.addMethod(forwardTarget(func));
+			members.addMethod(ForwardingMethod.forwardTarget(func));
 		}
 
 		visitMembers(func);
@@ -118,81 +112,86 @@ extern (C++) class ForwardingClassCheck(AST) : BaseAnalyzerDmd
 		return collected;
 	}
 
-	extern (D) private static const(char)[] forwardTarget(AST.FuncDeclaration func)
-	{
-		auto body_ = func.fbody ? func.fbody.isCompoundStatement() : null;
-		const isBlockWithOneStatement = body_ !is null && body_.statements.length == 1;
-		auto statement = isBlockWithOneStatement ? body_.statements.opIndex(0) : body_ is null ? func.fbody : null;
-		auto expression = statement ? statementExpression(statement) : null;
-		auto call = expression ? expression.isCallExp() : null;
-		auto accessed = call ? call.e1 : expression;
-		auto member = accessed ? accessed.isDotIdExp() : null;
-		auto templatedMember = accessed ? accessed.isDotTemplateInstanceExp() : null;
-		auto receiver = member ? member.e1 : templatedMember ? templatedMember.e1 : null;
-		const target = receiver ? fieldName(receiver) : null;
-		const isShadowed = receiver && !isThisQualified(receiver) && parameterNames(func).canFind(target);
-		const isForwarding = target !is null && !isShadowed
-			&& !(call && hasSideEffect(call.arguments));
-		return isForwarding ? target : null;
-	}
+	Members members;
 
-	extern (D) private static string[] parameterNames(AST.FuncDeclaration func)
+	private extern (D) static struct ForwardingMethod
 	{
-		auto type = func.type ? func.type.isTypeFunction() : null;
-		auto parameters = type ? type.parameterList.parameters : null;
-		string[] names;
-
-		foreach (parameter; parameters ? (*parameters)[] : null)
+		static const(char)[] forwardTarget(AST.FuncDeclaration func)
 		{
-			if (parameter.ident)
-			{
-				names ~= parameter.ident.toString().idup;
+			auto body_ = func.fbody ? func.fbody.isCompoundStatement() : null;
+			const isBlockWithOneStatement = body_ !is null && body_.statements.length == 1;
+			auto statement = isBlockWithOneStatement ? body_.statements.opIndex(0) : body_ is null ? func.fbody : null;
+			auto expression = statement ? statementExpression(statement) : null;
+			auto call = expression ? expression.isCallExp() : null;
+			auto accessed = call ? call.e1 : expression;
+			auto member = accessed ? accessed.isDotIdExp() : null;
+			auto templatedMember = accessed ? accessed.isDotTemplateInstanceExp() : null;
+			auto receiver = member ? member.e1 : templatedMember ? templatedMember.e1 : null;
+			const target = receiver ? fieldName(receiver) : null;
+			const isShadowed = receiver && !isThisQualified(receiver) && parameterNames(func).canFind(target);
+			const isForwarding = target !is null && !isShadowed
+				&& !(call && hasSideEffect(call.arguments));
+			return isForwarding ? target : null;
 		}
+
+		static string[] parameterNames(AST.FuncDeclaration func)
+		{
+			auto type = func.type ? func.type.isTypeFunction() : null;
+			auto parameters = type ? type.parameterList.parameters : null;
+			string[] names;
+
+			names.reserve(parameters ? parameters.length : 0);
+
+			foreach (parameter; parameters ? (*parameters)[] : null)
+			{
+				if (parameter.ident)
+				{
+					names ~= parameter.ident.toString().idup;
+			}
+				}
+
+			return names;
+		}
+
+		static bool hasSideEffect(AST.Expressions* arguments)
+		{
+			auto finder = new SideEffectFinder!AST;
+
+			foreach (argument; arguments ? (*arguments)[] : null)
+			{
+				argument.accept(finder);
 			}
 
-		return names;
-	}
-
-	extern (D) private static bool hasSideEffect(AST.Expressions* arguments)
-	{
-		auto finder = new SideEffectFinder!AST;
-
-		foreach (argument; arguments ? (*arguments)[] : null)
-		{
-			argument.accept(finder);
+			return finder.found;
 		}
 
-		return finder.found;
-	}
+		static const(char)[] fieldName(AST.Expression expression)
+		{
+			auto identifier = expression.isIdentifierExp();
+			auto access = expression.isDotIdExp();
+			const isThisAccess = access && access.e1.isThisExp() !is null;
+			return identifier ? identifier.ident.toString()
+				: isThisAccess ? access.ident.toString()
+				: access ? fieldName(access.e1)
+				: null;
+		}
 
-	extern (D) private static const(char)[] fieldName(AST.Expression expression)
-	{
-		auto identifier = expression.isIdentifierExp();
-		auto access = expression.isDotIdExp();
-		const isThisAccess = access && access.e1.isThisExp() !is null;
-		return identifier ? identifier.ident.toString()
-			: isThisAccess ? access.ident.toString()
-			: access ? fieldName(access.e1)
-			: null;
-	}
+		static bool isThisQualified(AST.Expression expression)
+		{
+			auto access = expression.isDotIdExp();
+			return access && (access.e1.isThisExp() !is null || isThisQualified(access.e1));
+		}
 
-	extern (D) private static bool isThisQualified(AST.Expression expression)
-	{
-		auto access = expression.isDotIdExp();
-		return access && (access.e1.isThisExp() !is null || isThisQualified(access.e1));
+		static AST.Expression statementExpression(AST.Statement statement)
+		{
+			auto returned = statement.isReturnStatement();
+			auto expressionStatement = statement.isExpStatement();
+			return returned ? returned.exp : expressionStatement ? expressionStatement.exp : null;
+		}
 	}
-
-	extern (D) private static AST.Expression statementExpression(AST.Statement statement)
-	{
-		auto returned = statement.isReturnStatement();
-		auto expressionStatement = statement.isExpStatement();
-		return returned ? returned.exp : expressionStatement ? expressionStatement.exp : null;
-	}
-
-	private Members members;
 }
 
-extern (C++) private class SideEffectFinder(AST) : SemanticTimeTransitiveVisitor
+extern (C++) private final class SideEffectFinder(AST) : SemanticTimeTransitiveVisitor
 {
 	alias visit = SemanticTimeTransitiveVisitor.visit;
 
@@ -230,6 +229,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.forwarding_class_check = Check.enabled;
@@ -362,7 +363,7 @@ unittest
 			void run()
 			{
 				class Local /+
-				      ^^^^^ [warn]: Class `Local` only forwards calls to `inner`; use the field directly or alias this. +/
+				      ^^^^^ [warn]: %s +/
 				{
 					Inner inner;
 					int first() { return inner.x(); }
@@ -370,7 +371,9 @@ unittest
 				}
 			}
 		}
-	}c, sac);
+	}c.format(
+		ForwardingClassCheck!ASTCodegen.MESSAGE.format("Local", "inner"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Wrapper(T) /+
@@ -532,7 +535,7 @@ unittest
 			Inner inner;
 			int first() { return inner.x() + 1; }
 			class Nested /+
-			      ^^^^^^ [warn]: Class `Nested` only forwards calls to `shared_`; use the field directly or alias this. +/
+			      ^^^^^^ [warn]: %s +/
 			{
 				Inner shared_;
 				int first() { return shared_.x(); }
@@ -540,7 +543,7 @@ unittest
 			}
 		}
 		class Forwarder /+
-		      ^^^^^^^^^ [warn]: Class `Forwarder` only forwards calls to `inner`; use the field directly or alias this. +/
+		      ^^^^^^^^^ [warn]: %s +/
 		{
 			Inner inner;
 			class Busy
@@ -552,7 +555,10 @@ unittest
 			int first() { return inner.x(); }
 			int second() { return inner.y(); }
 		}
-	}c, sac);
+	}c.format(
+		ForwardingClassCheck!ASTCodegen.MESSAGE.format("Nested", "shared_"),
+		ForwardingClassCheck!ASTCodegen.MESSAGE.format("Forwarder", "inner"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		class Tripled
@@ -662,22 +668,12 @@ unittest
 
 unittest
 {
-	import dmd.astcodegen : ASTCodegen;
-	import dscanner.analysis.rundmd : parseDmdModule;
-	import std.file : remove, write;
+	import dscanner.analysis.helpers : analyzerWarningCount;
 
-	static size_t warningCount(string code, bool skipTests)
-	{
-		enum fileName = "forwarding_class_skip_tests.d";
-		write(fileName, code);
-		scope (exit)
-			remove(fileName);
-		auto check = new ForwardingClassCheck!ASTCodegen(fileName, skipTests);
-		parseDmdModule(fileName, code).accept(check);
-		return check.messages.length;
-	}
+	alias warningCount = analyzerWarningCount!ForwardingClassCheck;
+	enum fileName = "forwarding_class_skip_tests.d";
 
 	enum code = "unittest { class C { int[] x; size_t a() { return x.length; } size_t b() { return x.length; } } }";
-	assert(warningCount(code, true) == 0);
-	assert(warningCount(code, false) == 1);
+	assert(warningCount(fileName, code, TestCode.skip) == 0);
+	assert(warningCount(fileName, code, TestCode.analyse) == 1);
 }

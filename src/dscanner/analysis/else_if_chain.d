@@ -2,9 +2,8 @@ module dscanner.analysis.else_if_chain;
 
 import dscanner.analysis.base;
 
-/// Checks for `if`/`else if` chains whose every branch assigns the same target or returns,
-/// which is a function choosing a value
-extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
+/// Flags conditional chains that repeatedly assign the same target or return a value.
+extern (C++) final class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"else_if_chain_check";
@@ -13,24 +12,23 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "If chain with %s branches only picks a value; extract a function with early returns.";
 
 	immutable int maxElseIf;
-	private AST.IfStatement[] elseIfBranches;
+	AST.IfStatement[] elseIfBranches;
 
-	extern (D) this(string fileName, bool skipTests = false, int maxElseIf = 1)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxElseIf = 1)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.maxElseIf = maxElseIf;
 	}
 
 	override void visit(AST.IfStatement stmt)
 	{
-		import std.algorithm.searching : canFind;
 		import std.format : format;
 
-		const isElseBranch = elseIfBranches.canFind!"a is b"(stmt);
-		auto branches = isElseBranch ? null : chainBranches(stmt);
-		const elseIfCount = cast(int) branches.length - (lastElse(stmt) is null ? 1 : 2);
+		const isElseBranch = isElseIfBranch(stmt);
+		auto branches = isElseBranch ? null : BranchChain.chainBranches(stmt);
+		const elseIfCount = cast(int) branches.length - (BranchChain.lastElse(stmt) is null ? 1 : 2);
 
-		if (elseIfCount > maxElseIf && picksOneValue(branches))
+		if (elseIfCount > maxElseIf && BranchChain.picksOneValue(branches))
 		{
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY,
 				format!MESSAGE(branches.length));
@@ -41,86 +39,118 @@ extern (C++) class ElseIfChainCheck(AST) : BaseAnalyzerDmd
 		elseIfBranches = elseIfBranches[0 .. $ - 1];
 	}
 
-	/// Bodies of every branch of the chain starting at `stmt`, the final `else` included
-	extern (D) private static AST.Statement[] chainBranches(AST.IfStatement stmt)
+	extern (D) private bool isElseIfBranch(AST.IfStatement statement)
 	{
-		AST.Statement[] branches;
-
-		for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null)
+		foreach (branch; elseIfBranches)
 		{
-			branches ~= link.ifbody;
+			if (branch is statement)
+			{
+				return true;
+			}
 		}
 
-		auto finalElse = lastElse(stmt);
-		return finalElse is null ? branches : branches ~ finalElse;
+		return false;
 	}
 
-	extern (D) private static AST.Statement lastElse(AST.IfStatement stmt)
+	private extern (D) static struct BranchChain
 	{
-		auto link = stmt;
-
-		while (link.elsebody !is null && link.elsebody.isIfStatement() !is null)
+		/// Bodies of every branch of the chain starting at `stmt`, the final `else` included
+		static AST.Statement[] chainBranches(AST.IfStatement stmt)
 		{
-			link = link.elsebody.isIfStatement();
+			import std.array : appender;
+
+			auto branches = appender!(AST.Statement[])();
+
+			for (auto link = stmt; link !is null; link = link.elsebody ? link.elsebody.isIfStatement() : null)
+			{
+				branches.put(link.ifbody);
+			}
+
+			auto finalElse = lastElse(stmt);
+			return finalElse is null ? branches.data : branches.data ~ finalElse;
 		}
 
-		return link.elsebody;
-	}
-
-	/// Whether every branch is a lone return, or a lone assignment to one shared target
-	extern (D) private static bool picksOneValue(AST.Statement[] branches)
-	{
-		import std.algorithm.searching : all;
-
-		auto statements = new AST.Statement[branches.length];
-
-		foreach (index, branch; branches)
+		static AST.Statement lastElse(AST.IfStatement stmt)
 		{
-			statements[index] = loneStatement(branch);
+			auto link = stmt;
+
+			while (link.elsebody !is null && link.elsebody.isIfStatement() !is null)
+			{
+				link = link.elsebody.isIfStatement();
+			}
+
+			return link.elsebody;
 		}
 
-		if (statements.all!(statement => statement !is null && statement.isReturnStatement() !is null))
+		/// Whether every branch is a lone return, or a lone assignment to one shared target
+		static bool picksOneValue(AST.Statement[] branches)
 		{
+
+			auto statements = new AST.Statement[branches.length];
+
+			bool allReturn = true;
+
+			foreach (index, branch; branches)
+			{
+				auto statement = loneStatement(branch);
+				statements[index] = statement;
+				allReturn = allReturn && statement !is null && statement.isReturnStatement() !is null;
+			}
+
+			if (allReturn)
+			{
+				return true;
+			}
+
+			const target = assignmentTarget(statements[0]);
+
+			foreach (statement; statements)
+			{
+				if (target is null || assignmentTarget(statement) != target)
+				{
+					return false;
+				}
+			}
+
 			return true;
 		}
 
-		const target = assignmentTarget(statements[0]);
-		return target !is null && statements.all!(statement => assignmentTarget(statement) == target);
-	}
-
-	extern (D) private static AST.Statement loneStatement(AST.Statement statement)
-	{
-		while (statement !is null)
+		static AST.Statement loneStatement(AST.Statement branch)
 		{
-			if (auto block = statement.isScopeStatement())
+			auto statement = branch;
+
+			while (statement !is null)
 			{
-				statement = block.statement;
-				continue;
+				if (auto block = statement.isScopeStatement())
+				{
+					statement = block.statement;
+					continue;
+				}
+
+				auto compound = statement.isCompoundStatement();
+
+				if (compound is null)
+				{
+					return statement;
+				}
+
+				if (compound.statements.length != 1)
+				{
+					return null;
+				}
+
+				statement = compound.statements[0];
 			}
 
-			auto compound = statement.isCompoundStatement();
-
-			if (compound is null)
-			{
-				return statement;
-			}
-
-			if (compound.statements.length != 1)
-			{
-				return null;
-			}
-
-			statement = compound.statements[0];
+			return null;
 		}
 
-		return null;
-	}
-
-	extern (D) private static string assignmentTarget(AST.Statement statement)
-	{
-		auto expression = statement is null ? null : statement.isExpStatement();
-		auto assignment = expression is null || expression.exp is null ? null : expression.exp.isAssignExp();
-		return assignment is null ? null : assignment.e1.toString().idup;
+		static string assignmentTarget(AST.Statement statement)
+		{
+			auto expression = statement is null ? null : statement.isExpStatement();
+			auto assignment = expression is null || expression.exp is null ? null : expression.exp.isAssignExp();
+			return assignment is null ? null : assignment.e1.toString().idup;
+		}
 	}
 }
 

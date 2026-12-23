@@ -8,7 +8,7 @@ import std.algorithm.searching : endsWith;
 import std.format : format;
 
 /// Checks for bool parameters and bare true or false call arguments
-extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class FlagParamsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"flag_params_check";
@@ -17,23 +17,20 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	enum string ARGUMENT_MESSAGE = "Bare `%s` argument; use a named enum or a named argument.";
 	enum string PARAMETER_MESSAGE = "Parameter `%s` is a bool flag; split the function or use a named enum.";
 
-	private string[] ignoredCalls;
+	string[] ignoredCalls;
 
-	extern (D) this(string fileName, bool skipTests = false, string ignoredCalls = "")
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, string ignoredCalls = "")
 	{
-		import std.algorithm : filter, map, splitter;
-		import std.array : array;
-		import std.string : strip;
 
-		super(fileName, skipTests);
-		this.ignoredCalls = ignoredCalls.splitter(',').map!strip.filter!(name => name.length > 0).array;
+		super(fileName, testCode);
+		this.ignoredCalls = configuredNames(ignoredCalls);
 	}
 
-	private size_t propertySectionDepth;
+	size_t propertySectionDepth;
 
 	override void visit(AST.FuncDeclaration func)
 	{
-		checkParameters(func);
+		FlagParameters(this).checkParameters(func);
 		const enclosingSectionDepth = propertySectionDepth;
 		propertySectionDepth = 0;
 		super.visit(func);
@@ -42,12 +39,9 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.TemplateDeclaration templ)
 	{
-		const isEponymousFunction = templ.members !is null && templ.members.length == 1;
-		auto func = isEponymousFunction ? (*templ.members)[0].isFuncDeclaration() : null;
-
-		if (func !is null && func.ident == templ.ident)
+		if (auto func = eponymousFunction(templ))
 		{
-			checkParameters(func);
+			FlagParameters(this).checkParameters(func);
 		}
 
 		super.visit(templ);
@@ -65,28 +59,13 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 	{
 		foreach (argument; newExp.arguments ? (*newExp.arguments)[] : null)
 		{
-			if (!isLabelledInSource(argument.loc.fileOffset))
+			if (!FlagArguments(this).isLabelledInSource(argument.loc.fileOffset))
 			{
-				checkArgument(argument);
+				FlagArguments(this).checkArgument(argument);
 		}
 			}
 
 		super.visit(newExp);
-	}
-
-	extern (D) private void checkParameters(AST.FuncDeclaration func)
-	{
-		auto parameters = func.type.isTypeFunction().parameterList.parameters;
-
-		if (parameters is null || isExempt(func))
-		{
-			return;
-		}
-
-		foreach (parameter; (*parameters)[])
-		{
-			checkParameter(parameter);
-		}
 	}
 
 	override void visit(AST.CtorDeclaration ctor)
@@ -96,92 +75,117 @@ extern (C++) class FlagParamsCheck(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CallExp call)
 	{
-		if (!isIgnoredCall(call))
+		if (!FlagArguments(this).isIgnoredCall(call))
 		{
-			checkArguments(call.arguments, call.names);
+			FlagArguments(this).checkArguments(call.arguments, call.names);
 		}
 
 		super.visit(call);
 	}
 
-	/// True when the callee is listed in `flag_params_ignored_calls`, matched by its last name
-	extern (D) private bool isIgnoredCall(AST.CallExp call)
-	{
-		import std.algorithm.searching : canFind;
-
-		auto member = call.e1.isDotIdExp();
-		auto identifier = call.e1.isIdentifierExp();
-		auto name = member !is null ? member.ident : identifier !is null ? identifier.ident : null;
-		return name !is null && ignoredCalls.canFind(name.toString());
-	}
-
 	override void visit(AST.NewExp newExp)
 	{
-		checkArguments(newExp.arguments, newExp.names);
+		FlagArguments(this).checkArguments(newExp.arguments, newExp.names);
 		super.visit(newExp);
 	}
 
-	extern (D) private void checkArguments(AST.Expressions* arguments, AST.ArgumentLabels* names)
+	private extern (D) static struct FlagArguments
 	{
-		foreach (index, argument; arguments ? (*arguments)[] : null)
+		FlagParamsCheck analyzer;
+
+		/// True when the callee is listed in `flag_params_ignored_calls`, matched by its last name
+		bool isIgnoredCall(AST.CallExp call)
 		{
-			if (!isNamed(names, index))
+			import std.algorithm.searching : canFind;
+
+			auto member = call.e1.isDotIdExp();
+			auto identifier = call.e1.isIdentifierExp();
+			auto name = member !is null ? member.ident : identifier !is null ? identifier.ident : null;
+			return name !is null && analyzer.ignoredCalls.canFind(name.toString());
+		}
+
+		void checkArguments(AST.Expressions* arguments, AST.ArgumentLabels* names)
+		{
+			foreach (index, argument; arguments ? (*arguments)[] : null)
 			{
-				checkArgument(argument);
-		}
+				if (!isNamed(names, index))
+				{
+					checkArgument(argument);
 			}
-	}
-
-	extern (D) private static bool isNamed(AST.ArgumentLabels* names, size_t argumentIndex)
-	{
-		return names !is null && argumentIndex < names.length && (*names)[argumentIndex].name !is null;
-	}
-
-	extern (D) private bool isLabelledInSource(size_t argumentOffset)
-	{
-		import std.string : stripRight;
-
-		return source[0 .. argumentOffset].stripRight.endsWith(':');
-	}
-
-	extern (D) private void checkArgument(AST.Expression argument)
-	{
-		auto boolLiteral = argument.isIntegerExp();
-
-		if (boolLiteral is null || boolLiteral.type is null || boolLiteral.type.ty != TY.Tbool)
-		{
-			return;
+				}
 		}
 
-		const literal = boolLiteral.getInteger() ? "true" : "false";
-		addErrorMessage(
-			[argument.loc.fileOffset, argument.loc.fileOffset + literal.length],
-			KEY, format!ARGUMENT_MESSAGE(literal));
-	}
-
-	extern (D) private void checkParameter(AST.Parameter parameter)
-	{
-		if (parameter.ident is null || parameter.type.ty != TY.Tbool)
+		static bool isNamed(AST.ArgumentLabels* names, size_t argumentIndex)
 		{
-			return;
+			return names !is null && argumentIndex < names.length && (*names)[argumentIndex].name !is null;
 		}
 
-		const name = cast(string) parameter.ident.toString();
-		addErrorMessage(
-			[parameter.loc.fileOffset, parameter.loc.fileOffset + name.length],
-			KEY, format!PARAMETER_MESSAGE(name));
+		bool isLabelledInSource(size_t argumentOffset)
+		{
+			import std.string : stripRight;
+
+			return analyzer.source[0 .. argumentOffset].stripRight.endsWith(':');
+		}
+
+		void checkArgument(AST.Expression argument)
+		{
+			auto boolLiteral = argument.isIntegerExp();
+
+			if (boolLiteral is null || boolLiteral.type is null || boolLiteral.type.ty != TY.Tbool)
+			{
+				return;
+			}
+
+			const literal = boolLiteral.getInteger() ? "true" : "false";
+			analyzer.addErrorMessage(
+				[argument.loc.fileOffset, argument.loc.fileOffset + literal.length],
+				KEY, format!ARGUMENT_MESSAGE(literal));
+		}
 	}
 
-	extern (D) private bool isExempt(AST.FuncDeclaration func)
+	private extern (D) static struct FlagParameters
 	{
-		import std.ascii : isUpper;
+		FlagParamsCheck analyzer;
 
-		const name = cast(string) func.ident.toString();
-		const isOperatorOverload = name.length > 2 && name[0 .. 2] == "op" && name[2].isUpper;
-		import std.algorithm.searching : canFind;
+		void checkParameters(AST.FuncDeclaration func)
+		{
+			auto parameters = func.type.isTypeFunction().parameterList.parameters;
 
-		return func.type.isTypeFunction().isProperty || propertySectionDepth > 0 || isOperatorOverload
-			|| ignoredCalls.canFind(name);
+			if (parameters is null || isExempt(func))
+			{
+				return;
+			}
+
+			foreach (parameter; (*parameters)[])
+			{
+				checkParameter(parameter);
+			}
+		}
+
+		void checkParameter(AST.Parameter parameter)
+		{
+			if (parameter.ident is null || parameter.type.ty != TY.Tbool)
+			{
+				return;
+			}
+
+			const name = cast(string) parameter.ident.toString();
+			const offset = parameter.loc.fileOffset;
+			analyzer.addErrorMessage([offset, offset + name.length],
+				KEY, format!PARAMETER_MESSAGE(name));
+		}
+
+		bool isExempt(AST.FuncDeclaration func)
+		{
+			import std.ascii : isUpper;
+
+			const name = cast(string) func.ident.toString();
+			const isOperatorOverload = name.length > 2 && name[0 .. 2] == "op" && name[2].isUpper;
+			import std.algorithm.searching : canFind;
+
+			return func.type.isTypeFunction().isProperty || analyzer.propertySectionDepth > 0 || isOperatorOverload
+				|| analyzer.ignoredCalls.canFind(name);
+		}
 	}
 }
 
@@ -189,6 +193,7 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.flag_params_check = Check.enabled;
@@ -387,8 +392,10 @@ unittest
 
 	assertAnalyzerWarnings(q{
 		void configure(T)(T value, bool verbose) {} /+
-		                                ^^^^^^^ [warn]: Parameter `verbose` is a bool flag; split the function or use a named enum. +/
-	}c, sac);
+		                                ^^^^^^^ [warn]: %s +/
+	}c.format(
+		FlagParamsCheck!ASTCodegen.PARAMETER_MESSAGE.format("verbose"),
+	), sac);
 
 	assertAnalyzerWarnings(q{
 		struct Flag
@@ -444,9 +451,11 @@ unittest
 			bool value()
 			{
 				void nested(bool flag) {} /+
-				                 ^^^^ [warn]: Parameter `flag` is a bool flag; split the function or use a named enum. +/
+				                 ^^^^ [warn]: %s +/
 				return false;
 			}
 		}
-	}c, sac);
+	}c.format(
+		FlagParamsCheck!ASTCodegen.PARAMETER_MESSAGE.format("flag"),
+	), sac);
 }

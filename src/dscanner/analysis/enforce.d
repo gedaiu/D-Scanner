@@ -1,12 +1,13 @@
 module dscanner.analysis.enforce;
 
 import dscanner.analysis.base;
-import dscanner.analysis.source_range : balancedEnd, findToken, tokensFrom;
+import dscanner.analysis.source_range : balancedEnd, findToken, tokensFrom, Comments;
+import dmd.expression : Expression;
 import dmd.tokens : TOK;
 import std.format : format;
 
 /// Checks for `if` statements without `else` whose only statement throws a new exception
-extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class EnforceCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"enforce_check";
@@ -15,11 +16,12 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 	enum string MESSAGE = "if-throw can be replaced with enforce.";
 	enum string FIX_NAME = "Use enforce";
 
-	private bool isImportScheduled;
+	EnforceReplacement replacement;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
+		replacement.analyzer = this;
 	}
 
 	override void visit(AST.IfStatement stmt)
@@ -33,154 +35,10 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 		if (throwsNewException)
 		{
 			addErrorMessage([stmt.loc.fileOffset, stmt.loc.fileOffset + "if".length], KEY, MESSAGE,
-				enforceFix(stmt, thrown.exp.isNewExp()));
+				replacement.enforceFix(stmt, thrown.exp.isNewExp()));
 		}
 
 		super.visit(stmt);
-	}
-
-	/// `if (cond) throw new E(msg);` as `enforce!E(!cond, msg);`, when that keeps the behavior and comments
-	extern (D) private AutoFix[] enforceFix(AST.IfStatement stmt, AST.NewExp created)
-	{
-		import std.string : strip;
-
-		const hasOneArgument = created !is null && created.thisexp is null && created.arguments !is null
-			&& created.arguments.length == 1 && (created.names is null || (*created.names)[0].name is null);
-
-		if (!hasOneArgument)
-		{
-			return null;
-		}
-
-		const conditionOpen = findToken(source, stmt.loc.fileOffset, TOK.leftParenthesis);
-		const conditionEnd = balancedEnd(source, conditionOpen.start, conditionOpen.start);
-		const statementEnd = endOfBody(conditionEnd);
-		const argumentsOpen = findToken(source, created.loc.fileOffset, TOK.leftParenthesis);
-
-		if (hasComment(stmt.loc.fileOffset, statementEnd) || argumentsOpen.start >= statementEnd)
-		{
-			return null;
-		}
-
-		const newKeyword = findToken(source, created.loc.fileOffset, TOK.new_);
-		const exceptionType = source[newKeyword.end .. argumentsOpen.start].strip;
-		const message = source[argumentsOpen.end .. balancedEnd(source, argumentsOpen.start, argumentsOpen.start) - 1]
-			.strip;
-		const condition = source[conditionOpen.end .. conditionEnd - 1].strip;
-
-		const call = format!"%s(%s, %s);"(enforceName(exceptionType), negated(stmt.condition, condition), message);
-		auto replacements = [AutoFix.replacement(stmt.loc.fileOffset, statementEnd, call, FIX_NAME)];
-		auto importFix = enforceImport();
-		return [importFix.length ? replacements[0].concat(importFix[0]) : replacements[0]];
-	}
-
-	extern (D) private size_t endOfBody(size_t conditionEnd)
-	{
-		auto next = tokensFrom(source, conditionEnd).front;
-
-		if (next.value == TOK.leftCurly)
-		{
-			return balancedEnd(source, next.start, next.start);
-		}
-
-		return findToken(source, conditionEnd, TOK.semicolon).end;
-	}
-
-	extern (D) private bool hasComment(size_t start, size_t end)
-	{
-		import std.algorithm.searching : any;
-		import std.algorithm.iteration : filter;
-
-		return tokensFrom(source, start, true)
-			.filter!(token => token.start < end)
-			.any!(token => token.value == TOK.comment || token.start >= end);
-	}
-
-	/// The fix adding `import std.exception : enforce;`, once per module, when nothing imports it yet
-	extern (D) private AutoFix[] enforceImport()
-	{
-		import std.regex : matchAll, matchFirst, regex;
-
-		if (isImportScheduled || matchFirst(source, regex(`std\.exception\s*[;,]|std\.exception\s*:[^;]*\benforce\b`)))
-		{
-			return null;
-		}
-
-		isImportScheduled = true;
-
-		size_t insertAt;
-
-		foreach (topLevelImport; matchAll(source, regex(`(?m)^(?:public\s+|static\s+)?import\b[^;]*;[^\n]*\n`)))
-		{
-			insertAt = topLevelImport.pre.length + topLevelImport.hit.length;
-		}
-
-		if (insertAt == 0)
-		{
-			auto moduleDeclaration = matchFirst(source, regex(`(?m)^module\b[^;]*;[^\n]*\n`));
-			insertAt = moduleDeclaration ? moduleDeclaration.pre.length + moduleDeclaration.hit.length : 0;
-		}
-
-		return [AutoFix.insertionAt(insertAt, "import std.exception : enforce;\n", FIX_NAME)];
-	}
-
-	/// The condition under which the code keeps going: `!x` loses its `!`, `==` and `is` flip
-	extern (D) private const(char)[] negated(AST.Expression condition, const(char)[] text)
-	{
-		import std.algorithm.searching : startsWith;
-		import std.string : strip;
-
-		const operatorStart = condition.loc.fileOffset - (text.ptr - source.ptr);
-		const isInside = operatorStart < text.length;
-
-		if (condition.isNotExp() && text.startsWith("!"))
-		{
-			return text[1 .. $].strip;
-		}
-
-		if (isInside && (condition.isEqualExp() || condition.isIdentityExp()))
-		{
-			const operator = text[operatorStart .. $];
-			const before = text[0 .. operatorStart];
-
-			if (operator.startsWith("=="))
-			{
-				return before ~ "!=" ~ operator[2 .. $];
-			}
-
-			if (operator.startsWith("!="))
-			{
-				return before ~ "==" ~ operator[2 .. $];
-			}
-
-			if (operator.startsWith("!is"))
-			{
-				return before ~ "is" ~ operator[3 .. $];
-			}
-
-			if (operator.startsWith("is"))
-			{
-				return before ~ "!is" ~ operator[2 .. $];
-			}
-		}
-
-		const isSimple = condition.isIdentifierExp() || condition.isCallExp() || condition.isDotIdExp()
-			|| condition.isIndexExp() || condition.isDotTemplateInstanceExp() || condition.isThisExp();
-		return isSimple ? "!" ~ text : "!(" ~ text ~ ")";
-	}
-
-	extern (D) private static string enforceName(const(char)[] exceptionType)
-	{
-		import std.algorithm.searching : all;
-		import std.ascii : isAlphaNum;
-
-		if (exceptionType == "Exception")
-		{
-			return "enforce";
-		}
-
-		const isPlainName = exceptionType.all!(character => character.isAlphaNum || character == '_');
-		return isPlainName ? ("enforce!" ~ exceptionType).idup : ("enforce!(" ~ exceptionType ~ ")").idup;
 	}
 
 	private AST.ThrowStatement soleThrow(AST.Statement body)
@@ -197,6 +55,184 @@ extern (C++) class EnforceCheck(AST) : BaseAnalyzerDmd
 
 		return body.isThrowStatement();
 	}
+
+	private extern (D) static struct EnforceReplacement
+	{
+		EnforceCheck analyzer;
+		bool isImportScheduled;
+
+		/// `if (cond) throw new E(msg);` as `enforce!E(!cond, msg);`, when that keeps the behavior and comments
+		AutoFix[] enforceFix(AST.IfStatement stmt, AST.NewExp created)
+		{
+			import std.string : strip;
+
+			const hasOneArgument = created !is null && created.thisexp is null && created.arguments !is null
+				&& created.arguments.length == 1 && (created.names is null || (*created.names)[0].name is null);
+
+			if (!hasOneArgument)
+			{
+				return null;
+			}
+
+			const conditionOpen = findToken(analyzer.source, stmt.loc.fileOffset, TOK.leftParenthesis);
+			const conditionEnd = balancedEnd(analyzer.source, conditionOpen.start, conditionOpen.start);
+			const statementEnd = endOfBody(conditionEnd);
+			const argumentsOpen = findToken(analyzer.source, created.loc.fileOffset, TOK.leftParenthesis);
+
+			if (hasComment(stmt.loc.fileOffset, statementEnd) || argumentsOpen.start >= statementEnd)
+			{
+				return null;
+			}
+
+			const newKeyword = findToken(analyzer.source, created.loc.fileOffset, TOK.new_);
+			const exceptionType = analyzer.source[newKeyword.end .. argumentsOpen.start].strip;
+			const message = analyzer.source[argumentsOpen.end
+				.. balancedEnd(analyzer.source, argumentsOpen.start, argumentsOpen.start) - 1]
+				.strip;
+			const condition = analyzer.source[conditionOpen.end .. conditionEnd - 1].strip;
+
+			const call = format!"%s(%s, %s);"(enforceName(exceptionType),
+				negatedCondition(stmt.condition, condition, analyzer.source), message);
+			auto replacements = [AutoFix.replacement(stmt.loc.fileOffset, statementEnd, call, FIX_NAME)];
+			auto importFix = enforceImport();
+			return [importFix.length ? replacements[0].concat(importFix[0]) : replacements[0]];
+		}
+
+		size_t endOfBody(size_t conditionEnd)
+		{
+			auto next = tokensFrom(analyzer.source, conditionEnd).front;
+
+			if (next.value == TOK.leftCurly)
+			{
+				return balancedEnd(analyzer.source, next.start, next.start);
+			}
+
+			return findToken(analyzer.source, conditionEnd, TOK.semicolon).end;
+		}
+
+		bool hasComment(size_t start, size_t end)
+		{
+
+			foreach (token; tokensFrom(analyzer.source, start, Comments.include))
+			{
+				if (token.start >= end)
+				{
+					break;
+				}
+
+				if (token.value == TOK.comment)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		/// The fix adding `import std.exception : enforce;`, once per module, when nothing imports it yet
+		AutoFix[] enforceImport()
+		{
+			import std.regex : matchAll, matchFirst, regex;
+
+			if (isImportScheduled
+				|| matchFirst(analyzer.source, regex(`std\.exception\s*[;,]|std\.exception\s*:[^;]*\benforce\b`)))
+			{
+				return null;
+			}
+
+			isImportScheduled = true;
+
+			size_t insertAt;
+
+			foreach (topLevelImport; matchAll(analyzer.source,
+				regex(`(?m)^(?:public\s+|static\s+)?import\b[^;]*;[^\n]*\n`)))
+			{
+				insertAt = topLevelImport.pre.length + topLevelImport.hit.length;
+			}
+
+			if (insertAt == 0)
+			{
+				auto moduleDeclaration = matchFirst(analyzer.source, regex(`(?m)^module\b[^;]*;[^\n]*\n`));
+				insertAt = moduleDeclaration ? moduleDeclaration.pre.length + moduleDeclaration.hit.length : 0;
+			}
+
+			return [AutoFix.insertionAt(insertAt, "import std.exception : enforce;\n", FIX_NAME)];
+		}
+
+		static string enforceName(const(char)[] exceptionType)
+		{
+			import std.ascii : isAlphaNum;
+
+			if (exceptionType == "Exception")
+			{
+				return "enforce";
+			}
+
+			foreach (character; exceptionType)
+			{
+				if (!character.isAlphaNum && character != '_')
+				{
+					return ("enforce!(" ~ exceptionType ~ ")").idup;
+				}
+			}
+
+			return ("enforce!" ~ exceptionType).idup;
+		}
+	}
+}
+
+/// The condition under which the code keeps going: `!x` loses its `!`, `==` and `is` flip
+private const(char)[] negatedCondition(Expression condition, const(char)[] text, const(char)[] source)
+{
+	import std.algorithm.searching : startsWith;
+	import std.string : strip;
+
+	if (condition.isNotExp() && text.startsWith("!"))
+	{
+		return text[1 .. $].strip;
+	}
+
+	const operatorStart = condition.loc.fileOffset - (text.ptr - source.ptr);
+
+	const(char)[] invertedComparison()
+	{
+		const operator = text[operatorStart .. $];
+		const before = text[0 .. operatorStart];
+
+		if (operator.startsWith("=="))
+		{
+			return before ~ "!=" ~ operator[2 .. $];
+		}
+
+		if (operator.startsWith("!="))
+		{
+			return before ~ "==" ~ operator[2 .. $];
+		}
+
+		if (operator.startsWith("!is"))
+		{
+			return before ~ "is" ~ operator[3 .. $];
+		}
+
+		if (operator.startsWith("is"))
+		{
+			return before ~ "!is" ~ operator[2 .. $];
+		}
+
+		return null;
+	}
+
+	const inverted = operatorStart < text.length && (condition.isEqualExp()
+		|| condition.isIdentityExp()) ? invertedComparison() : null;
+
+	if (inverted.length)
+	{
+		return inverted;
+	}
+
+	const isSimple = condition.isIdentifierExp() || condition.isCallExp() || condition.isDotIdExp()
+		|| condition.isIndexExp() || condition.isDotTemplateInstanceExp() || condition.isThisExp();
+	return isSimple ? "!" ~ text : "!(" ~ text ~ ")";
 }
 
 unittest
@@ -421,7 +457,10 @@ unittest
 	assert(fixed(imported ~ "void f() { if (bad) throw new errors.MyError(\"m\"); }")
 		== imported ~ "void f() { enforce!(errors.MyError)(!bad, \"m\"); }");
 
-	assert(fixed("module m;\nimport std.stdio;\nvoid f() { if (a) throw new Exception(\"x\"); if (b) throw new Exception(\"y\"); }\n")
-		== "module m;\nimport std.stdio;\nimport std.exception : enforce;\nvoid f() { enforce(!a, \"x\"); enforce(!b, \"y\"); }\n");
+	assert(fixed(
+		"module m;\nimport std.stdio;\nvoid f() { if (a) throw new Exception(\"x\"); if (b) throw new "
+		~ "Exception(\"y\"); }\n")
+		== "module m;\nimport std.stdio;\nimport std.exception : enforce;\nvoid f() { enforce(!a, "
+			~ "\"x\"); enforce(!b, \"y\"); }\n");
 }
 

@@ -7,116 +7,132 @@ module dscanner.analysis.stats_collector;
 
 import dscanner.analysis.base;
 
-extern (C++) class StatsCollector(AST) : BaseAnalyzerDmd
+/// Counts declarations and statements encountered during traversal.
+extern (C++) final class StatsCollector(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"stats_collector";
 
-	public uint interfaceCount;
-	public uint classCount;
-	public uint functionCount;
-	public uint templateCount;
-	public uint structCount;
-	public uint statementCount;
-	// TODO: Count lines of code
-	public uint lineOfCodeCount;
-	// TODO: Count undocumented public symbols
-	public uint undocumentedPublicSymbols;
-
-	extern (D) this(string fileName = "", bool skipTests = false)
+	extern (D) this(string fileName = "", TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.InterfaceDeclaration interfaceDecl)
 	{
-		interfaceCount++;
+		counts.interfaceCount++;
 		super.visit(interfaceDecl);
 	}
 
 	override void visit(AST.ClassDeclaration classDecl)
 	{
-		classCount++;
+		counts.classCount++;
 		super.visit(classDecl);
 	}
 
 	override void visit(AST.FuncDeclaration funcDecl)
 	{
-		functionCount++;
+		counts.functionCount++;
 		super.visit(funcDecl);
 	}
 
 	override void visit(AST.TemplateDeclaration templateDecl)
 	{
-		templateCount++;
+		counts.templateCount++;
 		super.visit(templateDecl);
 	}
 
 	override void visit(AST.StructDeclaration structDecl)
 	{
-		structCount++;
+		counts.structCount++;
 		super.visit(structDecl);
 	}
 
-	mixin VisitStatement!(AST.ErrorStatement);
-	mixin VisitStatement!(AST.PeelStatement);
-	mixin VisitStatement!(AST.ScopeStatement);
-	mixin VisitStatement!(AST.ExpStatement);
-	mixin VisitStatement!(AST.ReturnStatement);
-	mixin VisitStatement!(AST.IfStatement);
-	mixin VisitStatement!(AST.CaseStatement);
-	mixin VisitStatement!(AST.DefaultStatement);
-	mixin VisitStatement!(AST.LabelStatement);
-	mixin VisitStatement!(AST.GotoStatement);
-	mixin VisitStatement!(AST.GotoDefaultStatement);
-	mixin VisitStatement!(AST.GotoCaseStatement);
-	mixin VisitStatement!(AST.BreakStatement);
-	mixin VisitStatement!(AST.DtorExpStatement);
-	mixin VisitStatement!(AST.MixinStatement);
-	mixin VisitStatement!(AST.ForwardingStatement);
-	mixin VisitStatement!(AST.DoStatement);
-	mixin VisitStatement!(AST.WhileStatement);
-	mixin VisitStatement!(AST.ForStatement);
-	mixin VisitStatement!(AST.ForeachStatement);
-	mixin VisitStatement!(AST.SwitchStatement);
-	mixin VisitStatement!(AST.ContinueStatement);
-	mixin VisitStatement!(AST.WithStatement);
-	mixin VisitStatement!(AST.TryCatchStatement);
-	mixin VisitStatement!(AST.ThrowStatement);
-	mixin VisitStatement!(AST.DebugStatement);
-	mixin VisitStatement!(AST.TryFinallyStatement);
-	mixin VisitStatement!(AST.ScopeGuardStatement);
-	mixin VisitStatement!(AST.SwitchErrorStatement);
-	mixin VisitStatement!(AST.UnrolledLoopStatement);
-	mixin VisitStatement!(AST.ForeachRangeStatement);
-	mixin VisitStatement!(AST.CompoundDeclarationStatement);
-	mixin VisitStatement!(AST.CompoundAsmStatement);
-	mixin VisitStatement!(AST.StaticAssertStatement);
-	mixin VisitStatement!(AST.CaseRangeStatement);
-	mixin VisitStatement!(AST.SynchronizedStatement);
-	mixin VisitStatement!(AST.AsmStatement);
-	mixin VisitStatement!(AST.InlineAsmStatement);
-	mixin VisitStatement!(AST.GccAsmStatement);
-	mixin VisitStatement!(AST.ImportStatement);
+	mixin visitStatement!(AST.ErrorStatement);
+	mixin visitStatement!(AST.PeelStatement);
+	mixin visitStatement!(AST.ScopeStatement);
+	mixin visitStatement!(AST.ExpStatement);
+	mixin visitStatement!(AST.ReturnStatement);
+	mixin visitStatement!(AST.IfStatement);
+	mixin visitStatement!(AST.CaseStatement);
+	mixin visitStatement!(AST.DefaultStatement);
+	mixin visitStatement!(AST.LabelStatement);
+	mixin visitStatement!(AST.GotoStatement);
+	mixin visitStatement!(AST.GotoDefaultStatement);
+	mixin visitStatement!(AST.GotoCaseStatement);
+	mixin visitStatement!(AST.BreakStatement);
+	mixin visitStatement!(AST.DtorExpStatement);
+	mixin visitStatement!(AST.MixinStatement);
+	mixin visitStatement!(AST.ForwardingStatement);
+	mixin visitStatement!(AST.DoStatement);
+	mixin visitStatement!(AST.WhileStatement);
+	mixin visitStatement!(AST.ForStatement);
+	mixin visitStatement!(AST.ForeachStatement);
+	mixin visitStatement!(AST.SwitchStatement);
+	mixin visitStatement!(AST.ContinueStatement);
+	mixin visitStatement!(AST.WithStatement);
+	mixin visitStatement!(AST.TryCatchStatement);
+	mixin visitStatement!(AST.ThrowStatement);
+	mixin visitStatement!(AST.DebugStatement);
+	mixin visitStatement!(AST.TryFinallyStatement);
+	mixin visitStatement!(AST.ScopeGuardStatement);
+	mixin visitStatement!(AST.SwitchErrorStatement);
+	mixin visitStatement!(AST.UnrolledLoopStatement);
+	mixin visitStatement!(AST.ForeachRangeStatement);
+	mixin visitStatement!(AST.CompoundDeclarationStatement);
+	mixin visitStatement!(AST.CompoundAsmStatement);
+	mixin visitStatement!(AST.StaticAssertStatement);
+	mixin visitStatement!(AST.CaseRangeStatement);
+	mixin visitStatement!(AST.SynchronizedStatement);
+	mixin visitStatement!(AST.AsmStatement);
+	mixin visitStatement!(AST.InlineAsmStatement);
+	mixin visitStatement!(AST.GccAsmStatement);
+	mixin visitStatement!(AST.ImportStatement);
 
-	private template VisitStatement(NodeType)
+	private template visitStatement(NodeType)
 	{
 		override void visit(NodeType node)
 		{
-			statementCount++;
+			counts.statementCount++;
 			super.visit(node);
 		}
 	}
+
+	private static struct SyntaxCounts
+	{
+		uint interfaceCount;
+		uint classCount;
+		uint functionCount;
+		uint templateCount;
+		uint structCount;
+		uint statementCount;
+		// TODO: Count lines of code
+		uint lineOfCodeCount;
+		// TODO: Count undocumented public symbols
+		uint undocumentedPublicSymbols;
+	}
+
+	SyntaxCounts counts;
 }
 
 unittest
 {
-	import std.file : exists, remove;
-	import std.stdio : File, stderr;
+	import dscanner.analysis.helpers : removeTestFile, writeTestSource;
+	import std.stdio : stderr;
 	import dscanner.analysis.rundmd : parseDmdModule;
 	import dmd.astcodegen : ASTCodegen;
 
-	string code = q{
+	auto collectStats(string code)
+	{
+		const testFileName = writeTestSource(code);
+		scope (exit) removeTestFile(testFileName);
+		auto dmdModule = parseDmdModule(testFileName, code);
+		auto collector = new StatsCollector!ASTCodegen();
+		dmdModule.accept(collector);
+		return collector;
+	}
+
+	auto collector = collectStats(q{
 		interface I {}
 		class C {}
 		void f() {}
@@ -130,28 +146,14 @@ unittest
 				a = 2;
 			a++;
 		}
-	}c;
+	}c);
 
-	auto testFileName = "test.d";
-	File f = File(testFileName, "w");
-	scope(exit)
-	{
-		assert(exists(testFileName));
-		remove(testFileName);
-	}
-
-	f.rawWrite(code);
-	f.close();
-	auto dmdModule = parseDmdModule(testFileName, code);
-	auto collector = new StatsCollector!ASTCodegen();
-	dmdModule.accept(collector);
-
-	assert(collector.interfaceCount == 1);
-	assert(collector.classCount == 1);
-	assert(collector.functionCount == 2);
-	assert(collector.templateCount == 1);
-	assert(collector.structCount == 1);
-	assert(collector.statementCount == 4);
+	assert(collector.counts.interfaceCount == 1);
+	assert(collector.counts.classCount == 1);
+	assert(collector.counts.functionCount == 2);
+	assert(collector.counts.templateCount == 1);
+	assert(collector.counts.structCount == 1);
+	assert(collector.counts.statementCount == 4);
 
 	stderr.writeln("Unittest for StatsCollector passed.");
 }

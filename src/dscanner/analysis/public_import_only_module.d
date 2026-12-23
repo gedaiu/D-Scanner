@@ -12,17 +12,18 @@ bool isPackageFile(string fileName)
 }
 
 /// Checks for modules that only re-export other modules, outside package.d
-extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
+extern (C++) final class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
+	private alias VisibilityKind = AST.Visibility.Kind;
 	mixin AnalyzerInfo!"public_import_only_module_check";
 
 	enum string KEY = "dscanner.style.public_import_only_module";
 	enum string MESSAGE = "%s only re-exports other modules; rename it to package.d or add declarations.";
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.Module module_)
@@ -34,95 +35,111 @@ extern (C++) class PublicImportOnlyModuleCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		hasOtherDeclaration = false;
-		firstPublicImport = null;
-		collect(module_.members, false);
+		declarations.hasOtherDeclaration = false;
+		declarations.firstPublicImport = null;
+		declarations.collect(module_.members, VisibilityKind.private_);
 
-		if (hasOtherDeclaration || firstPublicImport is null)
+		if (declarations.hasOtherDeclaration || declarations.firstPublicImport is null)
 		{
 			return;
 		}
 
 		if (module_.md is null)
 		{
-			return addErrorMessage(qualifiedNameRange(firstPublicImport.loc.fileOffset), KEY, MESSAGE.format("This module"));
+			const firstImport = declarations.firstPublicImport;
+			return addErrorMessage(ModuleName(this).qualifiedNameRange(firstImport.loc.fileOffset),
+				KEY, MESSAGE.format("This module"));
 		}
 
-		const nameRange = qualifiedNameRange(identifierRange(module_.md.loc.fileOffset, firstNameIdentifier(module_.md))[0]);
+		auto declaration = module_.md;
+		const nameRange = ModuleName(this).qualifiedNameRange(identifierRange(declaration.loc.fileOffset,
+			ModuleName.firstNameIdentifier(declaration))[0]);
 		addErrorMessage(nameRange, KEY, MESSAGE.format("Module `" ~ source[nameRange[0] .. nameRange[1]] ~ "`"));
 	}
 
-	extern (D) private size_t[2] qualifiedNameRange(size_t start)
+	private extern (D) static struct ModuleDeclarations
 	{
-		import dscanner.analysis.source_range : qualifiedNameEnd;
+		bool hasOtherDeclaration;
+		AST.Import firstPublicImport;
 
-		return [start, qualifiedNameEnd(source, start)];
-	}
-
-	extern (D) private static string firstNameIdentifier(const AST.ModuleDeclaration* declaration)
-	{
-		const firstPart = declaration.packages.length ? declaration.packages[0] : declaration.id;
-		return firstPart.toString().idup;
-	}
-
-	extern (D) private void collect(AST.Dsymbols* members, bool isPublic)
-	{
-		if (members is null)
+		void collect(AST.Dsymbols* members, VisibilityKind visibility)
 		{
-			return;
+			if (members is null)
+			{
+				return;
+			}
+
+			foreach (member; *members)
+			{
+				collectMember(member, visibility);
+			}
 		}
 
-		foreach (member; *members)
+		void collectMember(AST.Dsymbol member, VisibilityKind visibility)
 		{
-			collectMember(member, isPublic);
-		}
-	}
+			auto imported = member.isImport();
 
-	extern (D) private void collectMember(AST.Dsymbol member, bool isPublic)
-	{
-		if (auto imported = member.isImport())
-		{
-			if (isPublic && firstPublicImport is null)
+			if (imported && visibility == VisibilityKind.public_ && firstPublicImport is null)
 			{
 				firstPublicImport = imported;
 			}
 
-			return;
+			if (imported)
+			{
+				return;
+			}
+
+			if (auto visibilityDeclaration = member.isVisibilityDeclaration())
+			{
+				return collect(visibilityDeclaration.decl, visibilityDeclaration.visibility.kind);
+			}
+
+			if (isTransparentAttribute(member))
+			{
+				return collect((cast(AST.AttribDeclaration) cast(void*) member).decl, visibility);
+			}
+
+			if (isConditional(member))
+			{
+				auto conditionalDeclaration = cast(AST.ConditionalDeclaration) cast(void*) member;
+				collect(conditionalDeclaration.decl, visibility);
+				return collect(conditionalDeclaration.elsedecl, visibility);
+			}
+
+			hasOtherDeclaration = true;
 		}
 
-		if (auto visibilityDeclaration = member.isVisibilityDeclaration())
+		static bool isTransparentAttribute(AST.Dsymbol member)
 		{
-			return collect(visibilityDeclaration.decl, visibilityDeclaration.visibility.kind == AST.Visibility.Kind.public_);
+			return member.dsym == AST.DSYM.storageClassDeclaration || member.dsym == AST.DSYM.userAttributeDeclaration
+				|| member.dsym == AST.DSYM.linkDeclaration;
 		}
 
-		if (isTransparentAttribute(member))
+		static bool isConditional(AST.Dsymbol member)
 		{
-			return collect((cast(AST.AttribDeclaration) cast(void*) member).decl, isPublic);
+			return member.dsym == AST.DSYM.conditionalDeclaration || member.dsym == AST.DSYM.staticIfDeclaration;
 		}
-
-		if (isConditional(member))
-		{
-			auto conditionalDeclaration = cast(AST.ConditionalDeclaration) cast(void*) member;
-			collect(conditionalDeclaration.decl, isPublic);
-			return collect(conditionalDeclaration.elsedecl, isPublic);
-		}
-
-		hasOtherDeclaration = true;
 	}
 
-	extern (D) private static bool isTransparentAttribute(AST.Dsymbol member)
+	ModuleDeclarations declarations;
+
+	private extern (D) static struct ModuleName
 	{
-		return member.dsym == AST.DSYM.storageClassDeclaration || member.dsym == AST.DSYM.userAttributeDeclaration
-			|| member.dsym == AST.DSYM.linkDeclaration;
-	}
+		PublicImportOnlyModuleCheck analyzer;
 
-	extern (D) private static bool isConditional(AST.Dsymbol member)
-	{
-		return member.dsym == AST.DSYM.conditionalDeclaration || member.dsym == AST.DSYM.staticIfDeclaration;
-	}
+		size_t[2] qualifiedNameRange(size_t start)
+		{
+			import dscanner.analysis.source_range : qualifiedNameEnd;
 
-	private bool hasOtherDeclaration;
-	private AST.Import firstPublicImport;
+			return [start, qualifiedNameEnd(analyzer.source, start)];
+		}
+
+		static string firstNameIdentifier(const AST.ModuleDeclaration* declaration)
+		{
+			const firstPart = declaration.packages.length ? declaration.packages[0] : declaration.id;
+			return firstPart.toString().idup;
+		}
+	}
 }
 
 version (unittest)
@@ -140,13 +157,17 @@ version (unittest)
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		public import std.stdio;
 		public import std.file;
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
@@ -174,14 +195,18 @@ unittest
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		import std.stdio;
 		public import std.file;
 		private import std.path;
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
@@ -336,51 +361,65 @@ unittest
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		public:
 		import std.stdio;
 		import std.file;
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		public
 		{
 			import std.stdio;
 		}
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		version (Windows)
 		{
 			public import std.stdio;
 		}
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		static if (is(int))
 		{
 			public import std.stdio;
@@ -389,30 +428,40 @@ unittest
 		{
 			import std.file;
 		}
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
 {
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
 
 	assertAnalyzerWarnings(q{
 		module foo.all; /+
-		       ^^^^^^^ [warn]: Module `foo.all` only re-exports other modules; rename it to package.d or add declarations. +/
+		       ^^^^^^^ [warn]: %s +/
 		public import std.stdio, std.file;
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("Module `foo.all`"),
+	), publicImportOnlyConfig());
 }
 
 unittest
 {
 	import dscanner.analysis.helpers : assertAnalyzerWarnings = assertAnalyzerWarningsDMD;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	assertAnalyzerWarnings(q{
 		import std.file;
 		public import std.stdio; /+
-		              ^^^^^^^^^ [warn]: This module only re-exports other modules; rename it to package.d or add declarations. +/
+		              ^^^^^^^^^ [warn]: %s +/
 		public import std.path;
-	}c, publicImportOnlyConfig());
+	}c.format(
+		PublicImportOnlyModuleCheck!ASTCodegen.MESSAGE.format("This module"),
+	), publicImportOnlyConfig());
 }
 
 unittest

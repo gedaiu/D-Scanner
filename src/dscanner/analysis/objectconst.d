@@ -9,7 +9,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.helpers;
 import std.stdio;
 
-extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
+/// Checks qualifiers on equality, comparison, hashing and string conversion methods.
+extern(C++) final class ObjectConstCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"object_const_check";
 	alias visit = BaseAnalyzerDmd.visit;
@@ -28,40 +29,41 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 			return;
 		}
 
-		foreach(member; *ad.members)
+		void visitMember(AST.Dsymbol member, AST.StorageClassDeclaration storage)
 		{
-			if (auto fd = member.isFuncDeclaration())
+			auto function_ = member.isFuncDeclaration();
+
+			const isEnabled = function_ && !(function_.storage_class & STC.disable);
+
+			if (isEnabled && ObjectMethod.isInteresting(function_.ident.toString())
+				&& !ObjectMethod.isConstFunc(function_, storage))
 			{
-				if (isInteresting(fd.ident.toString()) && !isConstFunc(fd) &&
-					!(fd.storage_class & STC.disable))
-					{
-						addErrorMessage(nameRange(fd), KEY,
-							"Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.");
-					}
-				
-				member.accept(this);
+				addErrorMessage(nameRange(function_), KEY,
+					"Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.");
 			}
-			else if (auto scd = member.isStorageClassDeclaration())
+
+			member.accept(this);
+		}
+
+		void visitStorage(AST.StorageClassDeclaration storage)
+		{
+			foreach (symbol; *storage.decl)
 			{
-				foreach (smember; *scd.decl)
-				{
-					if (auto fd2 = smember.isFuncDeclaration())
-					{
-						if (isInteresting(fd2.ident.toString()) && !isConstFunc(fd2, scd) &&
-							!(fd2.storage_class & STC.disable))
-							{
-								addErrorMessage(nameRange(fd2), KEY,
-									"Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.");
-							}
-						
-						smember.accept(this);
-					}
-					else
-						smember.accept(this);
-				}
+				visitMember(symbol, storage);
 			}
-			else
-				member.accept(this);
+		}
+
+		foreach (member; *ad.members)
+		{
+			auto storage = member.isStorageClassDeclaration();
+
+			if (storage is null)
+			{
+				visitMember(member, null);
+				continue;
+			}
+
+			visitStorage(storage);
 		}
 	}
 
@@ -85,42 +87,40 @@ extern(C++) class ObjectConstCheck(AST) : BaseAnalyzerDmd
 		visitAggregate(ud);
 	}
 
-	extern(D) private static bool isInteresting(const char[] name)
-	{
-		return name == "opCmp" || name == "toHash" || name == "opEquals"
-			|| name == "toString" || name == "opCast";
-	}
+	private enum KEY = "dscanner.suspicious.object_const";
 
-	/**
-	 * Checks if a function has either one of attributes `const`, `immutable`, `inout`
-	 */
-	private bool isConstFunc(AST.FuncDeclaration fd, AST.StorageClassDeclaration scd = null)
-	{
-		import dmd.astenums : MODFlags, STC;
-		import std.stdio : writeln;
+	AST.AggregateDeclaration deleteme;
 
-		if (scd && (scd.stc & STC.const_ || scd.stc & STC.immutable_ || scd.stc & STC.wild))
+	private extern (D) static struct ObjectMethod
+	{
+		static bool isInteresting(const char[] name)
 		{
-			return true;
+			return name == "opCmp" || name == "toHash" || name == "opEquals"
+				|| name == "toString" || name == "opCast";
 		}
 
-		if(fd.type && (fd.type.mod == MODFlags.const_ ||
-			fd.type.mod == MODFlags.immutable_ || fd.type.mod == MODFlags.wild))
+		/// Recognizes `const`, `immutable` and `inout` functions, including enclosing attributes.
+		static bool isConstFunc(AST.FuncDeclaration fd, AST.StorageClassDeclaration scd = null)
+		{
+			import dmd.astenums : MODFlags, STC;
+			import std.algorithm : among;
+
+			if (scd && (scd.stc & (STC.const_ | STC.immutable_ | STC.wild)))
 			{
 				return true;
 			}
 
-		return false; 
+			return fd.type && fd.type.mod.among!(MODFlags.const_, MODFlags.immutable_, MODFlags.wild);
+		}
 	}
-
-	private enum KEY = "dscanner.suspicious.object_const";
-	
-	AST.AggregateDeclaration deleteme;
 }
 
 unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
+	import std.format : format;
+
+	enum expectedMessage = "Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const.";
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.object_const_check = Check.enabled;
@@ -175,7 +175,7 @@ unittest
 			class Dog
 			{
 				bool opEquals(Object a, Object b) /+
-				     ^^^^^^^^ [warn]: Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const. +/
+				     ^^^^^^^^ [warn]: %s +/
 				{
 					return true;
 				}
@@ -187,19 +187,23 @@ unittest
 				}
 
 				hash_t toHash() /+
-				       ^^^^^^ [warn]: Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const. +/
+				       ^^^^^^ [warn]: %s +/
 				{
 					return 0;
 				}
 
 				string toString() /+
-				       ^^^^^^^^ [warn]: Methods 'opCmp', 'toHash', 'opEquals', 'opCast', and/or 'toString' are non-const. +/
+				       ^^^^^^^^ [warn]: %s +/
 				{
 					return "Dog";
 				}
 			}
 		}
-	}c, sac);
+	}c.format(
+		expectedMessage,
+		expectedMessage,
+		expectedMessage,
+	), sac);
 
 	stderr.writeln("Unittest for ObjectConstCheck passed.");
 }

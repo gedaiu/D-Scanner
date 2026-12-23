@@ -9,22 +9,19 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : qualifiedNameEnd;
 import dscanner.analysis.helpers;
 
-/**
- * Checks for local imports that import all symbols.
- * See_also: $(LINK https://issues.dlang.org/show_bug.cgi?id=10378)
- */
-extern(C++) class LocalImportCheck(AST) : BaseAnalyzerDmd
+/// Flags local imports that bring every symbol into scope. See $(LINK https://issues.dlang.org/show_bug.cgi?id=10378).
+extern(C++) final class LocalImportCheck(AST) : BaseAnalyzerDmd
 {
 	mixin AnalyzerInfo!"local_import_check";
 	alias visit = BaseAnalyzerDmd.visit;
 
-	mixin ScopedVisit!(AST.FuncDeclaration);
-	mixin ScopedVisit!(AST.IfStatement);
-	mixin ScopedVisit!(AST.WhileStatement);
-	mixin ScopedVisit!(AST.ForStatement);
-	mixin ScopedVisit!(AST.ForeachStatement);
-	mixin ScopedVisit!(AST.ClassDeclaration);
-	mixin ScopedVisit!(AST.StructDeclaration);
+	mixin scopedVisit!(AST.FuncDeclaration);
+	mixin scopedVisit!(AST.IfStatement);
+	mixin scopedVisit!(AST.WhileStatement);
+	mixin scopedVisit!(AST.ForStatement);
+	mixin scopedVisit!(AST.ForeachStatement);
+	mixin scopedVisit!(AST.ClassDeclaration);
+	mixin scopedVisit!(AST.StructDeclaration);
 	
 	extern(D) this(string fileName)
 	{
@@ -35,10 +32,14 @@ extern(C++) class LocalImportCheck(AST) : BaseAnalyzerDmd
 	override void visit(AST.Import i)
 	{
 		// Look for import foo.bar : x or foo.bar : y = x
-		if (!i.isstatic && localImport && i.names.length == 0 && !i.aliasId)
+		const hasSelection = i.names.length != 0 || i.aliasId;
+
+		if (i.isstatic || !localImport || hasSelection)
 		{
-			addErrorMessage([i.loc.fileOffset, qualifiedNameEnd(source, i.loc.fileOffset)], KEY, MESSAGE);
+			return;
 		}
+
+		addErrorMessage([i.loc.fileOffset, qualifiedNameEnd(source, i.loc.fileOffset)], KEY, MESSAGE);
 	}
 
 	// Skip unittests for now
@@ -48,7 +49,7 @@ extern(C++) class LocalImportCheck(AST) : BaseAnalyzerDmd
 	}
 
 private:
-	template ScopedVisit(NodeType)
+	template scopedVisit(NodeType)
 	{
 		override void visit(NodeType n)
 		{
@@ -59,7 +60,7 @@ private:
 		}
 	}
 
-	bool localImport;
+	public bool localImport;
 	enum KEY = "dscanner.suspicious.local_imports";
 	enum MESSAGE = "Local imports should specify the symbols being imported to avoid hiding local symbols.";
 }
@@ -68,6 +69,8 @@ unittest
 {
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import std.stdio : stderr;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.local_import_check = Check.enabled;
@@ -78,28 +81,33 @@ unittest
 		void foo()
 		{
 			import std.stdio; /+
-			       ^^^^^^^^^ [warn]: Local imports should specify the symbols being imported to avoid hiding local symbols. +/
+			       ^^^^^^^^^ [warn]: %s +/
 			import std.fish : scales, head;
 			import DAGRON = std.experimental.dragon;
 
 			if (1)
 			{
-				import foo.bar; // [warn]: Local imports should specify the symbols being imported to avoid hiding local symbols.
+				import foo.bar; // [warn]: %s
 			}
 			else
 			{
-				import foo.bar; // [warn]: Local imports should specify the symbols being imported to avoid hiding local symbols.
+				import foo.bar; // [warn]: %s
 			}
 
 			foreach (i; [1, 2, 3])
 			{
-				import foo.bar; // [warn]: Local imports should specify the symbols being imported to avoid hiding local symbols.
+				import foo.bar; // [warn]: %s
 				import std.stdio : writeln;
 			}
 		}
 
 		import std.experimental.dragon;
-	}c, sac);
+	}c.format(
+		LocalImportCheck!ASTCodegen.MESSAGE,
+		LocalImportCheck!ASTCodegen.MESSAGE,
+		LocalImportCheck!ASTCodegen.MESSAGE,
+		LocalImportCheck!ASTCodegen.MESSAGE,
+	), sac);
 
 	stderr.writeln("Unittest for LocalImportCheck passed.");
 }

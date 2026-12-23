@@ -2,12 +2,8 @@ module dscanner.analysis.call_wrap;
 
 import dscanner.analysis.base;
 
-/**
- * Checks for a statement call such as `value.should.equal(` whose argument list is wrapped across
- * lines while the member chain stays on the receiver's line. The chain should start its own line
- * instead, with the arguments attached to it, or on their own line when they are too long.
- */
-extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
+/// Flags wrapped call arguments when the member chain still shares the receiver's line.
+extern (C++) final class CallWrapCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"call_wrap_check";
@@ -18,9 +14,9 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 
 	immutable int maxLineLength;
 
-	extern (D) this(string fileName, bool skipTests = false, int maxLineLength = 120)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse, int maxLineLength = 120)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 		this.maxLineLength = maxLineLength;
 	}
 
@@ -72,57 +68,62 @@ extern (C++) class CallWrapCheck(AST) : BaseAnalyzerDmd
 		}
 
 		addErrorMessage([chainStart, argumentsEnd], KEY, MESSAGE, [AutoFix.replacement(chainStart, argumentsEnd,
-			rewrapped(receiverExtent[0], chainStart, argumentsStart, argumentsEnd), FIX_NAME)]);
+			CallLayout(this).rewrapped(receiverExtent, [argumentsStart, argumentsEnd]), FIX_NAME)]);
 	}
 
-	/// The chain and its arguments joined to the receiver line when it fits, otherwise on lines of their own
-	extern (D) private string rewrapped(size_t receiverStart, size_t chainStart, size_t argumentsStart,
-		size_t argumentsEnd)
+	private extern (D) static struct CallLayout
 	{
-		import dscanner.analysis.source_range : indentAt, indentUnit, lineEndingOf, lineStartOf;
-		import std.string : strip, stripRight;
+		CallWrapCheck analyzer;
 
-		const chain = source[chainStart .. argumentsStart];
-		const arguments = source[argumentsStart + 1 .. argumentsEnd - 1];
-		const call = (chain.strip ~ "(" ~ arguments.strip ~ ")").idup;
-		const tail = restOfLine(argumentsEnd).stripRight;
-		const receiverLine = source[lineStartOf(source, receiverStart) .. chainStart];
-
-		if (visualLength(receiverLine ~ call ~ tail) <= maxLineLength)
+		/// The chain and its arguments joined to the receiver line when it fits, otherwise on lines of their own
+		string rewrapped(size_t[2] receiver, size_t[2] argumentList)
 		{
-			return call;
+			import dscanner.analysis.source_range : indentAt, indentUnit, lineEndingOf, lineStartOf;
+			import std.string : strip, stripRight;
+
+			const chain = analyzer.source[receiver[1] .. argumentList[0]];
+			const arguments = analyzer.source[argumentList[0] + 1 .. argumentList[1] - 1];
+			const call = (chain.strip ~ "(" ~ arguments.strip ~ ")").idup;
+			const tail = restOfLine(argumentList[1]).stripRight;
+			const receiverLine = analyzer.source[lineStartOf(analyzer.source, receiver[0]) .. receiver[1]];
+
+			if (visualLength(receiverLine ~ call ~ tail) <= analyzer.maxLineLength)
+			{
+				return call;
+			}
+
+			const indent = indentAt(analyzer.source, receiver[0]) ~ indentUnit(analyzer.source,
+				indentAt(analyzer.source, receiver[0]));
+			const lineEnding = lineEndingOf(analyzer.source);
+
+			if (visualLength(indent ~ call ~ tail) <= analyzer.maxLineLength)
+			{
+				return (lineEnding ~ indent ~ call).idup;
+			}
+
+			return (lineEnding ~ indent ~ chain.strip ~ lineEnding ~ indent ~ "(" ~ arguments.strip ~ ")").idup;
 		}
 
-		const indent = indentAt(source, receiverStart) ~ indentUnit(source, indentAt(source, receiverStart));
-		const lineEnding = lineEndingOf(source);
-
-		if (visualLength(indent ~ call ~ tail) <= maxLineLength)
+		const(char)[] restOfLine(size_t offset)
 		{
-			return (lineEnding ~ indent ~ call).idup;
+			size_t end = offset;
+
+			while (end < analyzer.source.length && analyzer.source[end] != '\n' && analyzer.source[end] != '\r')
+			{
+				end++;
+			}
+
+			return analyzer.source[offset .. end];
 		}
 
-		return (lineEnding ~ indent ~ chain.strip ~ lineEnding ~ indent ~ "(" ~ arguments.strip ~ ")").idup;
-	}
-
-	extern (D) private const(char)[] restOfLine(size_t offset)
-	{
-		size_t end = offset;
-
-		while (end < source.length && source[end] != '\n' && source[end] != '\r')
+		/// Line length as long_line counts it: a tab is 4 columns
+		static size_t visualLength(const(char)[] line)
 		{
-			end++;
+			import std.algorithm.searching : count;
+			import std.utf : count;
+
+			return line.count + 3 * line.count('\t');
 		}
-
-		return source[offset .. end];
-	}
-
-	/// Line length as long_line counts it: a tab is 4 columns
-	extern (D) private static size_t visualLength(const(char)[] line)
-	{
-		import std.algorithm.searching : count;
-		import std.utf : count;
-
-		return line.count + 3 * line.count('\t');
 	}
 }
 

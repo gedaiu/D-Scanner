@@ -9,10 +9,8 @@ import dscanner.analysis.base;
 import dscanner.analysis.source_range : SourceToken;
 import dmd.tokens : TOK;
 
-/**
- * Checks for use of the deprecated 'delete' keyword
- */
-extern(C++) class DeleteCheck(AST) : BaseAnalyzerDmd
+/// Flags uses of the deprecated `delete` keyword.
+extern(C++) final class DeleteCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"delete_check";
@@ -25,10 +23,7 @@ extern(C++) class DeleteCheck(AST) : BaseAnalyzerDmd
 		super(fileName);
 	}
 
-	/**
-	 * dmd no longer knows the `delete` keyword and reads `delete a;` as a
-	 * declaration, so the statements are found in the source tokens.
-	 */
+	/// Scans tokens because DMD parses `delete a;` as a declaration.
 	override void visit(AST.Module m)
 	{
 		import dscanner.analysis.source_range : tokensFrom;

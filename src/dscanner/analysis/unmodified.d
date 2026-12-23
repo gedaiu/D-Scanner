@@ -4,13 +4,13 @@
 //          http://www.boost.org/LICENSE_1_0.txt)
 module dscanner.analysis.unmodified;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 
-/**
- * Checks for variables that could have been declared const or immutable
- */
 // TODO: many similarities to unused_param.d, maybe refactor into a common base class
-extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
+
+/// Flags variables that could be declared `const` or `immutable`.
+extern (C++) final class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"could_be_immutable_check";
@@ -27,13 +27,12 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 	}
 
 	private alias VarSet = VarInfo[string];
-	private VarSet[] usedVars;
-	private bool inAggregate;
+	bool inAggregate;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
-		pushScope();
+		super(fileName, testCode);
+		scopes.pushScope();
 	}
 
 	override void visit(AST.UserAttributeDeclaration userAttribute)
@@ -58,9 +57,10 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 	override void visit(AST.CompoundStatement compoundStatement)
 	{
-		pushScope();
+		scopes.pushScope();
 		super.visit(compoundStatement);
-		popScope();
+		reportUnused(scopes.currentScope, KEY, MSG);
+		scopes.popScope();
 	}
 
 	override void visit(AST.TemplateDeclaration templateDeclaration)
@@ -92,30 +92,13 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 		string varName = cast(string) varDeclaration.ident.toString();
 		bool isConst = varDeclaration.storage_class & STC.const_ || varDeclaration.storage_class & STC.immutable_
-			|| varDeclaration.storage_class & STC.manifest || isConstType(varDeclaration.type);
+			|| varDeclaration.storage_class & STC.manifest
+				|| VariableInitializer.isConstType(varDeclaration.type);
 
-		bool markAsUsed = isConst || isFromCastOrNew(varDeclaration._init) || inAggregate;
-		currentScope[varName] = VarInfo(varName, identifierRange(varDeclaration.loc.fileOffset, varName), markAsUsed,
-			mayBeRange(varDeclaration));
-	}
-
-	/// Iterating a range pops it; without types, an inferred non-literal or a named type may be one, an array type is not
-	private static bool mayBeRange(AST.VarDeclaration varDeclaration)
-	{
-		if (varDeclaration.type !is null)
-		{
-			return varDeclaration.type.isTypeIdentifier() !is null || varDeclaration.type.isTypeInstance() !is null;
-		}
-
-		auto initExpr = varDeclaration._init ? varDeclaration._init.isExpInitializer() : null;
-
-		if (initExpr is null)
-		{
-			return false;
-		}
-
-		auto value = initExpr.exp;
-		return value.isArrayLiteralExp() is null && value.isAssocArrayLiteralExp() is null && value.isStringExp() is null;
+		bool initiallyUsed = isConst || VariableInitializer.isFromCastOrNew(varDeclaration._init) || inAggregate;
+		scopes.currentScope[varName] = VarInfo(varName, identifierRange(varDeclaration.loc.fileOffset, varName),
+			initiallyUsed,
+			VariableInitializer.mayBeRange(varDeclaration));
 	}
 
 	override void visit(AST.ForeachStatement foreachStatement)
@@ -126,82 +109,26 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 		if (aggregate && aggregate.ident)
 		{
-			markRangeAsIterated(cast(string) aggregate.ident.toString());
+			scopes.markRangeAsIterated(cast(string) aggregate.ident.toString());
 		}
-	}
-
-	private bool isConstType(AST.Type type)
-	{
-		import dmd.astenums : MODFlags;
-
-		if (type is null)
-		{
-			return false;
-		}
-
-		bool isConst = type.mod & MODFlags.const_ || type.mod & MODFlags.immutable_;
-
-		if (auto typePtr = type.isTypePointer())
-		{
-			isConst = isConst || typePtr.next.mod & MODFlags.const_ || typePtr.next.mod & MODFlags.immutable_;
-		}
-
-		return isConst;
-	}
-
-	private bool isFromCastOrNew(AST.Initializer initializer)
-	{
-		if (initializer is null)
-		{
-			return false;
-		}
-
-		auto initExpr = initializer.isExpInitializer();
-
-		if (initExpr is null)
-		{
-			return false;
-		}
-
-		return initExpr.exp.isNewExp() !is null || initExpr.exp.isCastExp() !is null;
 	}
 
 	override void visit(AST.IntervalExp intervalExp)
 	{
 		super.visit(intervalExp);
 
-		auto identifier1 = intervalExp.lwr.isIdentifierExp();
+		markIdentifierAsUsed(intervalExp.lwr);
 
-		if (identifier1 && identifier1.ident)
-		{
-			markAsUsed(cast(string) identifier1.ident.toString());
-		}
-
-		auto identifier2 = intervalExp.upr.isIdentifierExp();
-
-		if (identifier2 && identifier2.ident)
-		{
-			markAsUsed(cast(string) identifier2.ident.toString());
-		}
+		markIdentifierAsUsed(intervalExp.upr);
 	}
 
 	override void visit(AST.IndexExp indexExpression)
 	{
 		super.visit(indexExpression);
 
-		auto identifier1 = indexExpression.e1.isIdentifierExp();
+		markIdentifierAsUsed(indexExpression.e1);
 
-		if (identifier1 && identifier1.ident)
-		{
-			markAsUsed(cast(string) identifier1.ident.toString());
-		}
-
-		auto identifier2 = indexExpression.e2.isIdentifierExp();
-
-		if (identifier2 && identifier2.ident)
-		{
-			markAsUsed(cast(string) identifier2.ident.toString());
-		}
+		markIdentifierAsUsed(indexExpression.e2);
 	}
 
 	/// The value leaves through a mutable slot: appended into a container or handed back to the caller
@@ -235,18 +162,12 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 		if (identifier && identifier.ident)
 		{
-			markAsUsed(cast(string) identifier.ident.toString());
+			scopes.markAsUsed(cast(string) identifier.ident.toString());
 		}
 	}
 
-	mixin VisitAssignNode!(AST.AssignExp);
-	mixin VisitAssignNode!(AST.BinAssignExp);
-	mixin VisitAssignNode!(AST.PtrExp);
-	mixin VisitAssignNode!(AST.AddrExp);
-	mixin VisitAssignNode!(AST.PreExp);
-	mixin VisitAssignNode!(AST.PostExp);
-
-	private template VisitAssignNode(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.AssignExp, AST.BinAssignExp, AST.PtrExp, AST.AddrExp, AST.PreExp, AST.PostExp))
 	{
 		override void visit(NodeType node)
 		{
@@ -257,37 +178,14 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 				return;
 			}
 
-			auto identifier = indexedBase(node.e1).isIdentifierExp();
-
-			if (identifier && identifier.ident)
-			{
-				markAsUsed(cast(string) identifier.ident.toString());
-			}
+			markIdentifierAsUsed(VariableInitializer.indexedBase(node.e1));
 		}
 	}
 
-	/// The variable under `value["a"]["b"]`: assigning an element modifies the whole value
-	private static AST.Expression indexedBase(AST.Expression expression)
-	{
-		for (;;)
-		{
-			if (auto array = expression.isArrayExp())
-			{
-				expression = array.e1;
-			}
-			else if (auto index = expression.isIndexExp())
-			{
-				expression = index.e1;
-			}
-			else
-				return expression;
-		}
-	}
 
-	mixin VisitFunctionNode!(AST.CallExp);
-	mixin VisitFunctionNode!(AST.NewExp);
 
-	private template VisitFunctionNode(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.CallExp, AST.NewExp))
 	{
 		override void visit(NodeType node)
 		{
@@ -304,84 +202,162 @@ extern (C++) class UnmodifiedFinder(AST) : BaseAnalyzerDmd
 
 				if (identifier && identifier.ident)
 				{
-					markAsUsed(cast(string) arg.isIdentifierExp().ident.toString());
+					scopes.markAsUsed(cast(string) arg.isIdentifierExp().ident.toString());
 				}
 			}
 		}
 	}
 
-	mixin VisitDotExpressionNode!(AST.DotIdExp);
-	mixin VisitDotExpressionNode!(AST.DotTemplateInstanceExp);
 
-	private template VisitDotExpressionNode(NodeType)
+
+	static foreach (NodeType; AliasSeq!(
+		AST.DotIdExp, AST.DotTemplateInstanceExp))
 	{
 		override void visit(NodeType node)
 		{
 			super.visit(node);
-			auto identifierExp = indexedBase(node.e1).isIdentifierExp();
-
-			if (identifierExp && identifierExp.ident)
-			{
-				markAsUsed(cast(string) identifierExp.ident.toString());
-			}
+			markIdentifierAsUsed(VariableInitializer.indexedBase(node.e1));
 		}
 	}
 
-	private extern (D) void markRangeAsIterated(string varName)
-	{
-		import std.range : retro;
 
-		foreach (funcScope; usedVars.retro())
+
+	private extern (D) static struct VariableScopes
+	{
+		VarSet[] usedVars;
+
+		void markAsUsed(string varName)
 		{
-			if (varName in funcScope)
+			import std.range : retro;
+
+			foreach (funcScope; usedVars.retro())
 			{
-				funcScope[varName].isUsed = funcScope[varName].isUsed || funcScope[varName].mayBeRange;
-				break;
+				if (varName in funcScope)
+				{
+					funcScope[varName].isUsed = true;
+					break;
+				}
 			}
 		}
-	}
 
-	private extern (D) void markAsUsed(string varName)
-	{
-		import std.range : retro;
-
-		foreach (funcScope; usedVars.retro())
+		@property ref VarSet currentScope()
 		{
-			if (varName in funcScope)
+			return usedVars[$ - 1];
+		}
+
+		void pushScope()
+		{
+			// GDC 12 needs an initialized associative array before appending the scope.
+			VarSet newScope;
+			newScope["test"] = VarInfo("test", [0, 0]);
+			usedVars ~= newScope;
+			currentScope.remove("test");
+		}
+
+		void popScope()
+		{
+			usedVars.length--;
+		}
+
+		void markRangeAsIterated(string varName)
+		{
+			import std.range : retro;
+
+			foreach (funcScope; usedVars.retro())
 			{
-				funcScope[varName].isUsed = true;
-				break;
+				if (varName in funcScope)
+				{
+					funcScope[varName].isUsed = funcScope[varName].isUsed || funcScope[varName].mayBeRange;
+					break;
+				}
 			}
 		}
 	}
 
-	@property private extern (D) ref VarSet currentScope()
+	VariableScopes scopes;
+
+	private extern (D) static struct VariableInitializer
 	{
-		return usedVars[$ - 1];
-	}
+		/// Iterating a range pops it; without types, an inferred non-literal or a named type may be one, an array type is not
+		static bool mayBeRange(AST.VarDeclaration varDeclaration)
+		{
+			auto declaredType = varDeclaration.type;
 
-	private void pushScope()
-	{
-		// Error with gdc-12
-		//usedVars ~= new VarSet;
+			if (declaredType !is null)
+			{
+				return declaredType.isTypeIdentifier() !is null || declaredType.isTypeInstance() !is null;
+			}
 
-		// Workaround for gdc-12
-		VarSet newScope;
-		newScope["test"] = VarInfo("test", [0, 0]);
-		usedVars ~= newScope;
-		currentScope.remove("test");
-	}
+			auto initExpr = varDeclaration._init ? varDeclaration._init.isExpInitializer() : null;
 
-	private void popScope()
-	{
-		import std.algorithm : each, filter;
-		import std.format : format;
+			if (initExpr is null)
+			{
+				return false;
+			}
 
-		currentScope.byValue
-			.filter!(var => !var.isUsed)
-			.each!(var => addErrorMessage(var.range, KEY, MSG.format(var.name)));
+			auto value = initExpr.exp;
+			return value.isArrayLiteralExp() is null && value.isAssocArrayLiteralExp() is null
+				&& value.isStringExp() is null;
+		}
 
-		usedVars.length--;
+		static bool isConstType(AST.Type type)
+		{
+			import dmd.astenums : MODFlags;
+
+			if (type is null)
+			{
+				return false;
+			}
+
+			bool isConst = type.mod & MODFlags.const_ || type.mod & MODFlags.immutable_;
+
+			if (auto typePtr = type.isTypePointer())
+			{
+				isConst = isConst || typePtr.next.mod & MODFlags.const_ || typePtr.next.mod & MODFlags.immutable_;
+			}
+
+			return isConst;
+		}
+
+		static bool isFromCastOrNew(AST.Initializer initializer)
+		{
+			if (initializer is null)
+			{
+				return false;
+			}
+
+			auto initExpr = initializer.isExpInitializer();
+
+			if (initExpr is null)
+			{
+				return false;
+			}
+
+			return initExpr.exp.isNewExp() !is null || initExpr.exp.isCastExp() !is null;
+		}
+
+		/// The variable under `value["a"]["b"]`: assigning an element modifies the whole value
+		static AST.Expression indexedBase(AST.Expression operand)
+		{
+			auto expression = operand;
+
+			for (;;)
+			{
+				if (auto array = expression.isArrayExp())
+				{
+					expression = array.e1;
+					continue;
+				}
+
+				if (auto index = expression.isIndexExp())
+				{
+					expression = index.e1;
+					continue;
+				}
+
+				return expression;
+			}
+		}
 	}
 }
 
@@ -390,6 +366,8 @@ unittest
 	import dscanner.analysis.config : StaticAnalysisConfig, Check, disabledConfig;
 	import dscanner.analysis.helpers : assertAnalyzerWarningsDMD;
 	import std.stdio : stderr;
+	import std.format : format;
+	import dmd.astcodegen : ASTCodegen;
 
 	StaticAnalysisConfig sac = disabledConfig();
 	sac.could_be_immutable_check = Check.enabled;
@@ -506,10 +484,12 @@ unittest
 		void read()
 		{
 			Json document = load(); /+
-			     ^^^^^^^^ [warn]: Variable document is never modified and could have been declared const or immutable. +/
+			     ^^^^^^^^ [warn]: %s +/
 			writeln(document["name"]);
 		}
-	}c, sac);
+	}c.format(
+		UnmodifiedFinder!ASTCodegen.MSG.format("document"),
+	), sac);
 
 	assertAnalyzerWarningsDMD(q{
 		void iterate()

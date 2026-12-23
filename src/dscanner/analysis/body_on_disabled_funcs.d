@@ -1,9 +1,11 @@
 module dscanner.analysis.body_on_disabled_funcs;
 
+import std.meta : AliasSeq;
 import dscanner.analysis.base;
 import dmd.astenums : STC;
 
-extern (C++) class BodyOnDisabledFuncsCheck(AST) : BaseAnalyzerDmd
+/// Reports bodies attached to disabled functions and special members.
+extern (C++) final class BodyOnDisabledFuncsCheck(AST) : BaseAnalyzerDmd
 {
 	alias visit = BaseAnalyzerDmd.visit;
 	mixin AnalyzerInfo!"body_on_disabled_func_check";
@@ -13,11 +15,11 @@ extern (C++) class BodyOnDisabledFuncsCheck(AST) : BaseAnalyzerDmd
 	private enum CTOR_MSG = "Constructor marked with '@disabled' should not have a body";
 	private enum DTOR_MSG = "Destructor marked with '@disabled' should not have a body";
 
-	private bool isDisabled;
+	bool isDisabled;
 
-	extern (D) this(string fileName, bool skipTests = false)
+	extern (D) this(string fileName, TestCode testCode = TestCode.analyse)
 	{
-		super(fileName, skipTests);
+		super(fileName, testCode);
 	}
 
 	override void visit(AST.StorageClassDeclaration storageClassDecl)
@@ -28,12 +30,8 @@ extern (C++) class BodyOnDisabledFuncsCheck(AST) : BaseAnalyzerDmd
 		isDisabled = wasDisabled;
 	}
 
-	mixin VisitAggregate!(AST.ClassDeclaration);
-	mixin VisitAggregate!(AST.InterfaceDeclaration);
-	mixin VisitAggregate!(AST.StructDeclaration);
-	mixin VisitAggregate!(AST.UnionDeclaration);
-
-	private template VisitAggregate(NodeType)
+	static foreach (NodeType; AliasSeq!(
+		AST.ClassDeclaration, AST.InterfaceDeclaration, AST.StructDeclaration, AST.UnionDeclaration))
 	{
 		override void visit(NodeType node)
 		{
@@ -49,18 +47,23 @@ extern (C++) class BodyOnDisabledFuncsCheck(AST) : BaseAnalyzerDmd
 		}
 	}
 
-	mixin VisitFunction!(AST.FuncDeclaration, FUNC_MSG);
-	mixin VisitFunction!(AST.CtorDeclaration, CTOR_MSG);
-	mixin VisitFunction!(AST.DtorDeclaration, DTOR_MSG);
 
-	private template VisitFunction(NodeType, string MSG)
+
+	mixin visitFunction!(AST.FuncDeclaration, FUNC_MSG);
+	mixin visitFunction!(AST.CtorDeclaration, CTOR_MSG);
+	mixin visitFunction!(AST.DtorDeclaration, DTOR_MSG);
+
+	private template visitFunction(NodeType, string MSG)
 	{
 		override void visit(NodeType node)
 		{
-			if ((isDisabled || (node.storage_class & STC.disable) != 0) && node.fbody !is null)
+			if (node.fbody is null || (!isDisabled && (node.storage_class & STC.disable) == 0))
 			{
-				addErrorMessage([node.fbody.loc.fileOffset, node.endloc.fileOffset + 1], KEY, MSG);
+				return;
 			}
+
+			auto body_ = node.fbody;
+			addErrorMessage([body_.loc.fileOffset, node.endloc.fileOffset + 1], KEY, MSG);
 		}
 	}
 }
